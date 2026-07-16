@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('vanilla-26.2', 'vanilla-1.17.1', 'vanilla-1.16.5', 'vanilla-1.12.2',
+    [ValidateSet('vanilla-26.2', 'vanilla-1.21.4', 'vanilla-1.20.1', 'vanilla-1.17.1',
+        'vanilla-1.16.5', 'vanilla-1.13.2', 'vanilla-1.12.2', 'vanilla-1.8.9',
         'vanilla-1.7.10', 'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
         'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
         'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10')]
