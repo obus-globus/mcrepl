@@ -1,10 +1,12 @@
 [CmdletBinding()]
 param(
     [ValidateSet('vanilla-26.2', 'vanilla-1.17.1', 'vanilla-1.16.5', 'vanilla-1.12.2',
-        'vanilla-1.7.10', 'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
+        'vanilla-1.7.10', 'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
+        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
         'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10')]
     [string[]] $Profile = @('vanilla-26.2', 'vanilla-1.17.1', 'vanilla-1.16.5', 'vanilla-1.12.2',
-        'vanilla-1.7.10', 'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
+        'vanilla-1.7.10', 'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
+        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
         'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10'),
     [string] $Java8,
     [string] $Java17,
@@ -21,6 +23,7 @@ New-Item -ItemType Directory -Force -Path $downloads | Out-Null
 $fabricInstallerVersion = '1.1.0'
 $fabricLoaderVersion = '0.17.2'
 $fabricCurrentLoaderVersion = '0.19.3'
+$legacyFabricLoaderVersion = '0.19.3'
 $forgeModernVersion = '1.20.1-47.4.2'
 $forgeCurrentVersion = '26.2-65.0.4'
 $forge116Version = '1.16.5-36.2.42'
@@ -93,6 +96,96 @@ function Install-VanillaServer([string] $MinecraftVersion, [string] $ServerDirec
     }
 }
 
+function Resolve-MavenArtifact([string] $Coordinate, [string] $Repository) {
+    $parts = $Coordinate.Split(':')
+    if ($parts.Length -ne 3) { throw "Unsupported Maven coordinate: $Coordinate" }
+    $groupPath = $parts[0].Replace('.', '/')
+    $relative = "$groupPath/$($parts[1])/$($parts[2])/$($parts[1])-$($parts[2]).jar"
+    return [pscustomobject]@{
+        Relative = $relative
+        Uri = $Repository.TrimEnd('/') + '/' + $relative
+    }
+}
+
+function Format-ManifestAttribute([string] $Name, [string] $Value) {
+    $lines = [Collections.Generic.List[string]]::new()
+    $line = "${Name}:"
+    foreach ($token in $Value.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+        $candidate = "$line $token"
+        if ([Text.Encoding]::UTF8.GetByteCount($candidate) -gt 70 -and $line -ne "${Name}:") {
+            # Continuation lines are concatenated by the JAR manifest parser;
+            # preserve the token separator at the fold boundary.
+            $lines.Add("$line ")
+            $line = " $token"
+        } else {
+            $line = $candidate
+        }
+    }
+    $lines.Add($line)
+    return $lines
+}
+
+function Write-FabricServerLauncher(
+    [string] $ServerDirectory,
+    [string[]] $ClassPath,
+    [string] $KnotMainClass) {
+    $launcher = Join-Path $ServerDirectory 'fabric-server-launch.jar'
+    $manifestLines = [Collections.Generic.List[string]]::new()
+    $manifestLines.Add('Manifest-Version: 1.0')
+    foreach ($line in (Format-ManifestAttribute 'Main-Class' `
+        'net.fabricmc.loader.impl.launch.server.FabricServerLauncher')) { $manifestLines.Add($line) }
+    foreach ($line in (Format-ManifestAttribute 'Class-Path' ($ClassPath -join ' '))) {
+        $manifestLines.Add($line)
+    }
+    $manifest = ($manifestLines -join "`r`n") + "`r`n`r`n"
+    $launchProperties = "launch.mainClass=$KnotMainClass`n"
+
+    Add-Type -AssemblyName System.IO.Compression
+    $stream = [IO.File]::Open($launcher, [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite)
+    try {
+        $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
+        try {
+            foreach ($entryValue in @(
+                [pscustomobject]@{ Name = 'META-INF/MANIFEST.MF'; Text = $manifest },
+                [pscustomobject]@{ Name = 'fabric-server-launch.properties'; Text = $launchProperties }
+            )) {
+                $entry = $archive.CreateEntry($entryValue.Name, [IO.Compression.CompressionLevel]::Optimal)
+                $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
+                try { $writer.Write($entryValue.Text) } finally { $writer.Dispose() }
+            }
+        } finally { $archive.Dispose() }
+    } finally { $stream.Dispose() }
+    Set-Content -LiteralPath (Join-Path $ServerDirectory 'fabric-server-launcher.properties') `
+        -Encoding ASCII -Value 'serverJar=server.jar'
+}
+
+function Install-LegacyFabricServer([string] $MinecraftVersion, [string] $ServerDirectory) {
+    Install-VanillaServer $MinecraftVersion $ServerDirectory
+    $profile = Invoke-RestMethod -Uri `
+        "https://meta.legacyfabric.net/v2/versions/loader/$MinecraftVersion/$legacyFabricLoaderVersion"
+    $classPath = [Collections.Generic.List[string]]::new()
+    foreach ($library in @($profile.launcherMeta.libraries.common)) {
+        $artifact = Resolve-MavenArtifact $library.name $library.url
+        $destination = Join-Path $ServerDirectory ("libraries/" + $artifact.Relative)
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+        Download-VerifiedArtifact $artifact.Uri $destination $library.sha1
+        $classPath.Add(("libraries/" + $artifact.Relative))
+    }
+    foreach ($coordinate in @($profile.intermediary.maven, $profile.loader.maven)) {
+        $repository = if ($coordinate.StartsWith('net.legacyfabric:')) {
+            'https://maven.legacyfabric.net/'
+        } else {
+            'https://maven.fabricmc.net/'
+        }
+        $artifact = Resolve-MavenArtifact $coordinate $repository
+        $destination = Join-Path $ServerDirectory ("libraries/" + $artifact.Relative)
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+        Download-Artifact $artifact.Uri $destination
+        $classPath.Add(("libraries/" + $artifact.Relative))
+    }
+    Write-FabricServerLauncher $ServerDirectory $classPath $profile.launcherMeta.mainClass.server
+}
+
 function Write-ServerPolicy([string] $Directory) {
     Set-Content -LiteralPath (Join-Path $Directory 'eula.txt') -Encoding ASCII -Value @(
         '# Accepted for the isolated mcREPL test servers.'
@@ -123,6 +216,11 @@ foreach ($name in $Profile) {
             [void](Resolve-Java $Java8 'Java 8')
         }
         Install-VanillaServer $minecraftVersion $server
+    }
+    elseif ($name.StartsWith('legacy-fabric-')) {
+        [void](Resolve-Java $Java8 'Java 8')
+        $minecraftVersion = $name.Substring('legacy-fabric-'.Length)
+        Install-LegacyFabricServer $minecraftVersion $server
     }
     elseif ($name -eq 'fabric-26.2' -or $name -eq 'fabric-1.21.4') {
         $isCurrent = $name -eq 'fabric-26.2'

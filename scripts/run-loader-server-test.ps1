@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('vanilla-26.2', 'vanilla-1.17.1', 'vanilla-1.16.5', 'vanilla-1.12.2',
-        'vanilla-1.7.10', 'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
+        'vanilla-1.7.10', 'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
+        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
         'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10')]
     [string] $Profile,
     [Parameter(Mandatory = $true)]
@@ -46,13 +47,14 @@ if (Test-Path -LiteralPath $propertiesFile) {
 }
 
 $isVanilla = $Profile.StartsWith('vanilla')
+$isFabric = $Profile.StartsWith('fabric') -or $Profile.StartsWith('legacy-fabric')
 $usesPremain = $Activation -eq 'premain-only' -or $Activation -eq 'premain-plus-mod'
 $usesMod = $Activation -eq 'mod-then-agent' -or $Activation -eq 'mod-only' -or
     $Activation -eq 'premain-plus-mod'
 if ($isVanilla -and $usesMod) {
     throw 'Vanilla has no mod entrypoint; use -Activation agent-only or premain-only.'
 }
-$expectedLoader = if ($Profile.StartsWith('fabric')) { 'fabric' } elseif ($isVanilla) { 'none' } else { 'forge' }
+$expectedLoader = if ($isFabric) { 'fabric' } elseif ($isVanilla) { 'none' } else { 'forge' }
 $expectedMode = "$expectedLoader-mod"
 $mods = Join-Path $server 'mods'
 $installedJar = Join-Path $mods 'mcrepl.jar'
@@ -102,7 +104,7 @@ function Wait-ForServerReady([System.Diagnostics.Process] $Process, [string] $Lo
 $arguments = if ($isVanilla) {
     @('-Xms512m', '-Xmx2g', '-jar', 'server.jar', 'nogui')
 }
-elseif ($Profile.StartsWith('fabric')) {
+elseif ($isFabric) {
     @('-Xms512m', '-Xmx2g', '-jar', 'fabric-server-launch.jar', 'nogui')
 }
 elseif ($Profile -eq 'forge-26.2') {

@@ -77,6 +77,11 @@ final class HookPlan {
                 "method_3813",
                 "(Ljava/util/function/BooleanSupplier;)V"),
             new HookPlan(
+                "server-legacy-fabric-intermediary-method_3044-noargs-v1",
+                "net.minecraft.server.MinecraftServer",
+                "method_3044",
+                "()V"),
+            new HookPlan(
                 "server-forge-official-srg-m_5703_-booleansupplier-v1",
                 "net.minecraft.server.MinecraftServer",
                 "m_5703_",
@@ -101,6 +106,15 @@ final class HookPlan {
                 "()V",
                 2),
             new HookPlan(
+                "server-vanilla-obfuscated-1.8.9-run-to-A-v1",
+                "net.minecraft.server.MinecraftServer",
+                "A",
+                "()V",
+                "drainServer",
+                "run",
+                "()V",
+                2),
+            new HookPlan(
                 "server-vanilla-obfuscated-1.12.2-run-to-C-v1",
                 "net.minecraft.server.MinecraftServer",
                 "C",
@@ -109,7 +123,15 @@ final class HookPlan {
                 "run",
                 "()V"),
             new HookPlan(
-                "server-vanilla-obfuscated-1.16.5-w-to-a-v1",
+                "server-vanilla-obfuscated-1.13.2-run-to-a-v1",
+                "net.minecraft.server.MinecraftServer",
+                "a",
+                "(Ljava/util/function/BooleanSupplier;)V",
+                "drainServer",
+                "run",
+                "()V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-w-to-a-v1",
                 "net.minecraft.server.MinecraftServer",
                 "a",
                 "(Ljava/util/function/BooleanSupplier;)V",
@@ -123,6 +145,14 @@ final class HookPlan {
                 "(Ljava/util/function/BooleanSupplier;)V",
                 "drainServer",
                 "x",
+                "()V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.21.4-y-to-a-v1",
+                "net.minecraft.server.MinecraftServer",
+                "a",
+                "(Ljava/util/function/BooleanSupplier;)V",
+                "drainServer",
+                "y",
                 "()V")));
     }
 

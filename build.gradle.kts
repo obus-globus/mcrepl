@@ -215,6 +215,20 @@ tasks.register<JavaExec>("verifyHookCatalog") {
     mainClass.set("dev.mcrepl.universal.HookCatalogFixture")
 }
 
+tasks.register<JavaExec>("inventoryHookCatalog") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Inventories exact server hook evidence from arbitrary official Minecraft JARs."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.HookInventory")
+    doFirst {
+        val inventory = project.findProperty("hookInventory")?.toString()
+            ?: throw GradleException("Pass -PhookInventory=label=path,label=path")
+        val output = layout.buildDirectory.file("reports/hook-inventory.json").get().asFile
+        args = listOf(output.absolutePath) + inventory.split(',').filter { it.isNotBlank() }
+    }
+}
+
 tasks.register<JavaExec>("verifyInjectorUiDiscovery") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"

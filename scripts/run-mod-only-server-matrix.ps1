@@ -10,6 +10,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot 'run-loader-server-test.ps1'
 $cases = @(
+    [pscustomobject]@{ Profile = 'legacy-fabric-1.7.10'; Java = $Java8 },
+    [pscustomobject]@{ Profile = 'legacy-fabric-1.12.2'; Java = $Java8 },
     [pscustomobject]@{ Profile = 'fabric-26.2';   Java = $Java25 },
     [pscustomobject]@{ Profile = 'forge-26.2';    Java = $Java25 },
     [pscustomobject]@{ Profile = 'fabric-1.21.4'; Java = $Java21 },

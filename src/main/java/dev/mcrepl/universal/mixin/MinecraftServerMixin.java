@@ -28,6 +28,11 @@ abstract class MinecraftServerMixin {
         ModHookBridge.drainServer();
     }
 
+    @Inject(method = "method_3044()V", at = @At("HEAD"), require = 0, remap = false)
+    private void mcrepl$drainLegacyFabricServer(CallbackInfo callback) {
+        ModHookBridge.drainServer();
+    }
+
     @Inject(
         method = "m_5703_(Ljava/util/function/BooleanSupplier;)V",
         at = @At("HEAD"),
