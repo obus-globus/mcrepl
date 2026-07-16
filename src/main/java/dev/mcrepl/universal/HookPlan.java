@@ -20,18 +20,48 @@ final class HookPlan {
     final String methodName;
     final String methodDescriptor;
     final String bridgeMethod;
+    final String requiredCallerName;
+    final String requiredCallerDescriptor;
+    final int requiredCallCount;
 
     HookPlan(String id, String targetClassName, String methodName, String methodDescriptor) {
         this(id, targetClassName, methodName, methodDescriptor, "drainServer");
     }
 
     HookPlan(String id, String targetClassName, String methodName, String methodDescriptor, String bridgeMethod) {
+        this(id, targetClassName, methodName, methodDescriptor, bridgeMethod, null, null, -1);
+    }
+
+    HookPlan(
+        String id,
+        String targetClassName,
+        String methodName,
+        String methodDescriptor,
+        String bridgeMethod,
+        String requiredCallerName,
+        String requiredCallerDescriptor) {
+        this(id, targetClassName, methodName, methodDescriptor, bridgeMethod,
+            requiredCallerName, requiredCallerDescriptor, -1);
+    }
+
+    HookPlan(
+        String id,
+        String targetClassName,
+        String methodName,
+        String methodDescriptor,
+        String bridgeMethod,
+        String requiredCallerName,
+        String requiredCallerDescriptor,
+        int requiredCallCount) {
         this.id = id;
         this.targetClassName = targetClassName;
         this.targetInternalName = targetClassName.replace('.', '/');
         this.methodName = methodName;
         this.methodDescriptor = methodDescriptor;
         this.bridgeMethod = bridgeMethod;
+        this.requiredCallerName = requiredCallerName;
+        this.requiredCallerDescriptor = requiredCallerDescriptor;
+        this.requiredCallCount = requiredCallCount;
     }
 
     static List<HookPlan> serverPlans() {
@@ -60,6 +90,39 @@ final class HookPlan {
                 "server-forge-srg-func_71217_p-noargs-v1",
                 "net.minecraft.server.MinecraftServer",
                 "func_71217_p",
+                "()V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.7.10-run-to-u-v1",
+                "net.minecraft.server.MinecraftServer",
+                "u",
+                "()V",
+                "drainServer",
+                "run",
+                "()V",
+                2),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.12.2-run-to-C-v1",
+                "net.minecraft.server.MinecraftServer",
+                "C",
+                "()V",
+                "drainServer",
+                "run",
+                "()V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.16.5-w-to-a-v1",
+                "net.minecraft.server.MinecraftServer",
+                "a",
+                "(Ljava/util/function/BooleanSupplier;)V",
+                "drainServer",
+                "w",
+                "()V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.17.1-x-to-a-v1",
+                "net.minecraft.server.MinecraftServer",
+                "a",
+                "(Ljava/util/function/BooleanSupplier;)V",
+                "drainServer",
+                "x",
                 "()V")));
     }
 
@@ -96,6 +159,8 @@ final class HookPlan {
         if (!targetInternalName.equals(reader.getClassName())) return false;
 
         final int[] targetMethods = new int[1];
+        final int[] requiredCallers = new int[1];
+        final int[] requiredCalls = new int[1];
         reader.accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public MethodVisitor visitMethod(
@@ -105,10 +170,28 @@ final class HookPlan {
                 String signature,
                 String[] exceptions) {
                 if (methodName.equals(name) && methodDescriptor.equals(descriptor)) targetMethods[0]++;
-                return null;
+                if (requiredCallerName == null
+                    || !requiredCallerName.equals(name)
+                    || !requiredCallerDescriptor.equals(descriptor)) return null;
+                requiredCallers[0]++;
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(
+                        int opcode,
+                        String owner,
+                        String calledName,
+                        String calledDescriptor,
+                        boolean isInterface) {
+                        if (targetInternalName.equals(owner)
+                            && methodName.equals(calledName)
+                            && methodDescriptor.equals(calledDescriptor)) requiredCalls[0]++;
+                    }
+                };
             }
-        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        return targetMethods[0] == 1;
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return targetMethods[0] == 1
+            && (requiredCallerName == null || (requiredCallers[0] == 1
+                && (requiredCallCount < 0 ? requiredCalls[0] > 0 : requiredCalls[0] == requiredCallCount)));
     }
 
     byte[] prepare(byte[] baseline) {

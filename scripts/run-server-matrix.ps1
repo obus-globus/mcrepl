@@ -26,6 +26,14 @@ if (-not $SkipSetup) {
 }
 
 $cases = @(
+    [pscustomobject]@{ Profile = 'vanilla-1.7.10'; Activation = 'agent-only';     Java = $Java8 },
+    [pscustomobject]@{ Profile = 'vanilla-1.7.10'; Activation = 'premain-only';   Java = $Java8 },
+    [pscustomobject]@{ Profile = 'vanilla-1.12.2'; Activation = 'agent-only';     Java = $Java8 },
+    [pscustomobject]@{ Profile = 'vanilla-1.12.2'; Activation = 'premain-only';   Java = $Java8 },
+    [pscustomobject]@{ Profile = 'vanilla-1.16.5'; Activation = 'agent-only';     Java = $Java8 },
+    [pscustomobject]@{ Profile = 'vanilla-1.16.5'; Activation = 'premain-only';   Java = $Java8 },
+    [pscustomobject]@{ Profile = 'vanilla-1.17.1'; Activation = 'agent-only';     Java = $Java17 },
+    [pscustomobject]@{ Profile = 'vanilla-1.17.1'; Activation = 'premain-only';   Java = $Java17 },
     [pscustomobject]@{ Profile = 'vanilla-26.2';   Activation = 'agent-only';     Java = $Java25 },
     [pscustomobject]@{ Profile = 'vanilla-26.2';   Activation = 'premain-only';   Java = $Java25 },
     [pscustomobject]@{ Profile = 'fabric-26.2';   Activation = 'mod-then-agent'; Java = $Java25 },

@@ -1,8 +1,10 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('vanilla-26.2', 'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
+    [ValidateSet('vanilla-26.2', 'vanilla-1.17.1', 'vanilla-1.16.5', 'vanilla-1.12.2',
+        'vanilla-1.7.10', 'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
         'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10')]
-    [string[]] $Profile = @('vanilla-26.2', 'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
+    [string[]] $Profile = @('vanilla-26.2', 'vanilla-1.17.1', 'vanilla-1.16.5', 'vanilla-1.12.2',
+        'vanilla-1.7.10', 'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
         'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10'),
     [string] $Java8,
     [string] $Java17,
@@ -26,6 +28,7 @@ $forge113Version = '1.13.2-25.0.223'
 $forge112Version = '1.12.2-14.23.5.2859'
 $forge18Version = '1.8.9-11.15.1.2318-1.8.9'
 $forgeLegacyVersion = '1.7.10-10.13.4.1614-1.7.10'
+$versionManifest = $null
 
 function Resolve-Java([string] $Value, [string] $Label) {
     if ([string]::IsNullOrWhiteSpace($Value)) {
@@ -72,6 +75,24 @@ function Download-Artifact([string] $Uri, [string] $Destination) {
     Download-VerifiedArtifact $Uri $Destination $expected
 }
 
+function Install-VanillaServer([string] $MinecraftVersion, [string] $ServerDirectory) {
+    if ($null -eq $script:versionManifest) {
+        $script:versionManifest = Invoke-RestMethod -Uri 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
+    }
+    $versionEntry = $script:versionManifest.versions | Where-Object id -eq $MinecraftVersion | Select-Object -First 1
+    if ($null -eq $versionEntry) {
+        throw "Minecraft $MinecraftVersion is absent from the official version manifest."
+    }
+    $version = Invoke-RestMethod -Uri $versionEntry.url
+    Download-VerifiedArtifact $version.downloads.server.url (Join-Path $ServerDirectory 'server.jar') `
+        $version.downloads.server.sha1
+    if ($null -ne $version.downloads.server_mappings) {
+        $mapping = Join-Path $downloads "minecraft-$MinecraftVersion-server-mappings.txt"
+        Download-VerifiedArtifact $version.downloads.server_mappings.url $mapping `
+            $version.downloads.server_mappings.sha1
+    }
+}
+
 function Write-ServerPolicy([string] $Directory) {
     Set-Content -LiteralPath (Join-Path $Directory 'eula.txt') -Encoding ASCII -Value @(
         '# Accepted for the isolated mcREPL test servers.'
@@ -92,13 +113,16 @@ foreach ($name in $Profile) {
     $server = Join-Path $serversRoot $name
     New-Item -ItemType Directory -Force -Path $server | Out-Null
 
-    if ($name -eq 'vanilla-26.2') {
-        [void](Resolve-Java $Java25 'Java 25')
-        $versionManifest = Invoke-RestMethod -Uri 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
-        $versionEntry = $versionManifest.versions | Where-Object id -eq '26.2' | Select-Object -First 1
-        if ($null -eq $versionEntry) { throw 'Minecraft 26.2 is absent from the official version manifest.' }
-        $version = Invoke-RestMethod -Uri $versionEntry.url
-        Download-VerifiedArtifact $version.downloads.server.url (Join-Path $server 'server.jar') $version.downloads.server.sha1
+    if ($name.StartsWith('vanilla-')) {
+        $minecraftVersion = $name.Substring('vanilla-'.Length)
+        if ($name -eq 'vanilla-26.2') {
+            [void](Resolve-Java $Java25 'Java 25')
+        } elseif ($name -eq 'vanilla-1.17.1') {
+            [void](Resolve-Java $Java17 'Java 17')
+        } else {
+            [void](Resolve-Java $Java8 'Java 8')
+        }
+        Install-VanillaServer $minecraftVersion $server
     }
     elseif ($name -eq 'fabric-26.2' -or $name -eq 'fabric-1.21.4') {
         $isCurrent = $name -eq 'fabric-26.2'

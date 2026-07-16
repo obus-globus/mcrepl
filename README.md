@@ -74,8 +74,16 @@ Run mod-only synchronized execution without Instrumentation on every Fabric/Forg
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-The current owned anchors are Vanilla 26.2; Fabric 26.2 and 1.21.4; and Forge 26.2, 1.20.1,
-1.16.5, 1.13.2, 1.12.2, 1.8.9, and 1.7.10. The complete activation regression remains:
+The current owned anchors are Vanilla 1.7.10, 1.12.2, 1.16.5, 1.17.1, and 26.2; Fabric 26.2 and
+1.21.4; and Forge 26.2, 1.20.1, 1.16.5, 1.13.2, 1.12.2, 1.8.9, and 1.7.10. The focused old-Vanilla
+late-attach/premain matrix is:
+
+```powershell
+.\scripts\run-old-vanilla-server-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 -Java25 C:\path\to\jdk25
+```
+
+The complete activation regression remains:
 
 ```powershell
 .\scripts\run-server-matrix.ps1 `
