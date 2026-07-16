@@ -1,0 +1,96 @@
+# mcREPL
+
+mcREPL is a single Java 8-compatible JAR that can run as a Fabric or Forge mod, a startup Java
+agent, a late-attached Java agent, a CLI, or a graphical injector. It targets Vanilla, Fabric, and
+Forge runtimes from the legacy Java 8 era through the current 26.2 generation without bundling a
+Minecraft mapping set or emulating a loader API.
+
+The JAR provides authenticated loopback execution, raw-class submission, and independent
+`exec-client` and `exec-server` synchronized execution modes. Instrumentation activations select an
+exact runtime tick shape and apply a method-body-only transformation through a bootstrap-visible,
+JDK-only bridge. Mod-only Fabric uses loader-provided Mixin, while mod-only Forge uses its native tick
+event bus. Submitted code targets the real game namespace and class loader directly.
+
+## Build and run
+
+```powershell
+.\gradlew.bat clean prepareMcRepl inspectUniversalJar
+java -jar build\libs\mcrepl.jar
+```
+
+Running without arguments opens the graphical injector. It lists live JVMs, prioritizes likely
+Minecraft processes—including Prism Launcher and MultiMC launches—and loads the same JAR through
+dynamic attach. Explicit commands remain available:
+
+```text
+java -jar mcrepl.jar attach <pid>
+java -jar mcrepl.jar info <pid>
+java -jar mcrepl.jar exec <pid> <class-file> <binary-name> [method]
+java -jar mcrepl.jar exec-client <pid> <class-file> <binary-name> [method]
+java -jar mcrepl.jar exec-server <pid> <class-file> <binary-name> [method]
+java -jar mcrepl.jar stop <pid>
+```
+
+The injector does not require a JDK. It uses the JDK Attach API reflectively when available and
+appropriate, otherwise it extracts the current platform's bundled, checksum-pinned jattach 2.2
+binary. This supports plain JRE launchers and cross-Java attachment without relaunching through the
+target runtime. It still respects HotSpot's normal attach permissions and cannot override an
+explicitly disabled attach mechanism. Discovery records are stored under the per-user temporary
+`mcrepl` directory; the CLI can still read records written by pre-promotion spike builds.
+
+## Verification
+
+Run the fast plain-JVM late-attach, premain, transformer, catalog, and UI regression:
+
+```powershell
+.\scripts\run-local-agent-test.ps1
+```
+
+Run the focused plain-JRE and cross-Java native attach matrix:
+
+```powershell
+.\scripts\run-jre-attach-test.ps1 `
+  -Java8 C:\path\to\jdk8 -Java25 C:\path\to\jdk25
+```
+
+The matrix covers JRE 8→JRE 8, JRE 8→Java 25, JDK 25→JRE 8, and JDK 25→JDK 25. The first case
+deliberately runs both injector and target with the Java 8 `jre` executable, where `tools.jar` is not
+on the injector classpath. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the bundled
+jattach provenance and license.
+
+Run synchronized execution once on every provisioned server runtime:
+
+```powershell
+.\scripts\run-gate-d-server-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
+Run mod-only synchronized execution without Instrumentation on every Fabric/Forge server profile:
+
+```powershell
+.\scripts\run-mod-only-server-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
+The current owned anchors are Vanilla 26.2; Fabric 26.2 and 1.21.4; and Forge 26.2, 1.20.1,
+1.16.5, 1.13.2, 1.12.2, 1.8.9, and 1.7.10. The complete activation regression remains:
+
+```powershell
+.\scripts\run-server-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
+For the owned Vanilla client and integrated server:
+
+```powershell
+.\scripts\setup-vanilla-client.ps1 -IncludeAssets
+.\scripts\run-vanilla-client-test.ps1 -Activation agent-only
+.\scripts\run-vanilla-client-test.ps1 -Activation premain-only
+```
+
+See [`GATE_D_RESULTS.md`](GATE_D_RESULTS.md) for current synchronization evidence,
+[`SPIKE_RESULTS.md`](SPIKE_RESULTS.md) for the historical feasibility matrix, and
+[`UNIVERSAL_MCREPL_SPEC.md`](UNIVERSAL_MCREPL_SPEC.md) for architecture and scope.

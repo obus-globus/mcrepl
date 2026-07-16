@@ -1,0 +1,4 @@
+jattach 2.2
+Copyright 2021 Andrei Pangin
+
+Licensed under the Apache License, Version 2.0. See LICENSE.txt in this directory.

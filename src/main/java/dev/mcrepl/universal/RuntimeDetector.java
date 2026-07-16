@@ -1,0 +1,179 @@
+package dev.mcrepl.universal;
+
+import java.lang.instrument.Instrumentation;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+final class RuntimeDetector {
+    private RuntimeDetector() {}
+
+    static Map<String, Object> detect(Instrumentation instrumentation) {
+        return detect(instrumentation, null);
+    }
+
+    static Map<String, Object> detect(Instrumentation instrumentation, ClassLoader preferredLoader) {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("javaVersion", System.getProperty("java.version"));
+        result.put("javaFeature", Integer.valueOf(javaFeature()));
+        result.put("vmName", System.getProperty("java.vm.name"));
+        result.put("os", System.getProperty("os.name"));
+
+        Detection detection = inventory(instrumentation, preferredLoader);
+        ClassLoader reportedLoader = detection.gameLoader;
+        if (reportedLoader == null) {
+            reportedLoader = Thread.currentThread().getContextClassLoader();
+            if (reportedLoader == null) reportedLoader = ClassLoader.getSystemClassLoader();
+        }
+        result.put("minecraft", Boolean.valueOf(detection.minecraft));
+        result.put("loader", detection.loader);
+        result.put("side", detection.side);
+        result.put("supportLevel", detection.minecraft ? "detected" : "generic");
+        result.put("gameClassLoader", loaderName(reportedLoader));
+        result.put("loadedClassCount", Integer.valueOf(detection.loadedClassCount));
+        return result;
+    }
+
+    static ClassLoader gameLoader(Instrumentation instrumentation) {
+        return gameLoader(instrumentation, null);
+    }
+
+    static ClassLoader gameLoader(Instrumentation instrumentation, ClassLoader preferredLoader) {
+        Detection detection = inventory(instrumentation, preferredLoader);
+        if (detection.gameLoader != null) return detection.gameLoader;
+        if (preferredLoader != null) return preferredLoader;
+        ClassLoader context = Thread.currentThread().getContextClassLoader();
+        return context != null ? context : ClassLoader.getSystemClassLoader();
+    }
+
+    static int javaFeature() {
+        String specification = System.getProperty("java.specification.version", "8");
+        if (specification.startsWith("1.")) specification = specification.substring(2);
+        int dot = specification.indexOf('.');
+        if (dot >= 0) specification = specification.substring(0, dot);
+        try {
+            return Integer.parseInt(specification);
+        } catch (NumberFormatException ignored) {
+            return 8;
+        }
+    }
+
+    private static Detection inventory(Instrumentation instrumentation, ClassLoader preferredLoader) {
+        Detection result = new Detection();
+        if (instrumentation == null) {
+            probeResources(result, preferredLoader);
+            return result;
+        }
+        Class<?>[] classes = instrumentation.getAllLoadedClasses();
+        result.loadedClassCount = classes.length;
+        for (Class<?> loaded : classes) {
+            String name = loaded.getName();
+            if ("net.minecraft.client.Minecraft".equals(name)) {
+                result.minecraft = true;
+                result.side = "client";
+                result.gameLoader = loaded.getClassLoader();
+            } else if ("net.minecraft.server.MinecraftServer".equals(name)) {
+                result.minecraft = true;
+                if ("unknown".equals(result.side)) result.side = "server";
+                if (result.gameLoader == null) result.gameLoader = loaded.getClassLoader();
+            }
+
+            if (name.startsWith("net.fabricmc.loader.")) result.loader = "fabric";
+            if (name.startsWith("cpw.mods.fml.") || name.startsWith("net.minecraftforge.fml.")) {
+                if (!"fabric".equals(result.loader)) result.loader = "forge";
+            }
+        }
+        String authoritativeSide = loaderSide(result.gameLoader);
+        if (authoritativeSide != null) result.side = authoritativeSide;
+        return result;
+    }
+
+    private static void probeResources(Detection result, ClassLoader preferredLoader) {
+        ClassLoader context = preferredLoader;
+        if (context == null) context = Thread.currentThread().getContextClassLoader();
+        if (context == null) context = ClassLoader.getSystemClassLoader();
+        result.gameLoader = context;
+        if (has(context, "net/minecraft/client/Minecraft.class")) {
+            result.minecraft = true;
+            result.side = "client";
+        } else if (has(context, "net/minecraft/server/MinecraftServer.class")) {
+            result.minecraft = true;
+            result.side = "server";
+        }
+        if (has(context, "net/fabricmc/loader/api/FabricLoader.class")
+            || classExists(context, "net.fabricmc.loader.api.FabricLoader")) {
+            result.loader = "fabric";
+        } else if (has(context, "cpw/mods/fml/common/Loader.class")
+            || has(context, "net/minecraftforge/fml/common/Loader.class")
+            || has(context, "net/minecraftforge/fml/ModList.class")
+            || classExists(context, "cpw.mods.fml.common.Loader")
+            || classExists(context, "net.minecraftforge.fml.common.Loader")
+            || classExists(context, "net.minecraftforge.fml.ModList")
+            || classExists(context, "net.minecraftforge.fml.loading.FMLEnvironment")) {
+            result.loader = "forge";
+        }
+        String authoritativeSide = loaderSide(context);
+        if (authoritativeSide != null) result.side = authoritativeSide;
+    }
+
+    private static String loaderSide(ClassLoader loader) {
+        if (loader == null) return null;
+        try {
+            Class<?> handler = Class.forName("cpw.mods.fml.common.FMLCommonHandler", true, loader);
+            Object instance = handler.getMethod("instance").invoke(null);
+            Object side = handler.getMethod("getSide").invoke(instance);
+            return normalizeSide(side);
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> handler = Class.forName("net.minecraftforge.fml.common.FMLCommonHandler", true, loader);
+            Object instance = handler.getMethod("instance").invoke(null);
+            Object side = handler.getMethod("getSide").invoke(instance);
+            return normalizeSide(side);
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> environment = Class.forName("net.minecraftforge.fml.loading.FMLEnvironment", true, loader);
+            Object side = environment.getField("dist").get(null);
+            return normalizeSide(side);
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> fabricLoader = Class.forName("net.fabricmc.loader.api.FabricLoader", true, loader);
+            Object instance = fabricLoader.getMethod("getInstance").invoke(null);
+            Object side = fabricLoader.getMethod("getEnvironmentType").invoke(instance);
+            return normalizeSide(side);
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String normalizeSide(Object value) {
+        if (value == null) return null;
+        String text = String.valueOf(value).toLowerCase(java.util.Locale.ROOT);
+        if (text.contains("server")) return "server";
+        if (text.contains("client")) return "client";
+        return null;
+    }
+
+    private static boolean has(ClassLoader loader, String resource) {
+        return loader != null && loader.getResource(resource) != null;
+    }
+
+    private static boolean classExists(ClassLoader loader, String name) {
+        try {
+            Class.forName(name, false, loader);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String loaderName(ClassLoader loader) {
+        return loader == null ? "bootstrap" : loader.getClass().getName() + "@"
+            + Integer.toHexString(System.identityHashCode(loader));
+    }
+
+    private static final class Detection {
+        boolean minecraft;
+        String loader = "none";
+        String side = "unknown";
+        ClassLoader gameLoader;
+        int loadedClassCount;
+    }
+}

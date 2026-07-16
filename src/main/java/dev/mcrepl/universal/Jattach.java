@@ -1,0 +1,191 @@
+package dev.mcrepl.universal;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.StringReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Plain-JRE attach through vendored apangin/jattach 2.2 binaries. */
+final class Jattach {
+    private static final String RESOURCE_ROOT = "/META-INF/mcrepl/jattach/";
+    private static final Pattern AGENT_RETURN = Pattern.compile("return code[:=]\\s*(-?\\d+)",
+        Pattern.CASE_INSENSITIVE);
+    private static final Map<String, String> SHA256;
+    private static volatile File cachedBinary;
+
+    static {
+        Map<String, String> hashes = new LinkedHashMap<String, String>();
+        hashes.put("jattach-linux-x64", "a08cb795a1e8d11ea6c2dd6adf8c9edead9a7c3bbca07681dad79cc3eaec0ef4");
+        hashes.put("jattach-linux-arm64", "a2b015914a1e7db4387884d68e5970e2473aea26e3309153644ce2d66a046293");
+        hashes.put("jattach-macos", "e0a397ab291954d4aa1b980a3ffa78a6792c59bb1bd3b7ed43a55966801bfdd9");
+        hashes.put("jattach-windows-x64.exe", "0a2358700b1294fdd7f3db23b28e4d9e5577025d694c3abf851bed9d73c9c1b1");
+        SHA256 = Collections.unmodifiableMap(hashes);
+    }
+
+    private Jattach() {}
+
+    static boolean isSupportedPlatform() {
+        return resourceFor(System.getProperty("os.name", ""), System.getProperty("os.arch", "")) != null;
+    }
+
+    static void loadAgent(
+        String pid,
+        File agentJar,
+        String agentArguments,
+        Attacher.Log log)
+        throws Exception {
+        File binary = extractBinary();
+        String option = agentJar.getCanonicalPath()
+            + (agentArguments == null || agentArguments.isEmpty() ? "" : "=" + agentArguments);
+        final int[] agentReturn = {Integer.MIN_VALUE};
+        int exit = run(new String[] {
+            binary.getAbsolutePath(), pid, "load", "instrument", "false", option
+        }, new LineConsumer() {
+            @Override
+            public void accept(String line) {
+                log.message(line);
+                Matcher match = AGENT_RETURN.matcher(line);
+                if (match.find()) agentReturn[0] = Integer.parseInt(match.group(1));
+            }
+        });
+        if (exit != 0) throw new IllegalStateException("jattach exited with code " + exit);
+        if (agentReturn[0] != Integer.MIN_VALUE && agentReturn[0] != 0) {
+            throw new IllegalStateException("agentmain returned " + agentReturn[0]);
+        }
+        if (agentReturn[0] == Integer.MIN_VALUE) {
+            log.message("jattach delivered the load command without reporting an agent return code");
+        }
+    }
+
+    static Properties systemProperties(String pid) throws Exception {
+        File binary = extractBinary();
+        final StringBuilder output = new StringBuilder();
+        int exit = run(new String[] {
+            binary.getAbsolutePath(), pid, "jcmd", "VM.system_properties"
+        }, new LineConsumer() {
+            @Override
+            public void accept(String line) {
+                output.append(line).append('\n');
+            }
+        });
+        if (exit != 0) throw new IllegalStateException("jattach property query exited with code " + exit);
+        Properties result = new Properties();
+        result.load(new StringReader(output.toString()));
+        return result;
+    }
+
+    static String resourceFor(String osName, String architecture) {
+        String os = osName.toLowerCase(Locale.ROOT);
+        String arch = architecture.toLowerCase(Locale.ROOT);
+        boolean x64 = arch.equals("amd64") || arch.equals("x86_64") || arch.equals("x64");
+        boolean arm64 = arch.equals("aarch64") || arch.equals("arm64");
+        if (os.contains("win")) return x64 ? "jattach-windows-x64.exe" : null;
+        if (os.contains("mac") || os.contains("darwin")) return x64 || arm64 ? "jattach-macos" : null;
+        if (os.contains("linux")) {
+            if (x64) return "jattach-linux-x64";
+            if (arm64) return "jattach-linux-arm64";
+        }
+        return null;
+    }
+
+    static void verifyBundledResources() throws IOException {
+        for (Map.Entry<String, String> entry : SHA256.entrySet()) {
+            InputStream input = Jattach.class.getResourceAsStream(RESOURCE_ROOT + entry.getKey());
+            if (input == null) throw new FileNotFoundException("missing " + RESOURCE_ROOT + entry.getKey());
+            try {
+                String actual = sha256(readAll(input));
+                if (!entry.getValue().equals(actual)) {
+                    throw new IOException(entry.getKey() + " SHA-256 is " + actual + ", expected " + entry.getValue());
+                }
+            } finally {
+                input.close();
+            }
+        }
+    }
+
+    private static synchronized File extractBinary() throws IOException {
+        if (cachedBinary != null && cachedBinary.isFile()) return cachedBinary;
+        String resource = resourceFor(System.getProperty("os.name", ""), System.getProperty("os.arch", ""));
+        if (resource == null) {
+            throw new IOException("no bundled jattach binary for " + System.getProperty("os.name")
+                + " / " + System.getProperty("os.arch"));
+        }
+        Path directory = Files.createTempDirectory("mcrepl-jattach-");
+        directory.toFile().deleteOnExit();
+        Path output = directory.resolve(resource.endsWith(".exe") ? "jattach.exe" : "jattach");
+        InputStream input = Jattach.class.getResourceAsStream(RESOURCE_ROOT + resource);
+        if (input == null) throw new FileNotFoundException("missing bundled binary " + RESOURCE_ROOT + resource);
+        try {
+            Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            input.close();
+        }
+        verifySha256(output, SHA256.get(resource), resource);
+        File executable = output.toFile();
+        executable.deleteOnExit();
+        if (!executable.setExecutable(true, true) && !executable.canExecute()) {
+            throw new IOException("could not make extracted jattach executable: " + executable);
+        }
+        cachedBinary = executable;
+        return executable;
+    }
+
+    private static void verifySha256(Path file, String expected, String resource) throws IOException {
+        String actual = sha256(Files.readAllBytes(file));
+        if (!expected.equals(actual)) {
+            throw new IOException("bundled " + resource + " SHA-256 is " + actual + ", expected " + expected);
+        }
+    }
+
+    private static String sha256(byte[] content) throws IOException {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(content);
+            StringBuilder result = new StringBuilder(digest.length * 2);
+            for (byte value : digest) result.append(String.format("%02x", value & 0xff));
+            return result.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IOException("SHA-256 is unavailable", impossible);
+        }
+    }
+
+    private static int run(String[] command, LineConsumer output) throws Exception {
+        Process process = new ProcessBuilder(Arrays.asList(command)).redirectErrorStream(true).start();
+        BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+        try {
+            String line;
+            while ((line = reader.readLine()) != null) output.accept(line);
+        } finally {
+            reader.close();
+        }
+        return process.waitFor();
+    }
+
+    private static byte[] readAll(InputStream input) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
+        return output.toByteArray();
+    }
+
+    private interface LineConsumer {
+        void accept(String line);
+    }
+}

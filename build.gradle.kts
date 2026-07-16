@@ -1,0 +1,237 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+
+plugins {
+    java
+    id("com.gradleup.shadow") version "8.3.8"
+}
+
+group = "dev.mcrepl"
+version = "0.1.0"
+
+repositories {
+    mavenCentral()
+    maven("https://maven.fabricmc.net/")
+}
+
+val loaderStubs by sourceSets.creating
+val hookBridge by sourceSets.creating
+val testTarget by sourceSets.creating
+val testSnippet by sourceSets.creating
+
+sourceSets.main {
+    compileClasspath += loaderStubs.output
+}
+
+dependencies {
+    implementation("org.ow2.asm:asm:9.9.1")
+    compileOnly("net.fabricmc:sponge-mixin:0.16.3+mixin.0.8.7")
+}
+
+sourceSets.named("testTarget") {
+    compileClasspath += sourceSets.main.get().output + configurations.runtimeClasspath.get()
+    runtimeClasspath += output + compileClasspath + hookBridge.output
+}
+
+tasks.named("compileJava") {
+    dependsOn(tasks.named("compileLoaderStubsJava"))
+}
+
+tasks.named("compileTestTargetJava") {
+    dependsOn(tasks.named("compileJava"), tasks.named("hookBridgeClasses"))
+}
+
+val hookBridgeJar by tasks.registering(Jar::class) {
+    dependsOn(tasks.named("hookBridgeClasses"))
+    archiveFileName.set("hook-bridge.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("bridge"))
+    from(hookBridge.output)
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
+    sourceCompatibility = "8"
+    targetCompatibility = "8"
+    options.compilerArgs.addAll(listOf("-Xlint:all,-options"))
+}
+
+tasks.withType<Jar>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+tasks.jar {
+    archiveFileName.set("mcrepl-plain.jar")
+    manifest {
+        attributes(
+            "Manifest-Version" to "1.0",
+            "Implementation-Title" to "mcREPL",
+            "Implementation-Version" to project.version,
+            "Main-Class" to "dev.mcrepl.universal.Main",
+            "Premain-Class" to "dev.mcrepl.universal.Bootstrap",
+            "Agent-Class" to "dev.mcrepl.universal.Bootstrap",
+            "Can-Redefine-Classes" to "true",
+            "Can-Retransform-Classes" to "true",
+            "FMLModType" to "MOD",
+            "MixinConfigs" to "mcrepl.mixins.json"
+        )
+    }
+}
+
+tasks.shadowJar {
+    dependsOn(hookBridgeJar)
+    archiveFileName.set("mcrepl-shadow.jar")
+    archiveClassifier.set("")
+    relocate("org.objectweb.asm", "dev.mcrepl.universal.internal.asm")
+    manifest.inheritFrom(tasks.jar.get().manifest)
+}
+
+val universalJar by tasks.registering(Jar::class) {
+    dependsOn(tasks.shadowJar, hookBridgeJar)
+    archiveFileName.set("mcrepl.jar")
+    manifest.from(tasks.jar.get().manifest)
+    from(tasks.shadowJar.flatMap { it.archiveFile }.map { zipTree(it) }) {
+        exclude("META-INF/MANIFEST.MF")
+    }
+    from(hookBridgeJar.flatMap { it.archiveFile }) {
+        into("META-INF/mcrepl")
+        rename { "hook-bridge.jar" }
+    }
+}
+
+val verifyUniversalJar by tasks.registering {
+    dependsOn(universalJar)
+    group = "verification"
+    description = "Checks that every outer-JAR class is Java 8 bytecode and compile-only loader stubs are absent."
+
+    doLast {
+        val jarFile = universalJar.get().archiveFile.get().asFile
+        ZipFile(jarFile).use { zip ->
+            val nativeHashes = mapOf(
+                "jattach-linux-x64" to "a08cb795a1e8d11ea6c2dd6adf8c9edead9a7c3bbca07681dad79cc3eaec0ef4",
+                "jattach-linux-arm64" to "a2b015914a1e7db4387884d68e5970e2473aea26e3309153644ce2d66a046293",
+                "jattach-macos" to "e0a397ab291954d4aa1b980a3ffa78a6792c59bb1bd3b7ed43a55966801bfdd9",
+                "jattach-windows-x64.exe" to "0a2358700b1294fdd7f3db23b28e4d9e5577025d694c3abf851bed9d73c9c1b1"
+            )
+            nativeHashes.forEach { (name, expected) ->
+                val entry = zip.getEntry("META-INF/mcrepl/jattach/$name")
+                check(entry != null) { "bundled native attach resource is missing: $name" }
+                val digest = MessageDigest.getInstance("SHA-256")
+                    .digest(zip.getInputStream(entry).use { it.readBytes() })
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                check(digest == expected) { "$name SHA-256 is $digest, expected $expected" }
+            }
+            check(zip.getEntry("META-INF/mcrepl/jattach/LICENSE.txt") != null) {
+                "jattach license is missing"
+            }
+            check(zip.getEntry("META-INF/mcrepl/jattach/PROVENANCE.md") != null) {
+                "jattach provenance is missing"
+            }
+            check(zip.getEntry("META-INF/mcrepl/jattach/NOTICE.txt") != null) {
+                "jattach notice is missing"
+            }
+            val forbidden = listOf(
+                "net/fabricmc/api/ModInitializer.class",
+                "cpw/mods/fml/common/Mod.class",
+                "net/minecraftforge/fml/common/Mod.class",
+                "cpw/mods/fml/common/eventhandler/SubscribeEvent.class",
+                "cpw/mods/fml/common/gameevent/TickEvent.class",
+                "net/minecraftforge/fml/common/eventhandler/SubscribeEvent.class",
+                "net/minecraftforge/fml/common/gameevent/TickEvent.class",
+                "net/minecraftforge/eventbus/api/SubscribeEvent.class",
+                "net/minecraftforge/event/TickEvent.class",
+                "dev/mcrepl/universal/hook/HookBridge.class"
+            )
+            forbidden.forEach { name ->
+                check(zip.getEntry(name) == null) { "forbidden class leaked into outer JAR: $name" }
+            }
+            val bridgeEntry = zip.getEntry("META-INF/mcrepl/hook-bridge.jar")
+            check(bridgeEntry != null) {
+                "bootstrap hook bridge payload is missing"
+            }
+            ZipInputStream(zip.getInputStream(bridgeEntry)).use { nested ->
+                var bridgeClassFound = false
+                while (true) {
+                    val entry = nested.nextEntry ?: break
+                    if (!entry.name.endsWith(".class")) continue
+                    val header = ByteArray(8)
+                    var offset = 0
+                    while (offset < header.size) {
+                        val read = nested.read(header, offset, header.size - offset)
+                        check(read >= 0) { "short nested class header: ${entry.name}" }
+                        offset += read
+                    }
+                    val major = ((header[6].toInt() and 0xff) shl 8) or (header[7].toInt() and 0xff)
+                    check(major <= 52) { "${entry.name} has class major $major; bridge JAR must be Java 8 (52)" }
+                    if (entry.name == "dev/mcrepl/universal/hook/HookBridge.class") bridgeClassFound = true
+                }
+                check(bridgeClassFound) { "nested hook bridge class is missing" }
+            }
+
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (!entry.name.endsWith(".class")) continue
+                zip.getInputStream(entry).use { input ->
+                    val header = ByteArray(8)
+                    var offset = 0
+                    while (offset < header.size) {
+                        val read = input.read(header, offset, header.size - offset)
+                        check(read >= 0) { "short class header: ${entry.name}" }
+                        offset += read
+                    }
+                    val major = ((header[6].toInt() and 0xff) shl 8) or (header[7].toInt() and 0xff)
+                    check(major <= 52) { "${entry.name} has class major $major; outer JAR must be Java 8 (52)" }
+                }
+            }
+        }
+    }
+}
+
+tasks.assemble {
+    dependsOn(verifyUniversalJar)
+}
+
+tasks.register<JavaExec>("inspectUniversalJar") {
+    dependsOn(universalJar)
+    group = "verification"
+    classpath(universalJar.get().archiveFile)
+    mainClass.set("dev.mcrepl.universal.Main")
+    args("inspect")
+}
+
+tasks.register<JavaExec>("verifyGateDTransform") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.GateDTransformFixture")
+}
+
+tasks.register<JavaExec>("verifyHookCatalog") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.HookCatalogFixture")
+}
+
+tasks.register<JavaExec>("verifyInjectorUiDiscovery") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.InjectorUiDiscoveryFixture")
+}
+
+tasks.register<JavaExec>("verifyAttachBackends") {
+    dependsOn(tasks.named("compileTestTargetJava"), universalJar)
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.AttachBackendFixture")
+}
+
+tasks.register("prepareMcRepl") {
+    dependsOn(universalJar, tasks.named("compileTestTargetJava"), tasks.named("compileTestSnippetJava"),
+        verifyUniversalJar, tasks.named("verifyGateDTransform"), tasks.named("verifyHookCatalog"),
+        tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyAttachBackends"))
+    group = "verification"
+}

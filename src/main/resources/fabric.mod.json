@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "mcrepl",
+  "version": "0.1.0",
+  "name": "mcREPL",
+  "description": "Universal in-process REPL runtime for Minecraft.",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "dev.mcrepl.universal.loader.FabricEntrypoint"
+    ]
+  },
+  "mixins": [
+    "mcrepl.mixins.json"
+  ],
+  "depends": {
+    "java": ">=8"
+  }
+}
