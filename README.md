@@ -45,7 +45,12 @@ java -jar mcrepl.jar run <legacy-fabric-pid> Example.java --source-namespace=yar
 java -jar mcrepl.jar run <forge-1.7.10-pid> Example.java --source-namespace=mcp --mode=server-main
 java -jar mcrepl.jar mappings status
 java -jar mcrepl.jar mappings status --minecraft=1.12.2 --loader=vanilla
+java -jar mcrepl.jar help run
+java -jar mcrepl.jar exec-server --help
 ```
+
+Every command supports command-specific help through `help <command>` or `<command> --help` (`-h`
+also works). `help mappings status` documents the mapping catalog filters.
 
 `mappings status` is read-only. Without filters it prints the provider-owned pinned catalog and the
 dynamic Vanilla policy as JSON. The four old-Vanilla MCP anchors are local pinned catalog entries;

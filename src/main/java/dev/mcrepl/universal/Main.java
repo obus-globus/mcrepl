@@ -37,8 +37,23 @@ public final class Main {
             launchUi();
             return;
         }
-        if ("help".equals(arguments[0]) || "--help".equals(arguments[0])) {
+        if (isHelp(arguments[0])) {
+            if (arguments.length == 1) {
+                usage();
+                return;
+            }
+            if ((arguments.length == 2 && commandUsage(arguments[1]))
+                || (arguments.length == 3 && "mappings".equals(arguments[1])
+                    && "status".equals(arguments[2]) && commandUsage("mappings"))) {
+                return;
+            }
             usage();
+            System.exit(2);
+        }
+        if ((arguments.length == 2 && isHelp(arguments[1]) && commandUsage(arguments[0]))
+            || (arguments.length == 3 && "mappings".equals(arguments[0])
+                && "status".equals(arguments[1]) && isHelp(arguments[2])
+                && commandUsage("mappings"))) {
             return;
         }
         String command = arguments[0];
@@ -255,19 +270,87 @@ public final class Main {
         return result.toString();
     }
 
+    private static boolean isHelp(String argument) {
+        return "help".equals(argument) || "--help".equals(argument) || "-h".equals(argument);
+    }
+
+    private static boolean commandUsage(String command) {
+        if ("run".equals(command)) {
+            SourceCommand.usage(true);
+        } else if ("prepare".equals(command)) {
+            SourceCommand.usage(false);
+        } else if ("mappings".equals(command)) {
+            MappingCommand.usage();
+        } else if ("exec".equals(command) || "exec-server".equals(command)
+            || "exec-client".equals(command)) {
+            executionUsage(command);
+        } else if ("ui".equals(command)) {
+            simpleUsage("ui", "Open the graphical running-JVM picker and injector.");
+        } else if ("inspect".equals(command)) {
+            simpleUsage("inspect", "Print this JAR's path, version, entry points, and Java runtime.");
+        } else if ("attach".equals(command)) {
+            simpleUsage("attach <pid>", "Attach this JAR to a running JVM and start or upgrade mcREPL.");
+        } else if ("info".equals(command)) {
+            simpleUsage("info <pid>", "Print authenticated target, loader, hook, and endpoint state as JSON.");
+        } else if ("stop".equals(command)) {
+            simpleUsage("stop <pid>", "Stop mcREPL and verify restoration of installed hooks.");
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private static void simpleUsage(String syntax, String description) {
+        System.out.println("Usage: java -jar mcrepl.jar " + syntax);
+        System.out.println();
+        System.out.println(description);
+    }
+
+    private static void executionUsage(String command) {
+        String mode = "exec".equals(command) ? "asynchronously"
+            : ("exec-server".equals(command) ? "on the server main thread"
+                : "on the client main thread");
+        System.out.println("Usage: java -jar mcrepl.jar " + command
+            + " <pid> <class-or-archive> <binary-name> [method]");
+        System.out.println();
+        System.out.println("Execute a compiled submission " + mode + ".");
+        System.out.println();
+        System.out.println("Arguments:");
+        System.out.println("  <pid>               Running target JVM process id.");
+        System.out.println("  <class-or-archive>  A .class file or mcREPL submission archive.");
+        System.out.println("  <binary-name>       Fully qualified entry class, for example demo.Example.");
+        System.out.println("  [method]            Entry method name; default: run.");
+        entryMethodUsage();
+    }
+
+    static void entryMethodUsage() {
+        System.out.println();
+        System.out.println("Entry method:");
+        System.out.println("  <method>()");
+        System.out.println("  <method>(java.util.Map<String, Object> context)");
+        System.out.println("  The method may be static. A non-static method requires an accessible no-argument constructor.");
+        System.out.println("  Context keys include instrumentation, activationModes, runtime, and executionMode.");
+        System.out.println("  The returned value is reported as String.valueOf(result).");
+    }
+
     private static void usage() {
         System.out.println("mcREPL");
-        System.out.println("  java -jar mcrepl.jar                 # graphical injector");
-        System.out.println("  java -jar mcrepl.jar ui");
-        System.out.println("  java -jar mcrepl.jar inspect");
-        System.out.println("  java -jar mcrepl.jar attach <pid>");
-        System.out.println("  java -jar mcrepl.jar info <pid>");
-        System.out.println("  java -jar mcrepl.jar exec <pid> <class-or-archive> <binary-name> [method]");
-        System.out.println("  java -jar mcrepl.jar exec-server <pid> <class-or-archive> <binary-name> [method]");
-        System.out.println("  java -jar mcrepl.jar exec-client <pid> <class-or-archive> <binary-name> [method]");
-        System.out.println("  java -jar mcrepl.jar run <pid> <source.java> [--source-namespace=runtime|mojmap|yarn] [options]");
-        System.out.println("  java -jar mcrepl.jar prepare <pid> <source.java> --out=<classes.jar> [options]");
-        System.out.println("  java -jar mcrepl.jar mappings status [--minecraft=<version>] [--loader=<loader>] [options]");
-        System.out.println("  java -jar mcrepl.jar stop <pid>");
+        System.out.println("Usage: java -jar mcrepl.jar <command> [arguments]");
+        System.out.println("       java -jar mcrepl.jar              # graphical injector");
+        System.out.println();
+        System.out.println("Commands:");
+        System.out.println("  ui                 Open the graphical injector.");
+        System.out.println("  inspect            Inspect this universal JAR.");
+        System.out.println("  attach <pid>       Attach or upgrade mcREPL in a running JVM.");
+        System.out.println("  info <pid>         Print target and service information.");
+        System.out.println("  exec ...           Execute compiled bytecode asynchronously.");
+        System.out.println("  exec-server ...    Execute compiled bytecode on the server main thread.");
+        System.out.println("  exec-client ...    Execute compiled bytecode on the client main thread.");
+        System.out.println("  run ...            Compile, optionally remap, and execute Java source.");
+        System.out.println("  prepare ...        Compile and optionally remap Java source to an archive.");
+        System.out.println("  mappings status    Inspect available mapping providers.");
+        System.out.println("  stop <pid>         Stop mcREPL and restore installed hooks.");
+        System.out.println();
+        System.out.println("Run 'java -jar mcrepl.jar help <command>' or '<command> --help' for details.");
     }
 }

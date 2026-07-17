@@ -6,6 +6,20 @@ import java.io.File;
 final class MappingCommand {
     private MappingCommand() {}
 
+    static void usage() {
+        System.out.println("Usage: java -jar mcrepl.jar mappings status [options]");
+        System.out.println();
+        System.out.println("Print the provider-owned mapping catalog and dynamic Vanilla policy as JSON.");
+        System.out.println("This command is read-only and does not attach to a game.");
+        System.out.println();
+        System.out.println("Options:");
+        System.out.println("  --minecraft=<version>  Filter or inspect one exact Minecraft version.");
+        System.out.println("  --loader=<loader>      vanilla|fabric|legacy-fabric|forge");
+        System.out.println("  --cache=<directory>    Artifact cache directory.");
+        System.out.println("  --offline              Forbid metadata downloads.");
+        System.out.println("  --refresh              Refresh remote metadata; conflicts with --offline.");
+    }
+
     static void run(String[] arguments) throws Exception {
         if (arguments.length < 1 || !"status".equals(arguments[0])) {
             throw new IllegalArgumentException("mappings requires: status [options]");

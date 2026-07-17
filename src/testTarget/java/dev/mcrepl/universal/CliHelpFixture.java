@@ -1,0 +1,75 @@
+package dev.mcrepl.universal;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+
+/** Plain-JVM regression for complete, command-addressable CLI help. */
+public final class CliHelpFixture {
+    private CliHelpFixture() {}
+
+    public static void main(String[] arguments) throws Exception {
+        String global = capture("--help");
+        check(global.contains("help <command>"), "global command-help discovery");
+        check(global.contains("mappings status"), "global mappings command");
+
+        String run = capture("run", "--help");
+        check(run.equals(capture("help", "run")), "run help aliases");
+        check(run.contains("--source-namespace=runtime|mojmap|yarn|mcp"),
+            "all source namespaces");
+        check(run.contains("--mode=async|client-main|server-main"), "execution modes");
+        check(run.contains("--method=<name>"), "source method option");
+        check(run.contains("<method>(java.util.Map<String, Object> context)"),
+            "entry method context signature");
+
+        String prepare = capture("prepare", "-h");
+        check(prepare.contains("--out=<classes.jar>"), "prepare output");
+        check(prepare.contains("--offline"), "prepare offline option");
+
+        String exec = capture("help", "exec-server");
+        check(exec.equals(capture("exec-server", "--help")), "exec help aliases");
+        check(exec.contains("[method]"), "positional method");
+        check(exec.contains("default: run"), "method default");
+        check(exec.contains("non-static method requires an accessible no-argument constructor"),
+            "instance method contract");
+
+        String mappings = capture("mappings", "status", "--help");
+        check(mappings.equals(capture("help", "mappings", "status")),
+            "mappings help aliases");
+        check(mappings.equals(capture("mappings", "--help")), "mappings short help form");
+        check(mappings.contains("vanilla|fabric|legacy-fabric|forge"), "loader values");
+        check(mappings.contains("--refresh"), "mapping refresh option");
+        rejects(new String[] {"prepare", "0", "missing.java", "--mode=async"},
+            "--mode applies to run", "prepare rejects run-only option");
+        rejects(new String[] {"run", "0", "missing.java", "--out=classes.jar"},
+            "--out applies to prepare", "run rejects prepare-only option");
+        System.out.println("PASS: command-specific CLI help");
+    }
+
+    private static String capture(String... arguments) throws Exception {
+        PrintStream original = System.out;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        PrintStream output = new PrintStream(bytes, true, "UTF-8");
+        try {
+            System.setOut(output);
+            Main.main(arguments);
+        } finally {
+            System.setOut(original);
+            output.close();
+        }
+        return bytes.toString("UTF-8").replace("\r\n", "\n");
+    }
+
+    private static void rejects(String[] arguments, String message, String label) throws Exception {
+        boolean rejected = false;
+        try {
+            Main.main(arguments);
+        } catch (IllegalArgumentException expected) {
+            rejected = expected.getMessage().contains(message);
+        }
+        check(rejected, label);
+    }
+
+    private static void check(boolean condition, String label) {
+        if (!condition) throw new AssertionError("failed: " + label);
+    }
+}

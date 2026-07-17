@@ -26,6 +26,39 @@ final class SourceCommand {
 
     private SourceCommand() {}
 
+    static void usage(boolean execute) {
+        System.out.println("Usage: java -jar mcrepl.jar " + (execute ? "run" : "prepare")
+            + " <pid> <source.java>"
+            + (execute ? " [options]" : " --out=<classes.jar> [options]"));
+        System.out.println();
+        System.out.println(execute
+            ? "Compile, optionally remap, and execute a Java source submission."
+            : "Compile and optionally remap Java source into an mcREPL submission archive.");
+        System.out.println();
+        System.out.println("Options:");
+        if (execute) {
+            System.out.println("  --mode=async|client-main|server-main  Execution lane; default: async.");
+            System.out.println("  --method=<name>                       Entry method; default: run.");
+        } else {
+            System.out.println("  --out=<classes.jar>                   Required output archive path.");
+        }
+        System.out.println("  --class=<binary-name>                 Entry class; inferred from source by default.");
+        System.out.println("  --source-namespace=runtime|mojmap|yarn|mcp");
+        System.out.println("                                         Source names; default: runtime.");
+        System.out.println("  --classpath=<paths>                   Extra compile paths, separated by the OS path separator.");
+        System.out.println("  --javac=<path>                        External javac executable.");
+        System.out.println("  --release=<java-version>              Requested compiler release, capped by target Java.");
+        System.out.println("  --minecraft=<exact-version>           Exact version for mapped source when target evidence needs it.");
+        System.out.println("  --cache=<directory>                   Artifact and generated-JAR cache directory.");
+        System.out.println("  --offline                             Forbid mapping/artifact downloads.");
+        System.out.println("  --refresh                             Refresh remote provider references; conflicts with --offline.");
+        System.out.println("  --verbose                             Print compiler, classpath, classes, and mapping profile.");
+        if (execute) Main.entryMethodUsage();
+        System.out.println();
+        System.out.println("Mapped source data is downloaded on demand and cached; it is not embedded in mcrepl.jar.");
+        System.out.println("Compilation requires an in-process JDK compiler or --javac; the target may run on a JRE.");
+    }
+
     static void run(String[] arguments, boolean execute) throws Exception {
         Options options = Options.parse(arguments, execute);
         Map<String, Object> info = Json.decodeObject(Main.request(options.pid, "GET", "/info", null));
@@ -259,9 +292,13 @@ final class SourceCommand {
             result.pid = arguments[0];
             result.source = new File(arguments[1]).getCanonicalFile();
             for (String argument : Arrays.copyOfRange(arguments, 2, arguments.length)) {
-                if (argument.startsWith("--mode=")) result.mode = argument.substring(7);
-                else if (argument.startsWith("--method=")) result.method = argument.substring(9);
-                else if (argument.startsWith("--class=")) result.className = argument.substring(8);
+                if (argument.startsWith("--mode=")) {
+                    if (!execute) throw new IllegalArgumentException("--mode applies to run, not prepare");
+                    result.mode = argument.substring(7);
+                } else if (argument.startsWith("--method=")) {
+                    if (!execute) throw new IllegalArgumentException("--method applies to run, not prepare");
+                    result.method = argument.substring(9);
+                } else if (argument.startsWith("--class=")) result.className = argument.substring(8);
                 else if (argument.startsWith("--source-namespace=")) {
                     result.sourceNamespace = argument.substring("--source-namespace=".length());
                 } else if (argument.startsWith("--classpath=")) {
@@ -276,6 +313,7 @@ final class SourceCommand {
                 } else if (argument.startsWith("--release=")) {
                     result.release = Integer.valueOf(argument.substring(10));
                 } else if (argument.startsWith("--out=")) {
+                    if (execute) throw new IllegalArgumentException("--out applies to prepare, not run");
                     result.output = new File(argument.substring(6)).getCanonicalFile();
                 } else if (argument.startsWith("--minecraft=")) {
                     result.minecraftVersion = argument.substring("--minecraft=".length());
