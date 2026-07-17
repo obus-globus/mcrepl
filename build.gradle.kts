@@ -277,6 +277,16 @@ tasks.register<JavaExec>("verifyMojangProvider") {
         ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
 }
 
+tasks.register<JavaExec>("verifyFabricProvider") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Opt-in live proof of exact Fabric Tiny/official provider pipelines and cache reuse."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.FabricProviderFixture")
+    args(project.findProperty("mcreplTestCache")?.toString()
+        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
+}
+
 tasks.register<JavaExec>("verifyArtifactCache") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"

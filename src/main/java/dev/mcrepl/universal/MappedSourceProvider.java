@@ -1,0 +1,73 @@
+package dev.mcrepl.universal;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+/** Selects an exact mapping pipeline from the target's authenticated identity. */
+final class MappedSourceProvider {
+    private MappedSourceProvider() {}
+
+    @SuppressWarnings("unchecked")
+    static Resolution resolve(
+        Map<String, Object> targetInfo,
+        String requestedVersion,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        Object rawTarget = targetInfo.get("target");
+        if (!(rawTarget instanceof Map)) {
+            throw new IllegalArgumentException("target identity is absent or invalid");
+        }
+        Map<String, Object> target = (Map<String, Object>) rawTarget;
+        String loader = string(target.get("loader"));
+        if ("vanilla".equals(loader)) {
+            MojangProvider.Resolution mojang = MojangProvider.resolve(
+                targetInfo, requestedVersion, cache, offline, refresh, verbose);
+            return fromMojang(mojang);
+        }
+        if ("fabric".equals(loader)) {
+            return FabricProvider.resolve(
+                targetInfo, requestedVersion, cache, offline, refresh, verbose);
+        }
+        throw new IllegalArgumentException(
+            "Mojmap source is not implemented for loader=" + loader + "; supported loaders: vanilla, fabric");
+    }
+
+    static Resolution fromMojang(MojangProvider.Resolution mojang) {
+        List<Stage> stages = new ArrayList<Stage>();
+        stages.add(new Stage("mojmap-to-runtime", mojang.namedGameJar, mojang.mappings));
+        return new Resolution(mojang.compileClasspath, stages, mojang.report);
+    }
+
+    private static String string(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    static final class Resolution {
+        final List<File> compileClasspath;
+        final List<Stage> stages;
+        final Map<String, Object> report;
+
+        Resolution(List<File> compileClasspath, List<Stage> stages, Map<String, Object> report) {
+            this.compileClasspath = Collections.unmodifiableList(new ArrayList<File>(compileClasspath));
+            this.stages = Collections.unmodifiableList(new ArrayList<Stage>(stages));
+            this.report = report;
+        }
+    }
+
+    static final class Stage {
+        final String name;
+        final File sourceHierarchyJar;
+        final NameMappings mappings;
+
+        Stage(String name, File sourceHierarchyJar, NameMappings mappings) {
+            this.name = name;
+            this.sourceHierarchyJar = sourceHierarchyJar;
+            this.mappings = mappings;
+        }
+    }
+}

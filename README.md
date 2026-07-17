@@ -38,6 +38,7 @@ classes:
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=runtime --mode=server-main
 java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out=example-classes.jar
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraft=1.20.1 --mode=server-main
+java -jar mcrepl.jar run <fabric-pid> Example.java --source-namespace=mojmap --mode=server-main
 ```
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
@@ -47,9 +48,14 @@ mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct g
 libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
-execution independently selects the client or server lane. Other Vanilla versions, Fabric, Legacy
-Fabric, Forge, Yarn, and MCP providers remain staged work; unsupported combinations fail instead of
-selecting a nearby mapping profile.
+execution independently selects the client or server lane. Other Vanilla versions, Legacy Fabric,
+Forge, Yarn, and MCP providers remain staged work; unsupported combinations fail instead of selecting
+a nearby mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first Fabric exceptions:
+the provider validates authoritative loader/runtime evidence, maps Mojmap through the checksum-pinned
+official-to-Intermediary Tiny v1 artifact for 1.21.4, and uses the loader-reported official/Mojmap
+identity path for 26.2. This initial slice deliberately exposes Minecraft classes only; Fabric API,
+loader-development artifacts, target mods, access wideners, and Yarn source names are not yet
+automatic compile dependencies.
 
 The artifact cache defaults to the platform user cache and can be changed with `--cache=<directory>`
 or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` refreshes provider

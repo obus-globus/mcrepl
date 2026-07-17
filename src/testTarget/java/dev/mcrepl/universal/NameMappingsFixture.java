@@ -66,6 +66,23 @@ public final class NameMappingsFixture {
         inverseHierarchy.add(mapped);
         byte[] restored = mappings.obfuscatedToNamed(inverseHierarchy).remap(mapped);
         check("named/Child".equals(new ClassReader(restored).getClassName()), "inverse class mapping");
+
+        NameMappings intermediary = NameMappings.parseTinyV1(
+            "v1\tofficial\tintermediary\n"
+                + "CLASS\ta\tnet/minecraft/class_1\n"
+                + "CLASS\td\tnet/minecraft/class_2\n"
+                + "FIELD\ta\tI\tb\tfield_1\n"
+                + "METHOD\ta\t()Ljava/lang/String;\tc\tmethod_1\n"
+                + "METHOD\td\t()V\te\tmethod_2\n");
+        check(intermediary.classCount() == 2, "Tiny class count");
+        check(intermediary.fieldCount() == 1, "Tiny field count");
+        check(intermediary.methodCount() == 2, "Tiny method count");
+        NameMappings.View intermediaryView = intermediary.namedToObfuscated(inverseHierarchy);
+        check("net/minecraft/class_2".equals(intermediaryView.map("d")), "Tiny class mapping");
+        check("field_1".equals(intermediaryView.mapFieldName("d", "b", "I")),
+            "Tiny inherited field mapping");
+        check("method_1".equals(intermediaryView.mapMethodName(
+            "d", "c", "()Ljava/lang/String;")), "Tiny inherited method mapping");
         System.out.println("name mappings fixture passed");
     }
 

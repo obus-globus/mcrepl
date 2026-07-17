@@ -78,6 +78,36 @@ final class MojangProvider {
                     + "; expected " + expectedNamespace);
         }
 
+        return resolveOfficial(version, side, target, cache, offline, refresh, verbose);
+    }
+
+    static Resolution resolveOfficial(
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
+            throw new IllegalArgumentException("unsupported official distribution side: " + side);
+        }
+        if (!supportedVersion(version)) {
+            throw new IllegalArgumentException(
+                "the Mojang provider supports 1.20.1, 1.21.4, and 26.2; requested " + version);
+        }
+        return resolveOfficial(version, side, null, cache, offline, refresh, verbose);
+    }
+
+    private static Resolution resolveOfficial(
+        String version,
+        String side,
+        Map<String, Object> target,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        String expectedNamespace = runtimeNamespace(version, side);
+
         ArtifactCache.Resolved manifest = cache.fetch(
             "mojang", "version-manifest-v2", VERSION_MANIFEST, null, null,
             ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
@@ -109,8 +139,9 @@ final class MojangProvider {
             artifacts = extractServer(cache, distribution.file);
         }
         String gameHash = ArtifactCache.sha256(artifacts.gameJar);
-        String identityProof = verifyTargetArtifact(
-            target, version, side, distribution.sha256, gameHash);
+        String identityProof = target == null
+            ? "official-artifacts-for-authoritative-loader-target"
+            : verifyTargetArtifact(target, version, side, distribution.sha256, gameHash);
 
         NameMappings mappings = identityMappings
             ? NameMappings.identity() : NameMappings.parseMojang(mappingsArtifact.file.toPath());

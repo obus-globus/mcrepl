@@ -37,14 +37,14 @@ final class SourceCommand {
         }
         int targetJava = number(info.get("javaFeature"), "target info javaFeature");
         SourceCompiler.preflight(targetJava, options.release, options.javac);
-        MojangProvider.Resolution mapping = null;
+        MappedSourceProvider.Resolution mapping = null;
         List<File> compileClasspath = new ArrayList<File>();
         if ("runtime".equals(options.sourceNamespace)) {
             compileClasspath.addAll(options.classpath);
         } else if ("mojmap".equals(options.sourceNamespace)) {
             ArtifactCache cache = new ArtifactCache(
                 options.cache == null ? ArtifactCache.defaultRoot() : options.cache);
-            mapping = MojangProvider.resolve(
+            mapping = MappedSourceProvider.resolve(
                 info, options.minecraftVersion, cache, options.offline, options.refresh, options.verbose);
             compileClasspath.addAll(mapping.compileClasspath);
             compileClasspath.addAll(options.classpath);
@@ -73,11 +73,13 @@ final class SourceCommand {
             }
             Map<String, byte[]> submissionClasses = compiled.classes;
             if (mapping != null) {
-                ClassHierarchy hierarchy = ClassHierarchy.fromJar(mapping.namedGameJar);
-                hierarchy.addAll(compiled.classes.values());
-                NameMappings.View remapper = mapping.mappings.namedToObfuscated(hierarchy);
-                submissionClasses = remap(compiled.classes, remapper);
-                entryClass = binary(remapper.map(internal(entryClass)));
+                for (MappedSourceProvider.Stage stage : mapping.stages) {
+                    ClassHierarchy hierarchy = ClassHierarchy.fromJar(stage.sourceHierarchyJar);
+                    hierarchy.addAll(submissionClasses.values());
+                    NameMappings.View remapper = stage.mappings.namedToObfuscated(hierarchy);
+                    submissionClasses = remap(submissionClasses, remapper);
+                    entryClass = binary(remapper.map(internal(entryClass)));
+                }
             }
             if (!submissionClasses.containsKey(entryClass)) {
                 throw new IllegalArgumentException(
@@ -121,7 +123,7 @@ final class SourceCommand {
         int archiveBytes,
         String hash,
         List<File> compileClasspath,
-        MojangProvider.Resolution mapping) {
+        MappedSourceProvider.Resolution mapping) {
         System.err.println("[mcrepl] prepared sourceNamespace=" + options.sourceNamespace
             + " targetJava=" + targetJava
             + " compiler=\"" + compiled.compilerIdentity + "\""

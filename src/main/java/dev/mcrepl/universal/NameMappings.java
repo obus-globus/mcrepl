@@ -26,7 +26,7 @@ import org.objectweb.asm.commons.MethodRemapper;
 import org.objectweb.asm.commons.RecordComponentRemapper;
 import org.objectweb.asm.commons.Remapper;
 
-/** Bidirectional class/member mappings parsed from Mojang's ProGuard mapping files. */
+/** Bidirectional class/member mappings parsed from Mojang ProGuard or Fabric Tiny files. */
 final class NameMappings {
     private final Map<String, String> namedToObfuscatedClasses;
     private final Map<String, String> obfuscatedToNamedClasses;
@@ -132,6 +132,64 @@ final class NameMappings {
             classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
     }
 
+    static NameMappings parseTinyV1(Path file) throws IOException {
+        return parseTinyV1(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+    }
+
+    /** Parses the official-to-runtime two-namespace Tiny v1 files published by Fabric. */
+    static NameMappings parseTinyV1(String text) {
+        String[] lines = text.split("\\r?\\n");
+        if (lines.length == 0) throw bad(0, "empty Tiny mapping");
+        String[] header = lines[0].split("\\t", -1);
+        if (header.length != 3 || !"v1".equals(header[0])
+            || !"official".equals(header[1]) || header[2].isEmpty()) {
+            throw bad(0, "expected Tiny v1 official-to-runtime header");
+        }
+
+        Map<String, String> classes = new LinkedHashMap<String, String>();
+        List<TinyMember> members = new ArrayList<TinyMember>();
+        for (int lineNumber = 1; lineNumber < lines.length; lineNumber++) {
+            String raw = lines[lineNumber];
+            if (raw.isEmpty()) continue;
+            String[] columns = raw.split("\\t", -1);
+            if (columns.length == 3 && "CLASS".equals(columns[0])) {
+                requireTiny(columns[1], lineNumber, "class source name");
+                requireTiny(columns[2], lineNumber, "class target name");
+                putUnique(classes, columns[1], columns[2], "class");
+            } else if (columns.length == 5
+                && ("FIELD".equals(columns[0]) || "METHOD".equals(columns[0]))) {
+                for (int column = 1; column < columns.length; column++) {
+                    requireTiny(columns[column], lineNumber, "member column " + column);
+                }
+                members.add(new TinyMember(
+                    "METHOD".equals(columns[0]), columns[1], columns[2], columns[3], columns[4]));
+            } else {
+                throw bad(lineNumber, "invalid Tiny v1 entry");
+            }
+        }
+
+        Map<String, String> inverseClasses = invert(classes, "class");
+        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        for (TinyMember member : members) {
+            String targetOwner = mapClass(classes, member.owner);
+            String targetDescriptor = mapDescriptor(member.descriptor, classes);
+            MemberKey sourceKey = new MemberKey(member.owner, member.sourceName, member.descriptor);
+            MemberKey targetKey = new MemberKey(targetOwner, member.targetName, targetDescriptor);
+            if (member.method) {
+                putUnique(forwardMethods, sourceKey, member.targetName, "method");
+                putUnique(inverseMethods, targetKey, member.sourceName, "method");
+            } else {
+                putUnique(forwardFields, sourceKey, member.targetName, "field");
+                putUnique(inverseFields, targetKey, member.sourceName, "field");
+            }
+        }
+        return new NameMappings(
+            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+    }
+
     View namedToObfuscated(ClassHierarchy namedHierarchy) {
         return new View(
             namedToObfuscatedClasses,
@@ -188,6 +246,21 @@ final class NameMappings {
     private static String mapClass(Map<String, String> classes, String internalName) {
         String mapped = classes.get(internalName);
         return mapped == null ? internalName : mapped;
+    }
+
+    private static String mapDescriptor(final String descriptor, final Map<String, String> classes) {
+        Remapper remapper = new Remapper(Opcodes.ASM9) {
+            @Override
+            public String map(String internalName) {
+                return mapClass(classes, internalName);
+            }
+        };
+        return descriptor.startsWith("(")
+            ? remapper.mapMethodDesc(descriptor) : remapper.mapDesc(descriptor);
+    }
+
+    private static void requireTiny(String value, int lineNumber, String label) {
+        if (value.isEmpty()) throw bad(lineNumber, "empty " + label);
     }
 
     private static <K> void putUnique(Map<K, String> map, K key, String value, String kind) {
@@ -509,6 +582,27 @@ final class NameMappings {
             StringBuilder result = new StringBuilder();
             for (int i = 0; i < dimensions; i++) result.append('[');
             return result.append(descriptor).toString();
+        }
+    }
+
+    private static final class TinyMember {
+        final boolean method;
+        final String owner;
+        final String descriptor;
+        final String sourceName;
+        final String targetName;
+
+        TinyMember(
+            boolean method,
+            String owner,
+            String descriptor,
+            String sourceName,
+            String targetName) {
+            this.method = method;
+            this.owner = owner;
+            this.descriptor = descriptor;
+            this.sourceName = sourceName;
+            this.targetName = targetName;
         }
     }
 
