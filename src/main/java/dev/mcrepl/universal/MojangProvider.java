@@ -23,8 +23,9 @@ import org.objectweb.asm.ClassReader;
 
 /** Official Mojang metadata/mappings provider for exact obfuscated Vanilla distributions. */
 final class MojangProvider {
+    private static final String SUPPORTED_VERSIONS = "1.16.5, 1.17.1, 1.20.1, 1.21.4, and 26.2";
     private static final URL VERSION_MANIFEST;
-    private static final String ENGINE_VERSION = "mojang-proguard-asm-3";
+    private static final String ENGINE_VERSION = "mojang-proguard-asm-4";
 
     static {
         try {
@@ -64,7 +65,8 @@ final class MojangProvider {
         }
         if (!supportedVersion(version)) {
             throw new IllegalArgumentException(
-                "the Mojang provider supports Vanilla 1.20.1, 1.21.4, and 26.2; requested " + version);
+                "the Mojang provider supports Vanilla " + SUPPORTED_VERSIONS
+                    + "; requested " + version);
         }
         if (detectedVersion != null && !detectedVersion.equals(version)) {
             throw new IllegalArgumentException(
@@ -93,7 +95,7 @@ final class MojangProvider {
         }
         if (!supportedVersion(version)) {
             throw new IllegalArgumentException(
-                "the Mojang provider supports 1.20.1, 1.21.4, and 26.2; requested " + version);
+                "the Mojang provider supports " + SUPPORTED_VERSIONS + "; requested " + version);
         }
         return resolveOfficial(version, side, null, cache, offline, refresh, verbose);
     }
@@ -389,7 +391,8 @@ final class MojangProvider {
     }
 
     private static boolean supportedVersion(String version) {
-        return "1.20.1".equals(version) || "1.21.4".equals(version) || "26.2".equals(version);
+        return "1.16.5".equals(version) || "1.17.1".equals(version)
+            || "1.20.1".equals(version) || "1.21.4".equals(version) || "26.2".equals(version);
     }
 
     static void remapJar(File inputFile, File outputFile, NameMappings.View mappings) throws Exception {
@@ -409,8 +412,9 @@ final class MojangProvider {
                 byte[] content = read(input.getInputStream(original), ArtifactCache.MAX_ARTIFACT_BYTES);
                 String name = original.getName();
                 if (name.endsWith(".class")) {
+                    String multiReleasePrefix = multiReleasePrefix(name);
                     content = mappings.remap(content);
-                    name = new ClassReader(content).getClassName() + ".class";
+                    name = multiReleasePrefix + new ClassReader(content).getClassName() + ".class";
                 }
                 if (!written.add(name)) throw new IOException("remapped JAR entry collision: " + name);
                 ZipEntry entry = new ZipEntry(name);
@@ -426,6 +430,13 @@ final class MojangProvider {
                 input.close();
             }
         }
+    }
+
+    private static String multiReleasePrefix(String entryName) {
+        String prefix = "META-INF/versions/";
+        if (!entryName.startsWith(prefix)) return "";
+        int versionEnd = entryName.indexOf('/', prefix.length());
+        return versionEnd < 0 ? "" : entryName.substring(0, versionEnd + 1);
     }
 
     private static boolean signature(String name) {

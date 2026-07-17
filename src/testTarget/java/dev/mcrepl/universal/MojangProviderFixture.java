@@ -67,6 +67,28 @@ public final class MojangProviderFixture {
             throw new AssertionError("warm offline client provider output differs");
         }
 
+        target.put("minecraftVersion", "1.16.5");
+        target.put("runtimeNamespace", "mojang-obf:1.16.5:dedicated-server");
+        target.put("distributionSide", "dedicated-server");
+        MojangProvider.Resolution server1165 = MojangProvider.resolve(
+            info, "1.16.5", new ArtifactCache(new File(arguments[0])), false, false, true);
+        assertNamedClass(server1165, "net/minecraft/SharedConstants.class");
+        MojangProvider.Resolution server1165Offline = MojangProvider.resolve(
+            info, "1.16.5", new ArtifactCache(new File(arguments[0])), true, false, false);
+        assertSameOutput(server1165, server1165Offline, "1.16.5 server");
+
+        target.put("minecraftVersion", "1.17.1");
+        target.put("runtimeNamespace", "mojang-obf:1.17.1:dedicated-server");
+        MojangProvider.Resolution server1171 = MojangProvider.resolve(
+            info, "1.17.1", new ArtifactCache(new File(arguments[0])), false, false, true);
+        assertNamedClass(server1171, "net/minecraft/SharedConstants.class");
+        assertNamedClass(server1171, "org/apache/logging/log4j/core/util/SystemClock.class");
+        assertNamedClass(server1171,
+            "META-INF/versions/9/org/apache/logging/log4j/core/util/SystemClock.class");
+        MojangProvider.Resolution server1171Offline = MojangProvider.resolve(
+            info, "1.17.1", new ArtifactCache(new File(arguments[0])), true, false, false);
+        assertSameOutput(server1171, server1171Offline, "1.17.1 server");
+
         target.put("minecraftVersion", "1.21.4");
         target.put("runtimeNamespace", "mojang-obf:1.21.4:dedicated-server");
         target.put("distributionSide", "dedicated-server");
@@ -110,6 +132,8 @@ public final class MojangProviderFixture {
 
         System.out.println("Mojang provider fixture passed: server=" + Json.encode(resolution.report)
             + " client=" + Json.encode(client.report)
+            + " server1165=" + Json.encode(server1165.report)
+            + " server1171=" + Json.encode(server1171.report)
             + " server1214=" + Json.encode(server1214.report)
             + " client1214=" + Json.encode(client1214.report)
             + " server262=" + Json.encode(server262.report)

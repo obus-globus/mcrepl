@@ -45,15 +45,17 @@ java -jar mcrepl.jar run <forge-1.7.10-pid> Example.java --source-namespace=mcp 
 ```
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
-`--classpath=<paths>`. The first friendly-name provider supports exact Vanilla 1.20.1, 1.21.4, and
-26.2 client and dedicated-server distributions. It resolves official Mojang metadata and ProGuard
+`--classpath=<paths>`. The first friendly-name provider supports exact Vanilla 1.16.5, 1.17.1,
+1.20.1, 1.21.4, and 26.2 distributions. All five dedicated-server profiles are live-certified;
+the three newest profiles also have client/integrated-server proof. It resolves official Mojang
+metadata and ProGuard
 mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game artifact and
 libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
-execution independently selects the client or server lane. Other Vanilla versions and remaining
-Forge/MCP generations remain staged work; unsupported combinations fail instead of selecting a
-nearby mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first modern Fabric anchors:
+execution independently selects the client or server lane. Other Vanilla versions and uncatalogued
+loader/version combinations remain staged work; unsupported combinations fail instead of selecting
+a nearby mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first modern Fabric anchors:
 the provider validates authoritative loader/runtime evidence, maps Mojmap through the checksum-pinned
 official-to-Intermediary Tiny v1 artifact for 1.21.4, and uses the loader-reported official/Mojmap
 identity path for 26.2. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct
@@ -117,11 +119,11 @@ multi-class source submission in every real game:
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-Run the three-version Vanilla server mapped-source matrix:
+Run the five-version Vanilla server mapped-source matrix:
 
 ```powershell
 .\scripts\run-mojmap-server-test.ps1 `
-  -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
   -Java25 C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
 ```
 
