@@ -58,7 +58,12 @@ final class SourceCommand {
 
         Path temporary = Files.createTempDirectory("mcrepl-prepare-");
         try {
-            CompileClasspath.validate(compileClasspath);
+            if (mapping == null) {
+                CompileClasspath.validate(compileClasspath);
+            } else {
+                CompileClasspath.validateProviderClasspath(
+                    mapping.compileClasspath, options.classpath);
+            }
             File output = temporary.resolve("classes").toFile();
             SourceCompiler.Result compiled = SourceCompiler.compile(
                 options.source,

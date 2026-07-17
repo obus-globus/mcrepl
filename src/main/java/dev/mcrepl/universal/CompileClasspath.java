@@ -18,21 +18,38 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/** Fails compilation when classpath order would hide a different class definition. */
+/** Preserves authenticated provider order while rejecting ambiguous user classpath shadows. */
 final class CompileClasspath {
     private CompileClasspath() {}
 
     static void validate(List<File> entries) throws Exception {
         Map<String, Definition> classes = new LinkedHashMap<String, Definition>();
+        scan(entries, classes, true);
+    }
+
+    static void validateProviderClasspath(List<File> providerEntries, List<File> userEntries)
+        throws Exception {
+        Map<String, Definition> classes = new LinkedHashMap<String, Definition>();
+        scan(providerEntries, classes, false);
+        scan(userEntries, classes, true);
+    }
+
+    private static void scan(
+        List<File> entries,
+        Map<String, Definition> classes,
+        boolean rejectDifferentDuplicates) throws Exception {
         for (File supplied : entries) {
             File entry = supplied.getCanonicalFile();
-            if (entry.isDirectory()) scanDirectory(entry, classes);
-            else if (entry.isFile()) scanArchive(entry, classes);
+            if (entry.isDirectory()) scanDirectory(entry, classes, rejectDifferentDuplicates);
+            else if (entry.isFile()) scanArchive(entry, classes, rejectDifferentDuplicates);
             else throw new IOException("compile classpath entry does not exist: " + entry);
         }
     }
 
-    private static void scanArchive(File archive, Map<String, Definition> classes) throws Exception {
+    private static void scanArchive(
+        File archive,
+        Map<String, Definition> classes,
+        boolean rejectDifferentDuplicates) throws Exception {
         ZipFile zip = new ZipFile(archive);
         try {
             Enumeration<? extends ZipEntry> entries = zip.entries();
@@ -42,7 +59,8 @@ final class CompileClasspath {
                 if (entry.isDirectory() || !ordinaryClass(name)) continue;
                 InputStream input = zip.getInputStream(entry);
                 try {
-                    record(classes, name, digest(input), archive + "!/" + name);
+                    record(classes, name, digest(input), archive + "!/" + name,
+                        rejectDifferentDuplicates);
                 } finally {
                     input.close();
                 }
@@ -52,7 +70,10 @@ final class CompileClasspath {
         }
     }
 
-    private static void scanDirectory(final File root, final Map<String, Definition> classes) throws Exception {
+    private static void scanDirectory(
+        final File root,
+        final Map<String, Definition> classes,
+        final boolean rejectDifferentDuplicates) throws Exception {
         final Path base = root.toPath();
         try {
             Files.walkFileTree(base, new SimpleFileVisitor<Path>() {
@@ -63,7 +84,8 @@ final class CompileClasspath {
                     InputStream input = new BufferedInputStream(new FileInputStream(file.toFile()));
                     try {
                         try {
-                            record(classes, name, digest(input), file.toString());
+                            record(classes, name, digest(input), file.toString(),
+                                rejectDifferentDuplicates);
                         } catch (java.security.NoSuchAlgorithmException impossible) {
                             throw new IOException(impossible);
                         }
@@ -98,11 +120,12 @@ final class CompileClasspath {
         Map<String, Definition> classes,
         String classEntry,
         String sha256,
-        String origin) {
+        String origin,
+        boolean rejectDifferentDuplicates) {
         Definition previous = classes.get(classEntry);
         if (previous == null) {
             classes.put(classEntry, new Definition(sha256, origin));
-        } else if (!previous.sha256.equals(sha256)) {
+        } else if (!previous.sha256.equals(sha256) && rejectDifferentDuplicates) {
             throw new ClasspathConflict(
                 "conflicting compile class " + classEntry + " from " + previous.origin + " and " + origin);
         }

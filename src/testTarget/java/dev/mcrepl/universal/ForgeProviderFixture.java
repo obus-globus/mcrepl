@@ -14,6 +14,7 @@ public final class ForgeProviderFixture {
         ArtifactCache cache = new ArtifactCache(new File(arguments[0]));
         verifyProfile(cache, "1.7.10", "10.13.4.1614", "mcp", "forge-srg",
             "stable-12", "classic-srg", 1, "net/minecraft/util/MathHelper.class");
+        verifyLegacyClientOverlay(cache);
         verifyProfile(cache, "1.8.9", "11.15.1.2318", "mcp", "forge-srg",
             "stable-22", "lzma-srg", 1, "net/minecraft/util/MathHelper.class");
         verifyProfile(cache, "1.12.2", "14.23.5.2859", "mcp", "forge-srg",
@@ -45,6 +46,36 @@ public final class ForgeProviderFixture {
         check("exact-forge-loader-profile-and-runtime".equals(
             loaderBound.report.get("identityProof")), "loader-bound explicit version");
         System.out.println("Forge provider fixtures passed");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void verifyLegacyClientOverlay(ArtifactCache cache) throws Exception {
+        Map<String, Object> info = target("1.7.10", "10.13.4.1614", "forge-srg:1.7.10");
+        ((Map<String, Object>) info.get("target")).put("distributionSide", "client");
+        MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(
+            info, "mcp", null, cache, false, false, false);
+        CompileClasspath.validateProviderClasspath(
+            online.compileClasspath, java.util.Collections.<File>emptyList());
+        boolean strictConflict = false;
+        try {
+            CompileClasspath.validate(online.compileClasspath);
+        } catch (IllegalArgumentException expected) {
+            strictConflict = expected.getMessage().contains("io/netty/bootstrap/Bootstrap.class");
+        }
+        check(strictConflict, "official 1.7.10 Netty overlay fixture");
+        File compileJar = new File(String.valueOf(online.report.get("compileJar")));
+        ZipFile zip = new ZipFile(compileJar);
+        try {
+            check(zip.getEntry("net/minecraft/client/Minecraft.class") != null,
+                "MCP client Minecraft class");
+        } finally {
+            zip.close();
+        }
+        MappedSourceProvider.Resolution offline = MappedSourceProvider.resolve(
+            info, "mcp", null, cache, true, false, false);
+        check(online.report.get("compileJarSha256").equals(
+            offline.report.get("compileJarSha256")), "offline 1.7.10 client compile JAR");
+        System.out.println("Forge 1.7.10 client overlay passed: " + Json.encode(online.report));
     }
 
     private static void verifyProfile(

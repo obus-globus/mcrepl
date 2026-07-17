@@ -79,6 +79,17 @@ public final class SourcePreparationFixture {
         } catch (IllegalArgumentException expected) {
             // Expected.
         }
+        CompileClasspath.validateProviderClasspath(
+            Arrays.asList(first.getParent().toFile(), second.getParent().toFile()),
+            Collections.<File>emptyList());
+        try {
+            CompileClasspath.validateProviderClasspath(
+                Collections.singletonList(first.getParent().toFile()),
+                Collections.singletonList(second.getParent().toFile()));
+            throw new AssertionError("user classpath shadowed a provider class");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
+        }
     }
 
     private static void verifyCentralMismatchRejected(byte[] archive) {
