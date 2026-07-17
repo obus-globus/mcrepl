@@ -121,6 +121,9 @@ Run the corresponding obfuscated client plus dynamically loaded integrated-serve
   -Java17 C:\path\to\jdk17 -CliJava C:\path\to\current-jdk
 .\scripts\run-mojmap-client-test.ps1 -Version 1.21.4 `
   -Java21 C:\path\to\jdk21 -CliJava C:\path\to\current-jdk
+.\scripts\setup-fabric-client.ps1 -Version 1.21.4 -LoaderVersion 0.17.2
+.\scripts\run-mojmap-client-test.ps1 -Version 1.21.4 -Fabric `
+  -Java21 C:\path\to\jdk21 -CliJava C:\path\to\current-jdk
 .\scripts\run-vanilla-client-test.ps1 -Activation agent-only `
   -Java C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
 ```

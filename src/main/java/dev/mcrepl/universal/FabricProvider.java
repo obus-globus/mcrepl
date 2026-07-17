@@ -118,6 +118,7 @@ final class FabricProvider {
             return resolveYarn(
                 version, side, loaderVersion, runtimeNamespace, rawNamespace,
                 official, intermediaryArtifact, intermediaryMappings,
+                materializedGameArtifact(target),
                 cache, offline, refresh, verbose);
         }
 
@@ -155,6 +156,7 @@ final class FabricProvider {
         final MojangProvider.Resolution official,
         final ArtifactCache.Resolved intermediaryArtifact,
         final NameMappings intermediaryMappings,
+        final File targetIntermediaryGameJar,
         ArtifactCache cache,
         boolean offline,
         boolean refresh,
@@ -175,8 +177,12 @@ final class FabricProvider {
             throw new IOException("Yarn mappings contain no classes or methods for " + version);
         }
 
+        final File compileInput = targetIntermediaryGameJar == null
+            ? official.runtimeGameJar : targetIntermediaryGameJar;
+        final String compileInputKind = targetIntermediaryGameJar == null
+            ? "generated-official-to-intermediary" : "authenticated-target-intermediary";
         String preparedKey = YARN_ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
-            + ArtifactCache.sha256(official.runtimeGameJar) + '\n'
+            + compileInputKind + '\n' + ArtifactCache.sha256(compileInput) + '\n'
             + intermediaryArtifact.sha256 + '\n' + yarnArtifact.sha256;
         final File yarnGameJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
             @Override
@@ -185,20 +191,28 @@ final class FabricProvider {
                     System.err.println("[mcrepl] generating Yarn " + side
                         + " compile JAR for " + version + " using " + YARN_1_21_4);
                 }
-                File intermediaryJar = File.createTempFile(
-                    "mcrepl-intermediary-", ".jar", output.getParentFile());
-                try {
+                if (targetIntermediaryGameJar != null) {
                     MojangProvider.remapJar(
-                        official.runtimeGameJar,
-                        intermediaryJar,
-                        intermediaryMappings.namedToObfuscated(
-                            ClassHierarchy.fromJar(official.runtimeGameJar)));
-                    MojangProvider.remapJar(
-                        intermediaryJar,
+                        targetIntermediaryGameJar,
                         output,
-                        yarnMappings.namedToObfuscated(ClassHierarchy.fromJar(intermediaryJar)));
-                } finally {
-                    Files.deleteIfExists(intermediaryJar.toPath());
+                        yarnMappings.namedToObfuscated(
+                            ClassHierarchy.fromJar(targetIntermediaryGameJar)));
+                } else {
+                    File intermediaryJar = File.createTempFile(
+                        "mcrepl-intermediary-", ".jar", output.getParentFile());
+                    try {
+                        MojangProvider.remapJar(
+                            official.runtimeGameJar,
+                            intermediaryJar,
+                            intermediaryMappings.namedToObfuscated(
+                                ClassHierarchy.fromJar(official.runtimeGameJar)));
+                        MojangProvider.remapJar(
+                            intermediaryJar,
+                            output,
+                            yarnMappings.namedToObfuscated(ClassHierarchy.fromJar(intermediaryJar)));
+                    } finally {
+                        Files.deleteIfExists(intermediaryJar.toPath());
+                    }
                 }
             }
         });
@@ -224,9 +238,34 @@ final class FabricProvider {
         report.put("yarnClasses", Integer.valueOf(yarnMappings.classCount()));
         report.put("yarnFields", Integer.valueOf(yarnMappings.fieldCount()));
         report.put("yarnMethods", Integer.valueOf(yarnMappings.methodCount()));
+        report.put("yarnCompileInput", compileInputKind);
+        report.put("yarnCompileInputSha256", ArtifactCache.sha256(compileInput));
         report.put("compileJar", yarnGameJar.getCanonicalPath());
         report.put("compileJarSha256", ArtifactCache.sha256(yarnGameJar));
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static File materializedGameArtifact(Map<String, Object> target) throws IOException {
+        Object rawArtifacts = target.get("gameArtifacts");
+        if (!(rawArtifacts instanceof List)) return null;
+        File selected = null;
+        for (Object raw : (List<Object>) rawArtifacts) {
+            if (!(raw instanceof Map)) continue;
+            Map<String, Object> artifact = (Map<String, Object>) raw;
+            if (!Boolean.TRUE.equals(artifact.get("materialized"))) continue;
+            String path = string(artifact.get("path"));
+            if (path == null) continue;
+            File candidate = new File(path).getCanonicalFile();
+            if (!candidate.isFile()) continue;
+            if (selected != null && !selected.equals(candidate)) {
+                throw new IllegalArgumentException(
+                    "Fabric target exposes multiple materialized game artifacts: "
+                        + selected + " and " + candidate);
+            }
+            selected = candidate;
+        }
+        return selected;
     }
 
     private static String readMapping(File artifact) throws Exception {

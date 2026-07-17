@@ -266,6 +266,7 @@ final class TargetIdentity {
                 CodeSource codeSource = codeSource(type);
                 boolean gameClass = "net.minecraft.server.MinecraftServer".equals(name)
                     || "net.minecraft.client.Minecraft".equals(name)
+                    || "net.minecraft.class_310".equals(name)
                     || "enn".equals(name)
                     || "flk".equals(name);
                 if (codeSource == null) {

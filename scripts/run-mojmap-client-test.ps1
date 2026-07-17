@@ -4,31 +4,41 @@ param(
     [string] $Java21 = $env:JAVA21_HOME,
     [ValidateSet('1.20.1', '1.21.4')]
     [string] $Version = '1.20.1',
-    [string] $CliJava = $env:JAVA25_HOME
+    [string] $CliJava = $env:JAVA25_HOME,
+    [switch] $Fabric
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$fixture = Join-Path $projectRoot ".clients\$(if ($Fabric) { 'fabric' } else { 'vanilla' })-$Version"
 $client = Join-Path $projectRoot ".clients\vanilla-$Version"
-$game = Join-Path $client 'run'
+$game = Join-Path $fixture 'run'
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
-$source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapClientSnippet.java'
+$sourceRelative = if ($Fabric) {
+    'src\testMappedSource\java\spike\YarnClientSnippet.java'
+} else { 'src\testMappedSource\java\spike\MojmapClientSnippet.java' }
+$source = Join-Path $projectRoot $sourceRelative
 $openIntegratedSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapOpenIntegratedServerSnippet.java'
-$integratedSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapIntegratedServerSnippet.java'
+$integratedSourceRelative = if ($Fabric) {
+    'src\testMappedSource\java\spike\YarnIntegratedServerSnippet.java'
+} else { 'src\testMappedSource\java\spike\MojmapIntegratedServerSnippet.java' }
+$integratedSource = Join-Path $projectRoot $integratedSourceRelative
+
+if ($Fabric -and $Version -ne '1.21.4') { throw 'The owned Fabric client fixture currently supports 1.21.4.' }
 
 $Java = if ($Version -eq '1.21.4') { $Java21 } else { $Java17 }
 if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
 if (Test-Path -LiteralPath $CliJava -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
 foreach ($required in @($Java, $CliJava, $jar, $source, $openIntegratedSource, $integratedSource,
         (Join-Path $client 'client.jar'),
-        (Join-Path $client 'version.json'), (Join-Path $client 'classpath.txt'))) {
+        (Join-Path $client 'version.json'), (Join-Path $fixture 'classpath.txt'))) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Required $Version client fixture file is missing: $required"
     }
 }
 
 $metadata = Get-Content -LiteralPath (Join-Path $client 'version.json') -Raw | ConvertFrom-Json
-$classpath = (Get-Content -LiteralPath (Join-Path $client 'classpath.txt')) -join [IO.Path]::PathSeparator
+$classpath = (Get-Content -LiteralPath (Join-Path $fixture 'classpath.txt')) -join [IO.Path]::PathSeparator
 $natives = Join-Path $client 'natives'
 $assets = Join-Path $client 'assets'
 $logs = Join-Path $game 'test-logs'
@@ -71,11 +81,15 @@ $arguments = @(
     "-Dio.netty.native.workdir=$(Join-Path $natives 'netty')",
     '-Dminecraft.launcher.brand=mcrepl', '-Dminecraft.launcher.version=0.2.0'
 )
+if ($Fabric) { $arguments += "-Dfabric.gameVersion=$Version" }
 if ($null -ne $metadata.logging -and $null -ne $metadata.logging.client) {
     $arguments += "-Dlog4j.configurationFile=$(Join-Path $client $metadata.logging.client.file.id)"
 }
+$mainClass = if ($Fabric) {
+    [string](Get-Content -LiteralPath (Join-Path $fixture 'profile.json') -Raw | ConvertFrom-Json).mainClass
+} else { [string]$metadata.mainClass }
 $arguments += @(
-    '-cp', $classpath, [string]$metadata.mainClass,
+    '-cp', $classpath, $mainClass,
     '--username', 'mcREPL', '--version', $Version, '--gameDir', $game,
     '--assetsDir', $assets, '--assetIndex', [string]$metadata.assetIndex.id,
     '--uuid', '00000000000000000000000000000001', '--accessToken', '0',
@@ -95,31 +109,38 @@ try {
     [void](Invoke-Cli @('attach', [string]$process.Id))
 
     $info = (Invoke-Cli @('info', [string]$process.Id)) | ConvertFrom-Json
-    $expectedClientPlan = if ($Version -eq '1.21.4') {
+    $expectedClientPlan = if ($Fabric) {
+        'client-fabric-intermediary-method_1574-v1'
+    } elseif ($Version -eq '1.21.4') {
         'client-vanilla-obfuscated-1.21.4-flk-t-v1'
     } else { 'client-vanilla-obfuscated-1.20.1-enn-s-v1' }
-    $expectedServerPlan = if ($Version -eq '1.21.4') {
+    $expectedServerPlan = if ($Fabric) {
+        'server-fabric-intermediary-method_3813-booleansupplier-v1'
+    } elseif ($Version -eq '1.21.4') {
         'server-vanilla-obfuscated-1.21.4-y-to-a-v1'
     } else { 'server-vanilla-obfuscated-w-to-a-v1' }
-    $expectedNamespace = "mojang-obf:${Version}:client"
+    $expectedNamespace = if ($Fabric) { 'intermediary' } else { "mojang-obf:${Version}:client" }
     if (-not $info.minecraft -or $info.side -ne 'client' -or -not $info.instrumentation -or
         @($info.activationModes) -notcontains 'agentmain' -or -not $info.mainThread.clientMainAvailable -or
         $info.mainThread.clientHook.plan -ne $expectedClientPlan) {
         throw "Unexpected $Version client/hook state: $($info | ConvertTo-Json -Depth 8 -Compress)"
     }
+    $expectedConfidence = if ($Fabric) { 'authoritative' } else { 'hook-profile' }
+    $expectedLoader = if ($Fabric) { 'fabric' } else { 'vanilla' }
     if ($info.target.minecraftVersion -ne $Version -or
-        $info.target.minecraftVersionConfidence -ne 'hook-profile' -or
-        $info.target.loader -ne 'vanilla' -or $info.target.runtimeNamespace -ne $expectedNamespace -or
+        $info.target.minecraftVersionConfidence -ne $expectedConfidence -or
+        $info.target.loader -ne $expectedLoader -or $info.target.runtimeNamespace -ne $expectedNamespace -or
         $info.target.distributionSide -ne 'client') {
         throw "Unexpected $Version target identity: $($info.target | ConvertTo-Json -Depth 6 -Compress)"
     }
 
-    $mappedArguments = @('run', [string]$process.Id, $source, '--source-namespace=mojmap',
+    $mappedNamespace = if ($Fabric) { 'yarn' } else { 'mojmap' }
+    $mappedArguments = @('run', [string]$process.Id, $source, "--source-namespace=$mappedNamespace",
         "--minecraft=$Version", '--mode=client-main', '--verbose')
     $mappedOutput = Invoke-Cli $mappedArguments
     $mapped = (($mappedOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
     if (-not $mapped.ok -or $mapped.executionMode -ne 'client-main' -or
-        $mapped.result -notlike 'mojmap-client;same=true;mode=client-main;thread=*') {
+        $mapped.result -notlike "${mappedNamespace}-client;same=true;mode=client-main;thread=*") {
         throw "Mapped client source failed: $mappedOutput"
     }
     $offlineOutput = Invoke-Cli ($mappedArguments + '--offline')
@@ -158,10 +179,10 @@ try {
     }
 
     $integratedOutput = Invoke-Cli @('run', [string]$process.Id, $integratedSource,
-        '--source-namespace=mojmap', "--minecraft=$Version", '--mode=server-main', '--offline')
+        "--source-namespace=$mappedNamespace", "--minecraft=$Version", '--mode=server-main', '--offline')
     $integrated = (($integratedOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
     if (-not $integrated.ok -or $integrated.executionMode -ne 'server-main' -or
-        $integrated.result -notlike "mojmap-integrated;version=$Version;same=true;mode=server-main;thread=Server thread*") {
+        $integrated.result -notlike "${mappedNamespace}-integrated;version=$Version;same=true;mode=server-main;thread=Server thread*") {
         throw "Mapped integrated-server source failed: $integratedOutput"
     }
 
@@ -174,7 +195,7 @@ try {
 
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $jar).Hash
     [ordered]@{
-        profile = "vanilla-client-$Version"
+        profile = "$(if ($Fabric) { 'fabric' } else { 'vanilla' })-client-$Version"
         activation = 'agent-only'
         sha256 = $hash
         info = $info
@@ -183,7 +204,7 @@ try {
         integratedInfo = $integratedInfo
         integratedSourceExecution = $integrated
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $logs 'last-agent-only.json') -Encoding UTF8
-    Write-Host "PASS: vanilla-client-$Version pid=$($process.Id)"
+    Write-Host "PASS: $(if ($Fabric) { 'fabric' } else { 'vanilla' })-client-$Version pid=$($process.Id)"
     Write-Host "mappedSource=$($mapped.result)"
     Write-Host "mappedOffline=$($offline.result)"
     Write-Host "mappedIntegrated=$($integrated.result)"

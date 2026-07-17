@@ -166,7 +166,7 @@ final class HookPlan {
                 "drainClient"),
             new HookPlan(
                 "client-fabric-intermediary-method_1574-v1",
-                "net.minecraft.client.Minecraft",
+                "net.minecraft.class_310",
                 "method_1574",
                 "()V",
                 "drainClient"),
