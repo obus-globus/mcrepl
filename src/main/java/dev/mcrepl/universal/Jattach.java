@@ -21,6 +21,9 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Plain-JRE attach through vendored apangin/jattach 2.2 binaries. */
 final class Jattach {
@@ -127,7 +130,15 @@ final class Jattach {
             throw new IOException("no bundled jattach binary for " + System.getProperty("os.name")
                 + " / " + System.getProperty("os.arch"));
         }
-        Path directory = Files.createTempDirectory("mcrepl-jattach-");
+        String configuredDirectory = System.getProperty("mcrepl.jattach.dir");
+        Path directory;
+        if (configuredDirectory == null || configuredDirectory.trim().isEmpty()) {
+            directory = Files.createTempDirectory("mcrepl-jattach-");
+        } else {
+            Path base = new File(configuredDirectory).toPath();
+            Files.createDirectories(base);
+            directory = Files.createTempDirectory(base, "mcrepl-jattach-");
+        }
         directory.toFile().deleteOnExit();
         Path output = directory.resolve(resource.endsWith(".exe") ? "jattach.exe" : "jattach");
         InputStream input = Jattach.class.getResourceAsStream(RESOURCE_ROOT + resource);
@@ -166,15 +177,38 @@ final class Jattach {
     }
 
     private static int run(String[] command, LineConsumer output) throws Exception {
-        Process process = new ProcessBuilder(Arrays.asList(command)).redirectErrorStream(true).start();
-        BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-        try {
-            String line;
-            while ((line = reader.readLine()) != null) output.accept(line);
-        } finally {
-            reader.close();
+        final Process process = new ProcessBuilder(Arrays.asList(command)).redirectErrorStream(true).start();
+        final BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+        final AtomicReference<Throwable> readFailure = new AtomicReference<Throwable>();
+        Thread collector = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String line;
+                    while ((line = reader.readLine()) != null) output.accept(line);
+                } catch (Throwable failure) {
+                    readFailure.set(failure);
+                } finally {
+                    try { reader.close(); } catch (IOException ignored) {}
+                }
+            }
+        }, "mcrepl-jattach-output");
+        collector.setDaemon(true);
+        collector.start();
+        if (!process.waitFor(30L, TimeUnit.SECONDS)) {
+            process.destroy();
+            if (!process.waitFor(2L, TimeUnit.SECONDS)) process.destroyForcibly();
+            collector.join(2_000L);
+            throw new TimeoutException("jattach did not finish within 30 seconds");
         }
-        return process.waitFor();
+        collector.join(2_000L);
+        Throwable failure = readFailure.get();
+        if (failure != null) {
+            if (failure instanceof Exception) throw (Exception) failure;
+            if (failure instanceof Error) throw (Error) failure;
+            throw new IllegalStateException("cannot read jattach output", failure);
+        }
+        return process.exitValue();
     }
 
     private static byte[] readAll(InputStream input) throws IOException {

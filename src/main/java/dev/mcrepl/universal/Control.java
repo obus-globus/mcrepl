@@ -50,14 +50,14 @@ public final class Control implements DynamicMBean {
 
         if (service == null || !service.isRunning()) {
             try {
-                service = new HttpExecutionService(this, AgentOptions.parse(arguments));
-                service.start();
+                HttpExecutionService candidate = new HttpExecutionService(this, AgentOptions.parse(arguments));
+                candidate.start();
+                service = candidate;
             } catch (Exception failure) {
-                service = null;
                 throw new IllegalStateException("cannot start local execution service", failure);
             }
         } else {
-            service.refreshDiscovery();
+            service.reconfigure(AgentOptions.parse(arguments));
         }
         serverHookManager.refresh(instrumentation);
         clientHookManager.refresh(instrumentation);
@@ -66,12 +66,29 @@ public final class Control implements DynamicMBean {
     }
 
     public synchronized void stopService() {
+        Map<String, Object> restoration = restoreHooksForStop();
+        if (!Boolean.TRUE.equals(restoration.get("restorationVerified"))) {
+            throw new IllegalStateException("hook restoration failed: " + Json.encode(restoration));
+        }
+        stopEndpoint();
+    }
+
+    synchronized Map<String, Object> restoreHooksForStop() {
+        mainThreadDispatcher.close();
+        boolean serverRestored = serverHookManager.stop();
+        boolean clientRestored = clientHookManager.stop();
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("ok", Boolean.valueOf(serverRestored && clientRestored));
+        result.put("restorationVerified", Boolean.valueOf(serverRestored && clientRestored));
+        result.put("serverHook", serverHookManager.snapshot());
+        result.put("clientHook", clientHookManager.snapshot());
+        return result;
+    }
+
+    synchronized void stopEndpoint() {
         HttpExecutionService current = service;
         service = null;
         if (current != null) current.stop();
-        serverHookManager.stop();
-        clientHookManager.stop();
-        mainThreadDispatcher.close();
     }
 
     public Instrumentation instrumentation() {
@@ -138,7 +155,10 @@ public final class Control implements DynamicMBean {
         }
         result.put("mainThread", mainThread);
         HttpExecutionService current = service;
-        if (current != null) result.put("endpoint", current.endpoint());
+        if (current != null) {
+            result.put("endpoint", current.endpoint());
+            result.put("service", current.snapshot());
+        }
         return result;
     }
 
@@ -189,7 +209,7 @@ public final class Control implements DynamicMBean {
     public MBeanInfo getMBeanInfo() {
         MBeanAttributeInfo[] attributes = new MBeanAttributeInfo[] {
             new MBeanAttributeInfo("Snapshot", String.class.getName(), "JSON runtime snapshot", true, false, false),
-            new MBeanAttributeInfo("Version", String.class.getName(), "Spike version", true, false, false)
+            new MBeanAttributeInfo("Version", String.class.getName(), "mcREPL implementation version", true, false, false)
         };
         MBeanOperationInfo activate = new MBeanOperationInfo(
             "activate",

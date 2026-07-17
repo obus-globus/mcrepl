@@ -237,13 +237,22 @@ try {
     if ($null -ne $serverMain) { Write-Host "serverMain=$($serverMain.result)" }
     Write-Host "SHA-256: $sourceHash"
 
-    [void](Invoke-Cli @('stop', [string]$process.Id))
+    $stopResult = (Invoke-Cli @('stop', [string]$process.Id)) | ConvertFrom-Json
+    if (-not $stopResult.restorationVerified) {
+        throw "mcREPL did not verify hook restoration: $($stopResult | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    if ($expectedInstrumentation -and ($isVanilla -or $ExpectServerMain) -and
+        ($stopResult.serverHook.state -ne 'stopped' -or -not $stopResult.serverHook.ledger.restored)) {
+        throw "Server hook bytes were not verified after restoration: $($stopResult | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $stopResult | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath `
+        (Join-Path $logs "last-$Activation-stop.json") -Encoding UTF8
     $serviceStopped = $true
     Start-Sleep -Seconds 1
     if ($process.HasExited) {
         throw "Game process exited after mcREPL stop/hook restoration with code $($process.ExitCode)."
     }
-    Write-Host 'hookRestore=PASS (game remained alive after mcREPL stop)'
+    Write-Host 'hookRestore=PASS (bridge absence verified and game remained alive)'
 }
 finally {
     if ($null -ne $process -and -not $process.HasExited) {

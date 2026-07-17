@@ -2,6 +2,8 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Java8,
     [string] $Java25,
+    [ValidateSet('jre8-to-jre8', 'jre8-to-java25', 'jdk25-to-jre8', 'jdk25-to-jdk25')]
+    [string[]] $Case = @('jre8-to-jre8', 'jre8-to-java25', 'jdk25-to-jre8', 'jdk25-to-jdk25'),
     [switch] $SkipBuild
 )
 
@@ -106,13 +108,21 @@ $script:snippetClass = Join-Path $projectRoot 'build/classes/java/testSnippet/sp
 $java8Jre = Resolve-Java $Java8 $true
 New-Item -ItemType Directory -Force -Path $results | Out-Null
 
-Invoke-AttachCase 'jre8-to-jre8' $java8Jre $java8Jre 'native jattach (jdk.attach unavailable)'
+if ('jre8-to-jre8' -in $Case) {
+    Invoke-AttachCase 'jre8-to-jre8' $java8Jre $java8Jre 'native jattach (jdk.attach unavailable)'
+}
 
 if ($Java25) {
     $java25Executable = Resolve-Java $Java25 $false
-    Invoke-AttachCase 'jre8-to-java25' $java8Jre $java25Executable 'native jattach (jdk.attach unavailable)'
-    Invoke-AttachCase 'jdk25-to-jre8' $java25Executable $java8Jre 'native jattach (cross-Java attach)'
-    Invoke-AttachCase 'jdk25-to-jdk25' $java25Executable $java25Executable 'JDK Attach API'
+    if ('jre8-to-java25' -in $Case) {
+        Invoke-AttachCase 'jre8-to-java25' $java8Jre $java25Executable 'native jattach (cross-Java attach)'
+    }
+    if ('jdk25-to-jre8' -in $Case) {
+        Invoke-AttachCase 'jdk25-to-jre8' $java25Executable $java8Jre 'native jattach (cross-Java attach)'
+    }
+    if ('jdk25-to-jdk25' -in $Case) {
+        Invoke-AttachCase 'jdk25-to-jdk25' $java25Executable $java25Executable 'JDK Attach API'
+    }
 }
 
 Write-Host 'PASS: JRE/native attach matrix'

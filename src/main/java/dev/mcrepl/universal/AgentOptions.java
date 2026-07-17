@@ -1,15 +1,20 @@
 package dev.mcrepl.universal;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 final class AgentOptions {
     final int port;
     final String token;
+    final File discoveryFile;
 
-    private AgentOptions(int port, String token) {
+    private AgentOptions(int port, String token, File discoveryFile) {
         this.port = port;
         this.token = token;
+        this.discoveryFile = discoveryFile;
     }
 
     static AgentOptions parse(String arguments) {
@@ -30,7 +35,21 @@ final class AgentOptions {
             }
         }
         if (port < 0 || port > 65535) throw new IllegalArgumentException("port outside 0..65535: " + port);
-        return new AgentOptions(port, values.get("token"));
+        File discoveryFile = null;
+        String encodedDiscovery = values.get("discovery64");
+        if (encodedDiscovery != null && !encodedDiscovery.isEmpty()) {
+            try {
+                String path = new String(Base64.getUrlDecoder().decode(encodedDiscovery), StandardCharsets.UTF_8);
+                discoveryFile = new File(path).getAbsoluteFile();
+            } catch (IllegalArgumentException badEncoding) {
+                throw new IllegalArgumentException("invalid discovery64 path", badEncoding);
+            }
+            File parent = discoveryFile.getParentFile();
+            if (parent == null || !"mcrepl".equals(parent.getName())) {
+                throw new IllegalArgumentException(
+                    "explicit discovery file must be inside a dedicated mcrepl directory");
+            }
+        }
+        return new AgentOptions(port, values.get("token"), discoveryFile);
     }
 }
-

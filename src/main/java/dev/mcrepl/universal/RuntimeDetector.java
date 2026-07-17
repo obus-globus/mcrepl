@@ -3,6 +3,7 @@ package dev.mcrepl.universal;
 import java.lang.instrument.Instrumentation;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.IdentityHashMap;
 
 final class RuntimeDetector {
     private RuntimeDetector() {}
@@ -30,6 +31,7 @@ final class RuntimeDetector {
         result.put("supportLevel", detection.minecraft ? "detected" : "generic");
         result.put("gameClassLoader", loaderName(reportedLoader));
         result.put("loadedClassCount", Integer.valueOf(detection.loadedClassCount));
+        result.put("ambiguousGameClassLoaders", Boolean.valueOf(detection.ambiguousGameLoaders));
         return result;
     }
 
@@ -39,6 +41,9 @@ final class RuntimeDetector {
 
     static ClassLoader gameLoader(Instrumentation instrumentation, ClassLoader preferredLoader) {
         Detection detection = inventory(instrumentation, preferredLoader);
+        if (detection.ambiguousGameLoaders) {
+            throw new IllegalStateException("multiple Minecraft class loaders are active; refusing arbitrary selection");
+        }
         if (detection.gameLoader != null) return detection.gameLoader;
         if (preferredLoader != null) return preferredLoader;
         ClassLoader context = Thread.currentThread().getContextClassLoader();
@@ -64,22 +69,32 @@ final class RuntimeDetector {
             return result;
         }
         Class<?>[] classes = instrumentation.getAllLoadedClasses();
+        Map<ClassLoader, Boolean> gameLoaders = new IdentityHashMap<ClassLoader, Boolean>();
         result.loadedClassCount = classes.length;
         for (Class<?> loaded : classes) {
             String name = loaded.getName();
             if ("net.minecraft.client.Minecraft".equals(name)) {
                 result.minecraft = true;
                 result.side = "client";
-                result.gameLoader = loaded.getClassLoader();
+                gameLoaders.put(loaded.getClassLoader(), Boolean.TRUE);
             } else if ("net.minecraft.server.MinecraftServer".equals(name)) {
                 result.minecraft = true;
                 if ("unknown".equals(result.side)) result.side = "server";
-                if (result.gameLoader == null) result.gameLoader = loaded.getClassLoader();
+                gameLoaders.put(loaded.getClassLoader(), Boolean.TRUE);
             }
 
             if (name.startsWith("net.fabricmc.loader.")) result.loader = "fabric";
             if (name.startsWith("cpw.mods.fml.") || name.startsWith("net.minecraftforge.fml.")) {
                 if (!"fabric".equals(result.loader)) result.loader = "forge";
+            }
+        }
+        if (gameLoaders.size() == 1) {
+            result.gameLoader = gameLoaders.keySet().iterator().next();
+        } else if (gameLoaders.size() > 1) {
+            if (preferredLoader != null && gameLoaders.containsKey(preferredLoader)) {
+                result.gameLoader = preferredLoader;
+            } else {
+                result.ambiguousGameLoaders = true;
             }
         }
         String authoritativeSide = loaderSide(result.gameLoader);
@@ -175,5 +190,6 @@ final class RuntimeDetector {
         String side = "unknown";
         ClassLoader gameLoader;
         int loadedClassCount;
+        boolean ambiguousGameLoaders;
     }
 }

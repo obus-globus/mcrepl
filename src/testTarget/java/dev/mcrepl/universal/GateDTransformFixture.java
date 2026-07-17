@@ -3,11 +3,15 @@ package dev.mcrepl.universal;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Plain-JVM regression for transformation, schema verification, bridge lookup, and queue draining. */
 public final class GateDTransformFixture {
@@ -25,11 +29,16 @@ public final class GateDTransformFixture {
             "(Ljava/util/function/BooleanSupplier;)V");
         byte[] transformed = plan.prepare(baseline);
         StructuralVerifier.verifyMethodBodyOnly(baseline, transformed);
+        if (!plan.hasBridgeCall(transformed)) throw new AssertionError("server bridge call was not injected");
+        if (!Arrays.equals(transformed, plan.prepare(transformed))) {
+            throw new AssertionError("hook preparation is not idempotent");
+        }
 
         MainThreadDispatcher dispatcher = new MainThreadDispatcher();
         dispatcher.installRendezvous();
         ExecutorService worker = Executors.newSingleThreadExecutor();
         try {
+            verifyTimeoutSemantics(dispatcher, worker);
             Future<String> result = worker.submit(new Callable<String>() {
                 @Override
                 public String call() throws Exception {
@@ -93,6 +102,77 @@ public final class GateDTransformFixture {
         } finally {
             worker.shutdownNow();
             dispatcher.close();
+        }
+    }
+
+    private static void verifyTimeoutSemantics(
+        final MainThreadDispatcher dispatcher,
+        ExecutorService worker) throws Exception {
+        final CountDownLatch started = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        Future<String> submitter = worker.submit(new Callable<String>() {
+            @Override
+            public String call() throws Exception {
+                try {
+                    dispatcher.submitServer(new Callable<String>() {
+                        @Override
+                        public String call() throws Exception {
+                            started.countDown();
+                            release.await();
+                            return "late-result";
+                        }
+                    }, 100L);
+                    throw new AssertionError("running task unexpectedly finished before timeout");
+                } catch (MainThreadDispatcher.ExecutionStartedTimeoutException expected) {
+                    return expected.getMessage();
+                }
+            }
+        });
+        waitForQueue(dispatcher, "serverQueueDepth");
+        Thread gameThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                dispatcher.drainServer();
+            }
+        }, "fixture-running-server");
+        gameThread.start();
+        if (!started.await(2L, TimeUnit.SECONDS)) throw new AssertionError("running task did not start");
+        String timeout = submitter.get(2L, TimeUnit.SECONDS);
+        if (timeout.indexOf("result is unknown") < 0) {
+            throw new AssertionError("running timeout was not reported truthfully: " + timeout);
+        }
+        if (((Number) dispatcher.snapshot().get("serverRunning")).intValue() != 1) {
+            throw new AssertionError("running task was not exposed in dispatcher diagnostics");
+        }
+        release.countDown();
+        gameThread.join(2_000L);
+        if (gameThread.isAlive()) throw new AssertionError("released running task did not finish");
+
+        final AtomicBoolean invoked = new AtomicBoolean();
+        try {
+            dispatcher.submitServer(new Callable<String>() {
+                @Override
+                public String call() {
+                    invoked.set(true);
+                    return "unexpected";
+                }
+            }, 50L);
+            throw new AssertionError("queued task unexpectedly finished");
+        } catch (TimeoutException expected) {
+            if (expected instanceof MainThreadDispatcher.ExecutionStartedTimeoutException) {
+                throw new AssertionError("queued timeout was misclassified as running", expected);
+            }
+        }
+        dispatcher.drainServer();
+        if (invoked.get()) throw new AssertionError("timed-out queued task executed later");
+    }
+
+    private static void waitForQueue(MainThreadDispatcher dispatcher, String field) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2L);
+        while (((Number) dispatcher.snapshot().get(field)).intValue() == 0
+            && System.nanoTime() < deadline) Thread.sleep(5L);
+        if (((Number) dispatcher.snapshot().get(field)).intValue() == 0) {
+            throw new AssertionError("dispatcher queue did not receive fixture task");
         }
     }
 

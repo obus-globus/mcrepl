@@ -1,0 +1,12 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+com.google.code.gson:gson:2.2.4=compileClasspath
+com.google.guava:guava:21.0=compileClasspath
+net.fabricmc:sponge-mixin:0.16.3+mixin.0.8.7=compileClasspath
+org.ow2.asm:asm-analysis:9.8=compileClasspath
+org.ow2.asm:asm-commons:9.8=compileClasspath
+org.ow2.asm:asm-tree:9.8=compileClasspath
+org.ow2.asm:asm-util:9.8=compileClasspath
+org.ow2.asm:asm:9.9.1=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+empty=annotationProcessor,hookBridgeAnnotationProcessor,hookBridgeCompileClasspath,hookBridgeRuntimeClasspath,loaderStubsAnnotationProcessor,loaderStubsCompileClasspath,loaderStubsRuntimeClasspath,shadow,testAnnotationProcessor,testSnippetAnnotationProcessor,testSnippetCompileClasspath,testSnippetRuntimeClasspath,testTargetAnnotationProcessor,testTargetCompileClasspath,testTargetRuntimeClasspath

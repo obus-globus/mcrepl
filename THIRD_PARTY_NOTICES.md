@@ -1,5 +1,11 @@
 # Third-party notices
 
+## ASM
+
+The universal JAR embeds and relocates ASM 9.9.1 (`org.ow2.asm:asm`) under
+`dev.mcrepl.universal.internal.asm`. ASM is distributed under its BSD 3-Clause license. The license
+is packaged at `META-INF/mcrepl/licenses/ASM-LICENSE.txt`.
+
 ## jattach
 
 - Project: [apangin/jattach](https://github.com/apangin/jattach)

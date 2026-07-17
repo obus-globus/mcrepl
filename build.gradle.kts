@@ -8,11 +8,15 @@ plugins {
 }
 
 group = "dev.mcrepl"
-version = "0.1.0"
+version = "0.2.0"
 
 repositories {
     mavenCentral()
     maven("https://maven.fabricmc.net/")
+}
+
+dependencyLocking {
+    lockAllConfigurations()
 }
 
 val loaderStubs by sourceSets.creating
@@ -51,8 +55,7 @@ val hookBridgeJar by tasks.registering(Jar::class) {
 
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
-    sourceCompatibility = "8"
-    targetCompatibility = "8"
+    options.release.set(8)
     options.compilerArgs.addAll(listOf("-Xlint:all,-options"))
 }
 
@@ -98,6 +101,10 @@ val universalJar by tasks.registering(Jar::class) {
         into("META-INF/mcrepl")
         rename { "hook-bridge.jar" }
     }
+    from(layout.projectDirectory.file("../LICENSE")) {
+        into("META-INF/mcrepl/licenses")
+        rename { "MCREPL-LICENSE.txt" }
+    }
 }
 
 val verifyUniversalJar by tasks.registering {
@@ -130,6 +137,12 @@ val verifyUniversalJar by tasks.registering {
             }
             check(zip.getEntry("META-INF/mcrepl/jattach/NOTICE.txt") != null) {
                 "jattach notice is missing"
+            }
+            check(zip.getEntry("META-INF/mcrepl/licenses/MCREPL-LICENSE.txt") != null) {
+                "mcREPL license is missing"
+            }
+            check(zip.getEntry("META-INF/mcrepl/licenses/ASM-LICENSE.txt") != null) {
+                "ASM license is missing"
             }
             val forbidden = listOf(
                 "net/fabricmc/api/ModInitializer.class",
@@ -236,6 +249,13 @@ tasks.register<JavaExec>("verifyInjectorUiDiscovery") {
     mainClass.set("dev.mcrepl.universal.InjectorUiDiscoveryFixture")
 }
 
+tasks.register<JavaExec>("verifyExplicitDiscovery") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.DiscoveryFixture")
+}
+
 tasks.register<JavaExec>("verifyAttachBackends") {
     dependsOn(tasks.named("compileTestTargetJava"), universalJar)
     group = "verification"
@@ -246,6 +266,7 @@ tasks.register<JavaExec>("verifyAttachBackends") {
 tasks.register("prepareMcRepl") {
     dependsOn(universalJar, tasks.named("compileTestTargetJava"), tasks.named("compileTestSnippetJava"),
         verifyUniversalJar, tasks.named("verifyGateDTransform"), tasks.named("verifyHookCatalog"),
-        tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyAttachBackends"))
+        tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyExplicitDiscovery"),
+        tasks.named("verifyAttachBackends"))
     group = "verification"
 }

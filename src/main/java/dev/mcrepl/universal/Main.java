@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
 import java.util.Properties;
+import java.util.Base64;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
@@ -102,15 +103,9 @@ public final class Main {
     }
 
     static String attach(String pid, ProgressListener progress) throws Exception {
-        Properties existing = null;
-        if (Discovery.exists(pid)) {
-            try {
-                existing = Discovery.read(pid);
-            } catch (IOException staleOrIncomplete) {
-                existing = null;
-            }
-        }
-        String token = existing == null ? randomToken() : existing.getProperty("token", randomToken());
+        String token = randomToken();
+        File discoveryFile = Discovery.file(pid).getCanonicalFile();
+        Discovery.delete(discoveryFile);
         File jar = ownJar();
         final ProgressListener listener = progress;
         Attacher.Log log = new Attacher.Log() {
@@ -119,16 +114,17 @@ public final class Main {
                 listener.message(message);
             }
         };
-        Properties targetProperties = Attacher.hasJdkAttach()
-            ? Attacher.systemProperties(pid, log)
-            : new Properties();
-        Attacher.loadAgent(pid, jar, "port=0,token=" + token, targetProperties, log);
-        Properties discovery = awaitDiscovery(pid, 10_000L);
-        if (existing == null && !token.equals(discovery.getProperty("token"))) {
+        Properties targetProperties = Attacher.systemProperties(pid, log);
+        String encodedDiscovery = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            discoveryFile.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
+        Attacher.loadAgent(pid, jar,
+            "port=0,token=" + token + ",discovery64=" + encodedDiscovery, targetProperties, log);
+        Properties discovery = awaitDiscovery(discoveryFile, pid, token, 10_000L);
+        if (!token.equals(discovery.getProperty("token"))) {
             throw new IllegalStateException("discovery token differs from the attach token");
         }
         progress.message("attached pid=" + pid + " jar=" + jar.getCanonicalPath());
-        progress.message("discovery=" + Discovery.readableFile(pid).getCanonicalPath());
+        progress.message("discovery=" + discoveryFile.getCanonicalPath());
         String info = request(pid, "GET", "/info", null);
         progress.message(info);
         return info;
@@ -179,6 +175,28 @@ public final class Main {
             Thread.sleep(50L);
         }
         throw new IOException("timed out waiting for discovery file " + Discovery.file(pid), lastFailure);
+    }
+
+    private static Properties awaitDiscovery(
+        File file,
+        String pid,
+        String expectedToken,
+        long timeoutMillis) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        IOException lastFailure = null;
+        while (System.currentTimeMillis() < deadline) {
+            if (Discovery.exists(file)) {
+                try {
+                    Properties values = Discovery.read(file);
+                    if (pid.equals(values.getProperty("pid"))
+                        && expectedToken.equals(values.getProperty("token"))) return values;
+                } catch (IOException incompleteWrite) {
+                    lastFailure = incompleteWrite;
+                }
+            }
+            Thread.sleep(50L);
+        }
+        throw new IOException("timed out waiting for authenticated discovery file " + file, lastFailure);
     }
 
     private static File ownJar() throws Exception {

@@ -45,22 +45,33 @@ function Stop-Target([System.Diagnostics.Process] $Process) {
     }
 }
 
+function Stop-ServiceVerified([System.Diagnostics.Process] $Process) {
+    $result = (Invoke-Cli @('stop', [string]$Process.Id)) | ConvertFrom-Json
+    if (-not $result.restorationVerified) {
+        throw "mcREPL stop did not verify restoration: $($result | ConvertTo-Json -Depth 8 -Compress)"
+    }
+}
+
 Write-Host 'Building and inspecting the universal Java 8 JAR...'
-& $gradle --no-daemon -p $projectRoot clean prepareMcRepl inspectUniversalJar
+& $gradle --no-daemon -p $projectRoot prepareMcRepl inspectUniversalJar
 if ($LASTEXITCODE -ne 0) { throw "Gradle failed with exit code $LASTEXITCODE" }
 
 $script:jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $targetClasses = Join-Path $projectRoot 'build\classes\java\testTarget'
 $snippetClass = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\HelloSnippet.class'
+$blockingSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\BlockingSnippet.class'
 New-Item -ItemType Directory -Force -Path $results | Out-Null
 
 $dynamic = $null
+$blockingProcesses = @()
 try {
     Write-Host 'Testing late dynamic attach to a JVM started with no agent arguments...'
     $out = Join-Path $results 'dynamic-target.out.log'
     $err = Join-Path $results 'dynamic-target.err.log'
+    $targetTemp = Join-Path $results 'dynamic-target-temp'
+    New-Item -ItemType Directory -Force -Path $targetTemp | Out-Null
     Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
-    $dynamicArguments = @('-cp', $targetClasses,
+    $dynamicArguments = @("-Djava.io.tmpdir=$targetTemp", '-cp', $targetClasses,
         'dev.mcrepl.universal.fixture.SleepTarget', '120000')
     $dynamic = Start-Process -FilePath $java -ArgumentList $dynamicArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
     Wait-ForTarget $dynamic $out
@@ -75,8 +86,31 @@ try {
     if (-not $exec.ok -or $exec.result -notlike 'hello-from-submitted-bytecode*') {
         throw "Unexpected dynamic execution result: $($exec | ConvertTo-Json -Compress)"
     }
+    foreach ($index in 1..2) {
+        $blockingOut = Join-Path $results "blocking-$index.out.log"
+        $blockingErr = Join-Path $results "blocking-$index.err.log"
+        Remove-Item -LiteralPath $blockingOut, $blockingErr -Force -ErrorAction SilentlyContinue
+        $blockingProcesses += Start-Process -FilePath $java -ArgumentList @(
+            '-jar', $script:jar, 'exec', [string]$dynamic.Id, $blockingSnippet, 'spike.BlockingSnippet'
+        ) -PassThru -WindowStyle Hidden -RedirectStandardOutput $blockingOut -RedirectStandardError $blockingErr
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $availability = (Invoke-Cli @('info', [string]$dynamic.Id)) | ConvertFrom-Json
+        if ([int]$availability.service.executionActive -eq 2) { break }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ([int]$availability.service.executionActive -ne 2) {
+        throw "Blocking snippets did not occupy both execution workers: $($availability | ConvertTo-Json -Depth 6 -Compress)"
+    }
+    Stop-ServiceVerified $dynamic
 }
 finally {
+    foreach ($blocking in $blockingProcesses) {
+        if (-not $blocking.HasExited) {
+            if (-not $blocking.WaitForExit(5000)) { Stop-Process -Id $blocking.Id -Force -ErrorAction SilentlyContinue }
+        }
+    }
     Stop-Target $dynamic
 }
 
@@ -109,6 +143,7 @@ try {
     if (-not $exec.ok -or $exec.result -notlike 'hello-from-submitted-bytecode*') {
         throw "Unexpected premain execution result: $($exec | ConvertTo-Json -Compress)"
     }
+    Stop-ServiceVerified $premain
 }
 finally {
     Stop-Target $premain

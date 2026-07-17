@@ -17,35 +17,61 @@ import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 final class HttpExecutionService {
     private static final int MAX_CLASS_BYTES = 2 * 1024 * 1024;
 
     private final Control control;
     private final AgentOptions options;
-    private final String token;
+    private String token;
+    private java.io.File discoveryFile;
     private HttpServer server;
-    private ExecutorService executor;
+    private ExecutorService transportExecutor;
+    private ExecutorService executionExecutor;
 
     HttpExecutionService(Control control, AgentOptions options) {
         this.control = control;
         this.options = options;
         this.token = options.token == null || options.token.isEmpty() ? randomToken() : options.token;
+        this.discoveryFile = options.discoveryFile == null
+            ? Discovery.file(ProcessIds.current()) : options.discoveryFile;
     }
 
     synchronized void start() throws IOException {
         if (server != null) return;
         HttpServer created = HttpServer.create(new InetSocketAddress("127.0.0.1", options.port), 0);
-        executor = Executors.newFixedThreadPool(2, new DaemonThreadFactory());
-        created.setExecutor(executor);
+        ExecutorService createdTransport = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<Runnable>(64), new DaemonThreadFactory("mcrepl-http"),
+            new ThreadPoolExecutor.AbortPolicy());
+        ExecutorService createdExecution = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<Runnable>(32), new DaemonThreadFactory("mcrepl-exec"),
+            new ThreadPoolExecutor.AbortPolicy());
+        created.setExecutor(createdTransport);
         created.createContext("/info", new InfoHandler());
         created.createContext("/exec", new ExecHandler());
         created.createContext("/stop", new StopHandler());
-        created.start();
-        server = created;
-        refreshDiscovery();
+        try {
+            created.start();
+            Discovery.write(control, created.getAddress().getPort(), token, discoveryFile);
+            server = created;
+            transportExecutor = createdTransport;
+            executionExecutor = createdExecution;
+        } catch (Throwable failure) {
+            created.stop(0);
+            createdTransport.shutdownNow();
+            createdExecution.shutdownNow();
+            if (failure instanceof IOException) throw (IOException) failure;
+            if (failure instanceof RuntimeException) throw (RuntimeException) failure;
+            throw new IOException("cannot start local execution service", failure);
+        }
     }
 
     synchronized boolean isRunning() {
@@ -56,12 +82,46 @@ final class HttpExecutionService {
         return server == null ? "stopped" : "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
+    synchronized Map<String, Object> snapshot() {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("running", Boolean.valueOf(server != null));
+        putExecutorState(result, "transport", transportExecutor);
+        putExecutorState(result, "execution", executionExecutor);
+        return result;
+    }
+
+    private static void putExecutorState(Map<String, Object> result, String prefix, ExecutorService executor) {
+        if (!(executor instanceof ThreadPoolExecutor)) return;
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) executor;
+        result.put(prefix + "Active", Integer.valueOf(pool.getActiveCount()));
+        result.put(prefix + "Queued", Integer.valueOf(pool.getQueue().size()));
+    }
+
     synchronized void refreshDiscovery() {
         if (server == null) return;
         try {
-            Discovery.write(control, server.getAddress().getPort(), token);
+            Discovery.write(control, server.getAddress().getPort(), token, discoveryFile);
         } catch (IOException failure) {
             throw new IllegalStateException("cannot write discovery file", failure);
+        }
+    }
+
+    synchronized void reconfigure(AgentOptions updated) {
+        if (server == null) return;
+        String previousToken = token;
+        java.io.File previousFile = discoveryFile;
+        if (updated.token != null && !updated.token.isEmpty()) token = updated.token;
+        if (updated.discoveryFile != null) discoveryFile = updated.discoveryFile;
+        try {
+            refreshDiscovery();
+            if (!previousFile.equals(discoveryFile)) Discovery.delete(previousFile);
+        } catch (RuntimeException failure) {
+            java.io.File failedFile = discoveryFile;
+            token = previousToken;
+            discoveryFile = previousFile;
+            if (!previousFile.equals(failedFile)) Discovery.delete(failedFile);
+            try { refreshDiscovery(); } catch (RuntimeException ignored) {}
+            throw failure;
         }
     }
 
@@ -69,10 +129,15 @@ final class HttpExecutionService {
         HttpServer current = server;
         server = null;
         if (current != null) current.stop(0);
-        ExecutorService currentExecutor = executor;
-        executor = null;
-        if (currentExecutor != null) currentExecutor.shutdownNow();
-        Discovery.delete();
+        ExecutorService currentTransport = transportExecutor;
+        transportExecutor = null;
+        if (currentTransport != null) currentTransport.shutdownNow();
+        ExecutorService currentExecution = executionExecutor;
+        executionExecutor = null;
+        if (currentExecution != null) currentExecution.shutdownNow();
+        java.io.File currentDiscovery = discoveryFile;
+        if (Discovery.file(ProcessIds.current()).equals(currentDiscovery)) Discovery.delete();
+        else Discovery.delete(currentDiscovery);
     }
 
     private boolean authenticate(HttpExchange exchange) throws IOException {
@@ -123,8 +188,33 @@ final class HttpExecutionService {
                     return;
                 }
                 byte[] bytes = readBounded(exchange.getRequestBody(), MAX_CLASS_BYTES);
-                Map<String, Object> response = execute(bytes, className, methodName, executionMode);
-                send(exchange, Boolean.TRUE.equals(response.get("ok")) ? 200 : 500, response);
+                ExecutorService currentExecution = executionExecutor;
+                if (currentExecution == null) {
+                    send(exchange, 503, map("ok", Boolean.FALSE, "error", "execution service is stopping"));
+                    return;
+                }
+                Future<Map<String, Object>> submitted;
+                try {
+                    submitted = currentExecution.submit(new ExecuteRequest(
+                        bytes, className, methodName, executionMode));
+                } catch (RejectedExecutionException saturated) {
+                    send(exchange, 503, map("ok", Boolean.FALSE,
+                        "error", "execution queue is full; existing snippets may be nonterminating"));
+                    return;
+                }
+                Map<String, Object> response;
+                try {
+                    response = submitted.get();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    send(exchange, 503, map("ok", Boolean.FALSE, "error", "request interrupted; result unknown"));
+                    return;
+                } catch (ExecutionException impossible) {
+                    response = failure(impossible.getCause());
+                }
+                int status = Boolean.TRUE.equals(response.get("ok")) ? 200
+                    : Boolean.TRUE.equals(response.get("timedOut")) ? 504 : 500;
+                send(exchange, status, response);
             } catch (IllegalArgumentException badRequest) {
                 send(exchange, 400, map("ok", Boolean.FALSE, "error", badRequest.toString()));
             } catch (Throwable failure) {
@@ -138,20 +228,25 @@ final class HttpExecutionService {
     private final class StopHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            boolean stopEndpoint = false;
             try {
                 if (!authenticate(exchange)) return;
                 if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                     send(exchange, 405, map("ok", Boolean.FALSE, "error", "POST required"));
                     return;
                 }
-                send(exchange, 200, map("ok", Boolean.TRUE, "status", "stopping"));
+                Map<String, Object> restoration = control.restoreHooksForStop();
+                stopEndpoint = Boolean.TRUE.equals(restoration.get("restorationVerified"));
+                restoration.put("status", stopEndpoint ? "stopping" : "restore-failed; service remains available");
+                send(exchange, stopEndpoint ? 200 : 500, restoration);
             } finally {
                 exchange.close();
             }
+            if (!stopEndpoint) return;
             Thread stopThread = new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    control.stopService();
+                    control.stopEndpoint();
                 }
             }, "mcrepl-stop");
             stopThread.setDaemon(true);
@@ -220,6 +315,14 @@ final class HttpExecutionService {
             Throwable real = failure;
             while (real instanceof InvocationTargetException && real.getCause() != null) real = real.getCause();
             Map<String, Object> response = failure(real);
+            if (real instanceof TimeoutException) response.put("timedOut", Boolean.TRUE);
+            if (real instanceof MainThreadDispatcher.ExecutionStartedTimeoutException) {
+                MainThreadDispatcher.ExecutionStartedTimeoutException started =
+                    (MainThreadDispatcher.ExecutionStartedTimeoutException) real;
+                response.put("executionState", "running-result-unknown");
+                response.put("taskId", Long.valueOf(started.taskId));
+                response.put("lane", started.lane);
+            }
             response.put("durationMs", Long.valueOf((System.nanoTime() - start) / 1_000_000L));
             return response;
         }
@@ -243,6 +346,25 @@ final class HttpExecutionService {
             this.result = result;
             this.threadName = threadName;
             this.threadId = threadId;
+        }
+    }
+
+    private final class ExecuteRequest implements Callable<Map<String, Object>> {
+        private final byte[] bytes;
+        private final String className;
+        private final String methodName;
+        private final String executionMode;
+
+        ExecuteRequest(byte[] bytes, String className, String methodName, String executionMode) {
+            this.bytes = bytes;
+            this.className = className;
+            this.methodName = methodName;
+            this.executionMode = executionMode;
+        }
+
+        @Override
+        public Map<String, Object> call() {
+            return execute(bytes, className, methodName, executionMode);
         }
     }
 
@@ -325,11 +447,16 @@ final class HttpExecutionService {
     }
 
     private static final class DaemonThreadFactory implements java.util.concurrent.ThreadFactory {
+        private final String prefix;
         private int number;
+
+        DaemonThreadFactory(String prefix) {
+            this.prefix = prefix;
+        }
 
         @Override
         public synchronized Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, "mcrepl-http-" + (++number));
+            Thread thread = new Thread(runnable, prefix + "-" + (++number));
             thread.setDaemon(true);
             return thread;
         }

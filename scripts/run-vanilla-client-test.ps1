@@ -67,7 +67,7 @@ $arguments = @(
     "-Dorg.lwjgl.system.SharedLibraryExtractPath=$(Join-Path $natives 'lwjgl')",
     "-Dio.netty.native.workdir=$(Join-Path $natives 'netty')",
     '-Dminecraft.launcher.brand=mcrepl',
-    '-Dminecraft.launcher.version=0.1.0'
+    '-Dminecraft.launcher.version=0.2.0'
 )
 if ($null -ne $metadata.logging -and $null -ne $metadata.logging.client) {
     $arguments += "-Dlog4j.configurationFile=$(Join-Path $client $metadata.logging.client.file.id)"
@@ -152,11 +152,18 @@ try {
     Write-Host "serverMain=$($serverMain.result)"
     Write-Host "SHA-256: $hash"
 
-    [void](Invoke-Cli @('stop', [string]$process.Id))
+    $stopResult = (Invoke-Cli @('stop', [string]$process.Id)) | ConvertFrom-Json
+    if (-not $stopResult.restorationVerified -or $stopResult.clientHook.state -ne 'stopped' -or
+        $stopResult.serverHook.state -ne 'stopped' -or -not $stopResult.clientHook.ledger.restored -or
+        -not $stopResult.serverHook.ledger.restored) {
+        throw "Client/integrated-server hook bytes were not verified after restoration: $($stopResult | ConvertTo-Json -Depth 8 -Compress)"
+    }
+    $stopResult | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath `
+        (Join-Path $logs "last-$Activation-stop.json") -Encoding UTF8
     $serviceStopped = $true
     Start-Sleep -Seconds 1
     if ($process.HasExited) { throw "Client exited after mcREPL stop with code $($process.ExitCode)." }
-    Write-Host 'hookRestore=PASS (client remained alive after mcREPL stop)'
+    Write-Host 'hookRestore=PASS (both bridge removals verified and client remained alive)'
 }
 finally {
     if ($null -ne $process -and -not $process.HasExited) {

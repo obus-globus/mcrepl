@@ -225,6 +225,7 @@ final class HookPlan {
     }
 
     byte[] prepare(byte[] baseline) {
+        if (hasBridgeCall(baseline)) return baseline.clone();
         final int[] targetMethods = new int[1];
         ClassReader reader = new ClassReader(baseline);
         if (!targetInternalName.equals(reader.getClassName())) {
@@ -263,5 +264,37 @@ final class HookPlan {
                 "hook plan " + id + " found " + targetMethods[0] + " matching methods; expected exactly one");
         }
         return writer.toByteArray();
+    }
+
+    boolean hasBridgeCall(byte[] bytes) {
+        ClassReader reader = new ClassReader(bytes);
+        if (!targetInternalName.equals(reader.getClassName())) return false;
+        final int[] calls = new int[1];
+        reader.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(
+                int access,
+                String name,
+                String descriptor,
+                String signature,
+                String[] exceptions) {
+                if (!methodName.equals(name) || !methodDescriptor.equals(descriptor)) return null;
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(
+                        int opcode,
+                        String owner,
+                        String calledName,
+                        String calledDescriptor,
+                        boolean isInterface) {
+                        if (opcode == Opcodes.INVOKESTATIC
+                            && BRIDGE_OWNER.equals(owner)
+                            && bridgeMethod.equals(calledName)
+                            && BRIDGE_DESCRIPTOR.equals(calledDescriptor)) calls[0]++;
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return calls[0] > 0;
     }
 }

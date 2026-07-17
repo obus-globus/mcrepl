@@ -16,7 +16,7 @@ import javax.management.ObjectName;
 
 /** Java-agent and cross-loader bootstrap. This class intentionally uses JDK-only types. */
 public final class Bootstrap {
-    static final String VERSION = "0.1.0";
+    static final String VERSION = "0.2.0";
     static final String OBJECT_NAME = "dev.mcrepl.universal:type=Control";
     static final String FALLBACK_KEY = "dev.mcrepl.universal.control.v1";
 
@@ -117,10 +117,21 @@ public final class Bootstrap {
         try {
             activateThroughMBean(mode, arguments, instrumentation, Bootstrap.class.getClassLoader());
         } catch (Throwable mbeanFailure) {
+            if (!isMBeanUnavailable(mbeanFailure)) {
+                if (mbeanFailure instanceof RuntimeException) throw (RuntimeException) mbeanFailure;
+                if (mbeanFailure instanceof Error) throw (Error) mbeanFailure;
+                throw new IllegalStateException("MBean activation failed", mbeanFailure);
+            }
             activateThroughSystemProperties(mode, arguments, instrumentation, Bootstrap.class.getClassLoader());
             System.err.println("[mcrepl] MBean rendezvous unavailable; using process properties fallback: "
                 + mbeanFailure);
         }
+    }
+
+    private static boolean isMBeanUnavailable(Throwable failure) {
+        return failure instanceof SecurityException
+            || failure instanceof NoClassDefFoundError
+            || failure instanceof ExceptionInInitializerError;
     }
 
     private static void activateThroughSystemProperties(
@@ -170,6 +181,16 @@ public final class Bootstrap {
         throws Exception {
         MBeanServer server = ManagementFactory.getPlatformMBeanServer();
         ObjectName name = new ObjectName(OBJECT_NAME);
+
+        if (server.isRegistered(name)) {
+            Object installedVersion = server.getAttribute(name, "Version");
+            if (!VERSION.equals(String.valueOf(installedVersion))) {
+                server.invoke(name, "stop", new Object[0], new String[0]);
+                server.unregisterMBean(name);
+                System.out.println("[mcrepl] replaced process control version " + installedVersion
+                    + " with " + VERSION);
+            }
+        }
 
         if (!server.isRegistered(name)) {
             Control candidate = new Control("platform-mbean");

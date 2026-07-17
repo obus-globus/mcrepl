@@ -1,6 +1,7 @@
 package dev.mcrepl.universal;
 
 import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.IllegalClassFormatException;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
@@ -19,7 +20,9 @@ final class HookManager {
     private volatile String detail = "Instrumentation has not been supplied";
     private Instrumentation instrumentation;
     private Class<?> target;
-    private ClassFileTransformer transformer;
+    private HookPlan installedPlan;
+    private ComposingTransformer transformer;
+    private boolean transformerRegistered;
 
     HookManager(List<HookPlan> plans, String lane) {
         if (plans == null || plans.isEmpty()) throw new IllegalArgumentException("hook plans are empty");
@@ -40,16 +43,17 @@ final class HookManager {
         List<String> loadedNames = new ArrayList<String>();
         try {
             for (HookPlan candidate : plans) {
-                Class<?> loaded = findLoaded(supplied, candidate.targetClassName);
-                if (loaded == null) continue;
-                if (!loadedNames.contains(loaded.getName())) loadedNames.add(loaded.getName());
-                if (!supplied.isModifiableClass(loaded)) continue;
-                byte[] baseline = baselines.get(loaded);
-                if (baseline == null) {
-                    baseline = captureBaseline(supplied, loaded);
-                    baselines.put(loaded, baseline);
+                for (Class<?> loaded : findLoaded(supplied, candidate.targetClassName)) {
+                    String description = describe(loaded);
+                    if (!loadedNames.contains(description)) loadedNames.add(description);
+                    if (!supplied.isModifiableClass(loaded)) continue;
+                    byte[] baseline = baselines.get(loaded);
+                    if (baseline == null) {
+                        baseline = captureBaseline(supplied, loaded);
+                        baselines.put(loaded, baseline);
+                    }
+                    if (candidate.matches(baseline)) matches.add(new Match(candidate, loaded, baseline));
                 }
-                if (candidate.matches(baseline)) matches.add(new Match(candidate, loaded, baseline));
             }
         } catch (Throwable failure) {
             state = "failed";
@@ -82,27 +86,33 @@ final class HookManager {
         Class<?> loadedTarget = match.target;
 
         try {
-            byte[] baseline = match.baseline;
             BootstrapBridge.install(supplied);
-            byte[] candidate = plan.prepare(baseline);
-            StructuralVerifier.verifyMethodBodyOnly(baseline, candidate);
-
-            FixedTransformer published = new FixedTransformer(loadedTarget, candidate);
+            ComposingTransformer published = new ComposingTransformer(loadedTarget, plan);
             supplied.addTransformer(published, true);
+            boolean committed = false;
             try {
                 supplied.retransformClasses(loadedTarget);
-            } catch (Throwable publishFailure) {
-                supplied.removeTransformer(published);
-                try {
-                    supplied.retransformClasses(loadedTarget);
-                } catch (Throwable ignored) {}
-                throw publishFailure;
-            }
+                Transformation publishedBytes = published.latest();
+                if (publishedBytes == null) {
+                    Throwable transformFailure = published.failure();
+                    if (transformFailure != null) throw new IllegalStateException(
+                        "hook transformer rejected the live class bytes", transformFailure);
+                    throw new IllegalStateException("hook transformer did not observe the target retransformation");
+                }
 
-            instrumentation = supplied;
-            target = loadedTarget;
-            transformer = published;
-            ledger.installed(plan, loadedTarget, baseline, candidate);
+                ledger.installed(plan, loadedTarget, publishedBytes.input, publishedBytes.output);
+                instrumentation = supplied;
+                target = loadedTarget;
+                installedPlan = plan;
+                transformer = published;
+                transformerRegistered = true;
+                committed = true;
+            } finally {
+                if (!committed) {
+                    supplied.removeTransformer(published);
+                    try { supplied.retransformClasses(loadedTarget); } catch (Throwable ignored) {}
+                }
+            }
             state = "installed";
             detail = plan.id;
             System.out.println("[mcrepl] installed " + lane + " hook plan=" + plan.id
@@ -133,46 +143,69 @@ final class HookManager {
     }
 
     synchronized boolean isAvailable() {
-        return transformer != null && "installed".equals(state);
+        return transformer != null && transformerRegistered && transformer.failure() == null
+            && "installed".equals(state);
     }
 
-    synchronized void stop() {
-        ClassFileTransformer currentTransformer = transformer;
+    synchronized boolean stop() {
+        ComposingTransformer currentTransformer = transformer;
         Instrumentation currentInstrumentation = instrumentation;
         Class<?> currentTarget = target;
-        transformer = null;
-        instrumentation = null;
-        target = null;
-        if (currentTransformer != null && currentInstrumentation != null) {
-            currentInstrumentation.removeTransformer(currentTransformer);
-            if (currentTarget != null && currentInstrumentation.isModifiableClass(currentTarget)) {
-                try {
-                    currentInstrumentation.retransformClasses(currentTarget);
-                    state = "stopped";
-                    detail = "hook removed and target retransformed without mcREPL transformer";
-                } catch (Throwable failure) {
-                    state = "restore-failed";
-                    detail = failure.getClass().getName() + ": " + String.valueOf(failure.getMessage());
+        HookPlan currentPlan = installedPlan;
+        if (currentTransformer == null || currentInstrumentation == null || currentTarget == null
+            || currentPlan == null) return true;
+        try {
+            if (transformerRegistered) {
+                if (!currentInstrumentation.removeTransformer(currentTransformer)) {
+                    throw new IllegalStateException("Instrumentation did not remove the mcREPL transformer");
                 }
+                transformerRegistered = false;
             }
+            if (!currentInstrumentation.isModifiableClass(currentTarget)) {
+                throw new IllegalStateException("target class is no longer modifiable: " + currentTarget.getName());
+            }
+            byte[] restored = captureBaseline(currentInstrumentation, currentTarget);
+            if (currentPlan.hasBridgeCall(restored)) {
+                throw new IllegalStateException("mcREPL bridge call remains after transformer removal");
+            }
+            ledger.restored(restored);
+            transformer = null;
+            instrumentation = null;
+            target = null;
+            installedPlan = null;
+            state = "stopped";
+            detail = "hook removed; retransformation verified that the mcREPL bridge is absent";
+            return true;
+        } catch (Throwable failure) {
+            state = "restore-failed";
+            detail = failure.getClass().getName() + ": " + String.valueOf(failure.getMessage());
+            return false;
         }
-        ledger.clear();
     }
 
     synchronized Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("state", state);
-        result.put("detail", detail);
+        Throwable transformFailure = transformer == null ? null : transformer.failure();
+        result.put("state", transformFailure == null ? state : "transform-rejected");
+        result.put("detail", transformFailure == null ? detail
+            : transformFailure.getClass().getName() + ": " + String.valueOf(transformFailure.getMessage()));
         result.put("available", Boolean.valueOf(isAvailable()));
         result.put("ledger", ledger.snapshot());
         return result;
     }
 
-    private static Class<?> findLoaded(Instrumentation instrumentation, String name) {
+    private static List<Class<?>> findLoaded(Instrumentation instrumentation, String name) {
+        List<Class<?>> matches = new ArrayList<Class<?>>();
         for (Class<?> loaded : instrumentation.getAllLoadedClasses()) {
-            if (name.equals(loaded.getName())) return loaded;
+            if (name.equals(loaded.getName())) matches.add(loaded);
         }
-        return null;
+        return matches;
+    }
+
+    private static String describe(Class<?> loaded) {
+        ClassLoader loader = loaded.getClassLoader();
+        return loaded.getName() + " via " + (loader == null ? "bootstrap"
+            : loader.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(loader)));
     }
 
     private static byte[] captureBaseline(Instrumentation instrumentation, final Class<?> target) throws Exception {
@@ -200,13 +233,15 @@ final class HookManager {
         return bytes;
     }
 
-    private static final class FixedTransformer implements ClassFileTransformer {
+    private static final class ComposingTransformer implements ClassFileTransformer {
         private final Class<?> target;
-        private final byte[] candidate;
+        private final HookPlan plan;
+        private volatile Transformation latest;
+        private volatile Throwable failure;
 
-        FixedTransformer(Class<?> target, byte[] candidate) {
+        ComposingTransformer(Class<?> target, HookPlan plan) {
             this.target = target;
-            this.candidate = candidate.clone();
+            this.plan = plan;
         }
 
         @Override
@@ -215,8 +250,47 @@ final class HookManager {
             String className,
             Class<?> classBeingRedefined,
             ProtectionDomain protectionDomain,
-            byte[] classfileBuffer) {
-            return classBeingRedefined == target ? candidate.clone() : null;
+            byte[] classfileBuffer) throws IllegalClassFormatException {
+            if (classBeingRedefined != target || classfileBuffer == null) return null;
+            try {
+                byte[] input = classfileBuffer.clone();
+                if (plan.hasBridgeCall(input)) {
+                    latest = new Transformation(input, input);
+                    failure = null;
+                    return null;
+                }
+                if (!plan.matches(input)) {
+                    failure = new IllegalStateException(
+                        "live bytes no longer match exact hook plan " + plan.id);
+                    return null;
+                }
+                byte[] output = plan.prepare(input);
+                StructuralVerifier.verifyMethodBodyOnly(input, output);
+                latest = new Transformation(input, output);
+                failure = null;
+                return output;
+            } catch (Throwable transformFailure) {
+                failure = transformFailure;
+                return null;
+            }
+        }
+
+        Transformation latest() {
+            return latest;
+        }
+
+        Throwable failure() {
+            return failure;
+        }
+    }
+
+    private static final class Transformation {
+        final byte[] input;
+        final byte[] output;
+
+        Transformation(byte[] input, byte[] output) {
+            this.input = input.clone();
+            this.output = output.clone();
         }
     }
 

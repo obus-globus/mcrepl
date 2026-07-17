@@ -38,6 +38,19 @@ target runtime. It still respects HotSpot's normal attach permissions and cannot
 explicitly disabled attach mechanism. Discovery records are stored under the per-user temporary
 `mcrepl` directory; the CLI can still read records written by pre-promotion spike builds.
 
+Each attach rotates the bearer token and supplies an explicit discovery path to the target, so
+injector and game may use different `java.io.tmpdir` values. Discovery updates use owner-only POSIX
+permissions or Windows ACLs and atomic replacement. Set `-Dmcrepl.jattach.dir=<executable-path>` on
+the injector when the system temporary filesystem is mounted `noexec`; native attach is bounded to
+30 seconds.
+
+Synchronized work is cancellable only while queued. If its timeout expires after Minecraft's thread
+has begun executing it, the response is HTTP 504 with `executionState=running-result-unknown`; the
+code may still be running and must not be blindly retried. Transport and snippet executors are
+separate, so stuck asynchronous snippets do not consume the authenticated status/stop workers.
+`stop` removes the transformer, retransforms the target, verifies that the mcREPL bridge call is
+absent, and returns its restoration ledger before closing the endpoint.
+
 ## Verification
 
 Run the fast plain-JVM late-attach, premain, transformer, catalog, and UI regression:
