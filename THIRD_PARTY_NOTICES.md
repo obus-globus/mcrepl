@@ -24,3 +24,10 @@ The binaries are byte-identical to the official jattach v2.2 release assets publ
 https://github.com/jattach/jattach/releases/tag/v2.2. Their SHA-256 values are recorded in
 `CHECKSUMS.sha256`, checked during the mcREPL build, and checked again before an extracted
 executable is run.
+
+## XZ for Java
+
+The universal JAR embeds and relocates XZ for Java 1.9 (`org.tukaani:xz`) under
+`dev.mcrepl.universal.internal.xz`. XZ for Java is in the public domain; the upstream project is
+[Tukaani XZ for Java](https://tukaani.org/xz/java.html). It is used only to read the compressed
+mapping table shipped by classic Forge.

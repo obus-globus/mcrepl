@@ -311,6 +311,75 @@ final class NameMappings {
             classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
     }
 
+    /** Parses first-generation TSRG source-to-target mappings (owner implied for members). */
+    static NameMappings parseTsrg(String text) {
+        Map<String, String> classes = new LinkedHashMap<String, String>();
+        List<SrgMember> members = new ArrayList<SrgMember>();
+        MemberPath sourceOwner = null;
+        MemberPath targetOwner = null;
+        String[] lines = text.split("\\r?\\n");
+        for (int lineNumber = 0; lineNumber < lines.length; lineNumber++) {
+            String raw = lines[lineNumber];
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String[] columns = line.split("\\s+");
+            if (!Character.isWhitespace(raw.charAt(0))) {
+                if (columns.length != 2) throw bad(lineNumber, "invalid TSRG class entry");
+                String source = requireSrg(columns[0], lineNumber, "class source");
+                String target = requireSrg(columns[1], lineNumber, "class target");
+                putUnique(classes, source, target, "class");
+                sourceOwner = new MemberPath(source, "");
+                targetOwner = new MemberPath(target, "");
+            } else {
+                if (sourceOwner == null || targetOwner == null) {
+                    throw bad(lineNumber, "TSRG member before class mapping");
+                }
+                if (columns.length == 2) {
+                    members.add(SrgMember.field(
+                        new MemberPath(sourceOwner.owner,
+                            requireSrg(columns[0], lineNumber, "field source")),
+                        new MemberPath(targetOwner.owner,
+                            requireSrg(columns[1], lineNumber, "field target"))));
+                } else if (columns.length == 3 && columns[1].startsWith("(")) {
+                    String sourceDescriptor = requireSrg(
+                        columns[1], lineNumber, "method source descriptor");
+                    members.add(SrgMember.method(
+                        new MemberPath(sourceOwner.owner,
+                            requireSrg(columns[0], lineNumber, "method source")),
+                        sourceDescriptor,
+                        new MemberPath(targetOwner.owner,
+                            requireSrg(columns[2], lineNumber, "method target")),
+                        null));
+                } else {
+                    throw bad(lineNumber, "invalid TSRG member entry");
+                }
+            }
+        }
+
+        Map<String, String> inverseClasses = invert(classes, "class");
+        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        for (SrgMember member : members) {
+            String targetDescriptor = member.method
+                ? mapDescriptor(member.sourceDescriptor, classes) : "";
+            MemberKey source = new MemberKey(
+                member.source.owner, member.source.name, member.sourceDescriptor);
+            MemberKey target = new MemberKey(
+                member.target.owner, member.target.name, targetDescriptor);
+            if (member.method) {
+                putUnique(forwardMethods, source, member.target.name, "method");
+                putUnique(inverseMethods, target, member.source.name, "method");
+            } else {
+                putUnique(forwardFields, source, member.target.name, "field");
+                putUnique(inverseFields, target, member.source.name, "field");
+            }
+        }
+        return new NameMappings(
+            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+    }
+
     /** Builds a target-namespace-to-friendly overlay from globally named MCP CSV entries. */
     NameMappings targetRenameOverlay(
         Map<String, String> methodNames,

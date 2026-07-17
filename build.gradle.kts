@@ -31,6 +31,7 @@ sourceSets.main {
 dependencies {
     implementation("org.ow2.asm:asm:9.9.1")
     implementation("org.ow2.asm:asm-commons:9.9.1")
+    implementation("org.tukaani:xz:1.9")
     compileOnly("net.fabricmc:sponge-mixin:0.16.3+mixin.0.8.7")
 }
 
@@ -87,7 +88,10 @@ tasks.shadowJar {
     dependsOn(hookBridgeJar)
     archiveFileName.set("mcrepl-shadow.jar")
     archiveClassifier.set("")
+    exclude("META-INF/versions/**")
+    exclude("module-info.class")
     relocate("org.objectweb.asm", "dev.mcrepl.universal.internal.asm")
+    relocate("org.tukaani.xz", "dev.mcrepl.universal.internal.xz")
     manifest.inheritFrom(tasks.jar.get().manifest)
 }
 
@@ -140,6 +144,9 @@ val verifyUniversalJar by tasks.registering {
             ).forEach { name ->
                 check(zip.getEntry(name) == null) { "external license material leaked into JAR: $name" }
             }
+            check(zip.getEntry("dev/mcrepl/universal/internal/xz/LZMAInputStream.class") != null) {
+                "relocated XZ decoder is missing"
+            }
             val forbidden = listOf(
                 "net/fabricmc/api/ModInitializer.class",
                 "cpw/mods/fml/common/Mod.class",
@@ -150,7 +157,10 @@ val verifyUniversalJar by tasks.registering {
                 "net/minecraftforge/fml/common/gameevent/TickEvent.class",
                 "net/minecraftforge/eventbus/api/SubscribeEvent.class",
                 "net/minecraftforge/event/TickEvent.class",
-                "dev/mcrepl/universal/hook/HookBridge.class"
+                "dev/mcrepl/universal/hook/HookBridge.class",
+                "org/tukaani/xz/LZMAInputStream.class",
+                "META-INF/versions/9/module-info.class",
+                "module-info.class"
             )
             forbidden.forEach { name ->
                 check(zip.getEntry(name) == null) { "forbidden class leaked into outer JAR: $name" }
@@ -299,7 +309,7 @@ tasks.register<JavaExec>("verifyLegacyFabricProvider") {
 tasks.register<JavaExec>("verifyForgeProvider") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
-    description = "Opt-in live proof of the exact Forge 1.7.10 MCP/SRG pipeline and cache reuse."
+    description = "Opt-in live proof of exact Forge MCP/SRG generation profiles and cache reuse."
     classpath = sourceSets["testTarget"].runtimeClasspath
     mainClass.set("dev.mcrepl.universal.ForgeProviderFixture")
     args(project.findProperty("mcreplTestCache")?.toString()

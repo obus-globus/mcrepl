@@ -125,6 +125,19 @@ public final class NameMappingsFixture {
             "net/minecraft/Example", "floor_double", "(D)I")), "MCP to SRG method");
         check("field_1".equals(mcp.inverted().namedToObfuscated(null).mapFieldName(
             "net/minecraft/Example", "count", "I")), "MCP to descriptorless SRG field");
+        NameMappings tsrg = NameMappings.parseTsrg(
+            "a net/minecraft/Example\n"
+                + "\tb field_1\n"
+                + "\tc (La;)I func_1\n");
+        check("net/minecraft/Example".equals(
+            tsrg.namedToObfuscated(null).map("a")), "TSRG class");
+        check("field_1".equals(tsrg.namedToObfuscated(null).mapFieldName("a", "b", "I")),
+            "descriptorless TSRG field");
+        check("func_1".equals(tsrg.namedToObfuscated(null).mapMethodName("a", "c", "(La;)I")),
+            "TSRG method");
+        check("c".equals(tsrg.inverted().namedToObfuscated(null).mapMethodName(
+            "net/minecraft/Example", "func_1", "(Lnet/minecraft/Example;)I")),
+            "TSRG inverse descriptor");
         System.out.println("name mappings fixture passed");
     }
 

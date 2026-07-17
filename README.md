@@ -64,11 +64,13 @@ for 26.2: its friendly default remains Mojmap. Legacy Fabric 1.7.10 and 1.12.2 p
 603 and 604 respectively, generate named compile JARs from the authenticated target Intermediary
 artifact, and remap submissions directly back to Intermediary.
 
-Forge 1.7.10 pins Loader 10.13.4.1614 and the official userdev artifact, parses classic SRG plus the
-MCP stable-12 CSV overlays, generates a friendly compile JAR from the verified Mojang distribution,
-and remaps MCP submissions into the production SRG namespace. This first Forge slice covers the core
-Minecraft ABI; its compile input is explicitly reported as unpatched, so Forge-added Minecraft
-members are not yet claimed.
+Forge 1.7.10, 1.8.9, and 1.12.2 pin exact Loader and mapping profiles. The provider handles the three
+actual generations at this boundary: classic userdev SRG plus embedded stable-12 CSVs, the compressed
+SRG table in the 1.8.9 universal JAR plus stable-22, and the MCPConfig TSRG declared by 1.12.2
+userdev3 plus stable-39. It generates a friendly compile JAR from the verified Mojang distribution
+and remaps MCP submissions into the production SRG namespace. This covers the core Minecraft ABI;
+the compile input is explicitly reported as unpatched, so Forge-added Minecraft members are not yet
+claimed.
 
 The artifact cache defaults to the platform user cache and can be changed with `--cache=<directory>`
 or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` refreshes provider
@@ -157,7 +159,7 @@ Run both Java 8 Legacy Fabric mapped-source anchors with online plus offline cac
   -Java8 C:\path\to\jdk8 -Java25 C:\path\to\jdk25
 ```
 
-Run the Java 8 Forge 1.7.10 MCP/SRG mapped-source anchor:
+Run all three Java 8 Forge MCP/SRG mapped-source anchors in one matrix:
 
 ```powershell
 .\scripts\run-forge-mcp-server-anchor.ps1 `

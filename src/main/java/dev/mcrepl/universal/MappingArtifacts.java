@@ -1,6 +1,7 @@
 package dev.mcrepl.universal;
 
 import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import org.tukaani.xz.LZMAInputStream;
 
 /** Small, loader-neutral helpers for authenticated game and mapping artifacts. */
 final class MappingArtifacts {
@@ -42,6 +44,10 @@ final class MappingArtifacts {
     }
 
     static String readText(File artifact, String entryName, String provider) throws Exception {
+        return new String(readBytes(artifact, entryName, provider), StandardCharsets.UTF_8);
+    }
+
+    static byte[] readBytes(File artifact, String entryName, String provider) throws Exception {
         ZipFile zip = new ZipFile(artifact);
         try {
             ZipEntry entry = zip.getEntry(entryName);
@@ -59,12 +65,30 @@ final class MappingArtifacts {
                     }
                     output.write(buffer, 0, read);
                 }
-                return new String(output.toByteArray(), StandardCharsets.UTF_8);
+                return output.toByteArray();
             } finally {
                 input.close();
             }
         } finally {
             zip.close();
+        }
+    }
+
+    static String decompressLzma(byte[] compressed, String provider) throws IOException {
+        InputStream input = new LZMAInputStream(new ByteArrayInputStream(compressed), 64 * 1024);
+        try {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = input.read(buffer)) >= 0) {
+                if ((long) output.size() > ArtifactCache.MAX_METADATA_BYTES - read) {
+                    throw new IOException(provider + " LZMA data exceeds metadata size limit");
+                }
+                output.write(buffer, 0, read);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            input.close();
         }
     }
 
