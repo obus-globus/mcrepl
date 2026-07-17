@@ -150,7 +150,7 @@ final class NameMappings {
         List<TinyMember> members = new ArrayList<TinyMember>();
         for (int lineNumber = 1; lineNumber < lines.length; lineNumber++) {
             String raw = lines[lineNumber];
-            if (raw.isEmpty()) continue;
+            if (raw.isEmpty() || raw.startsWith("#")) continue;
             String[] columns = raw.split("\\t", -1);
             if (columns.length == 3 && "CLASS".equals(columns[0])) {
                 requireTiny(columns[1], lineNumber, "class source name");

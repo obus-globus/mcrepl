@@ -40,6 +40,7 @@ java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraft=1.20.1 --mode=server-main
 java -jar mcrepl.jar run <fabric-pid> Example.java --source-namespace=mojmap --mode=server-main
 java -jar mcrepl.jar run <fabric-1.21.4-pid> Example.java --source-namespace=yarn --mode=server-main
+java -jar mcrepl.jar run <legacy-fabric-pid> Example.java --source-namespace=yarn --mode=server-main
 ```
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
@@ -49,16 +50,18 @@ mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct g
 libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
-execution independently selects the client or server lane. Other Vanilla versions, Legacy Fabric,
-Forge, Yarn, and MCP providers remain staged work; unsupported combinations fail instead of selecting
-a nearby mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first Fabric exceptions:
+execution independently selects the client or server lane. Other Vanilla versions, Forge, and MCP
+providers remain staged work; unsupported combinations fail instead of selecting a nearby mapping
+profile. Fabric 1.21.4 and 26.2 dedicated servers are the first modern Fabric anchors:
 the provider validates authoritative loader/runtime evidence, maps Mojmap through the checksum-pinned
 official-to-Intermediary Tiny v1 artifact for 1.21.4, and uses the loader-reported official/Mojmap
 identity path for 26.2. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct
 Yarn compile JAR through Tiny v2, and remaps Yarn submissions back to Intermediary. This initial slice
 deliberately exposes Minecraft classes only; Fabric API, loader-development artifacts, target mods,
 and access wideners are not yet automatic compile dependencies. There is no fabricated Yarn profile
-for 26.2: its friendly default remains Mojmap.
+for 26.2: its friendly default remains Mojmap. Legacy Fabric 1.7.10 and 1.12.2 pin Legacy Yarn builds
+603 and 604 respectively, generate named compile JARs from the authenticated target Intermediary
+artifact, and remap submissions directly back to Intermediary.
 
 The artifact cache defaults to the platform user cache and can be changed with `--cache=<directory>`
 or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` refreshes provider
@@ -139,6 +142,13 @@ The matrix covers JRE 8→JRE 8, JRE 8→Java 25, JDK 25→JRE 8, and JDK 25→J
 deliberately runs both injector and target with the Java 8 `jre` executable, where `tools.jar` is not
 on the injector classpath. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the bundled
 jattach provenance and license.
+
+Run both Java 8 Legacy Fabric mapped-source anchors with online plus offline cache verification:
+
+```powershell
+.\scripts\run-legacy-mapped-server-anchors.ps1 `
+  -Java8 C:\path\to\jdk8 -Java25 C:\path\to\jdk25
+```
 
 Run synchronized execution once on every provisioned server runtime:
 

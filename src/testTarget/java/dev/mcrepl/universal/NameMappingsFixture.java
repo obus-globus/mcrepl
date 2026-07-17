@@ -73,7 +73,8 @@ public final class NameMappingsFixture {
                 + "CLASS\td\tnet/minecraft/class_2\n"
                 + "FIELD\ta\tI\tb\tfield_1\n"
                 + "METHOD\ta\t()Ljava/lang/String;\tc\tmethod_1\n"
-                + "METHOD\td\t()V\te\tmethod_2\n");
+                + "METHOD\td\t()V\te\tmethod_2\n"
+                + "# INTERMEDIARY-COUNTER method 3\n");
         check(intermediary.classCount() == 2, "Tiny class count");
         check(intermediary.fieldCount() == 1, "Tiny field count");
         check(intermediary.methodCount() == 2, "Tiny method count");

@@ -1,18 +1,13 @@
 package dev.mcrepl.universal;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /** Exact Fabric runtime mapping provider; loader APIs are intentionally outside its compile facade. */
 final class FabricProvider {
@@ -108,7 +103,8 @@ final class FabricProvider {
                 ArtifactCache.MAX_METADATA_BYTES,
                 offline,
                 refresh);
-            intermediaryMappings = NameMappings.parseTinyV1(readMapping(intermediaryArtifact.file));
+            intermediaryMappings = NameMappings.parseTinyV1(
+                MappingArtifacts.readTiny(intermediaryArtifact.file, "Fabric"));
             if (intermediaryMappings.classCount() == 0 || intermediaryMappings.methodCount() == 0) {
                 throw new IOException("Fabric Intermediary mappings contain no classes or methods for " + version);
             }
@@ -118,7 +114,7 @@ final class FabricProvider {
             return resolveYarn(
                 version, side, loaderVersion, runtimeNamespace, rawNamespace,
                 official, intermediaryArtifact, intermediaryMappings,
-                materializedGameArtifact(target),
+                MappingArtifacts.materializedGameArtifact(target, "Fabric"),
                 cache, offline, refresh, verbose);
         }
 
@@ -172,7 +168,7 @@ final class FabricProvider {
             offline,
             refresh);
         final NameMappings yarnMappings = NameMappings.parseTinyV2(
-            readMapping(yarnArtifact.file), "intermediary", "named");
+            MappingArtifacts.readTiny(yarnArtifact.file, "Fabric Yarn"), "intermediary", "named");
         if (yarnMappings.classCount() == 0 || yarnMappings.methodCount() == 0) {
             throw new IOException("Yarn mappings contain no classes or methods for " + version);
         }
@@ -243,56 +239,6 @@ final class FabricProvider {
         report.put("compileJar", yarnGameJar.getCanonicalPath());
         report.put("compileJarSha256", ArtifactCache.sha256(yarnGameJar));
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static File materializedGameArtifact(Map<String, Object> target) throws IOException {
-        Object rawArtifacts = target.get("gameArtifacts");
-        if (!(rawArtifacts instanceof List)) return null;
-        File selected = null;
-        for (Object raw : (List<Object>) rawArtifacts) {
-            if (!(raw instanceof Map)) continue;
-            Map<String, Object> artifact = (Map<String, Object>) raw;
-            if (!Boolean.TRUE.equals(artifact.get("materialized"))) continue;
-            String path = string(artifact.get("path"));
-            if (path == null) continue;
-            File candidate = new File(path).getCanonicalFile();
-            if (!candidate.isFile()) continue;
-            if (selected != null && !selected.equals(candidate)) {
-                throw new IllegalArgumentException(
-                    "Fabric target exposes multiple materialized game artifacts: "
-                        + selected + " and " + candidate);
-            }
-            selected = candidate;
-        }
-        return selected;
-    }
-
-    private static String readMapping(File artifact) throws Exception {
-        ZipFile zip = new ZipFile(artifact);
-        try {
-            ZipEntry entry = zip.getEntry("mappings/mappings.tiny");
-            if (entry == null || entry.isDirectory()) {
-                throw new IOException("Fabric mapping artifact has no mappings/mappings.tiny");
-            }
-            InputStream input = zip.getInputStream(entry);
-            try {
-                ByteArrayOutputStream output = new ByteArrayOutputStream();
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = input.read(buffer)) >= 0) {
-                    if ((long) output.size() > ArtifactCache.MAX_METADATA_BYTES - read) {
-                        throw new IOException("Fabric mapping exceeds metadata size limit");
-                    }
-                    output.write(buffer, 0, read);
-                }
-                return new String(output.toByteArray(), StandardCharsets.UTF_8);
-            } finally {
-                input.close();
-            }
-        } finally {
-            zip.close();
-        }
     }
 
     @SuppressWarnings("unchecked")

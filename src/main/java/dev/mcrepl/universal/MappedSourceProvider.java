@@ -38,9 +38,13 @@ final class MappedSourceProvider {
             return FabricProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
         }
+        if ("legacy-fabric".equals(loader)) {
+            return LegacyFabricProvider.resolve(
+                targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
+        }
         throw new IllegalArgumentException(
             "mapped source is not implemented for loader=" + loader
-                + "; supported loaders: vanilla, fabric");
+                + "; supported loaders: vanilla, fabric, legacy-fabric");
     }
 
     static Resolution fromMojang(MojangProvider.Resolution mojang) {

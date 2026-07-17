@@ -287,6 +287,15 @@ tasks.register<JavaExec>("verifyFabricProvider") {
         ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
 }
 
+tasks.register<JavaExec>("verifyLegacyFabricProvider") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Proves fail-closed Legacy Fabric provider identity and catalog boundaries offline."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.LegacyFabricProviderFixture")
+    args(layout.buildDirectory.dir("test-legacy-fabric-validation-cache").get().asFile.absolutePath)
+}
+
 tasks.register<JavaExec>("verifyArtifactCache") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -314,6 +323,6 @@ tasks.register("prepareMcRepl") {
         tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyExplicitDiscovery"),
         tasks.named("verifyAttachBackends"), tasks.named("verifySourcePreparation"),
         tasks.named("verifyTargetIdentity"), tasks.named("verifyNameMappings"),
-        tasks.named("verifyArtifactCache"))
+        tasks.named("verifyArtifactCache"), tasks.named("verifyLegacyFabricProvider"))
     group = "verification"
 }
