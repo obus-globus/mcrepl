@@ -83,6 +83,24 @@ public final class NameMappingsFixture {
             "Tiny inherited field mapping");
         check("method_1".equals(intermediaryView.mapMethodName(
             "d", "c", "()Ljava/lang/String;")), "Tiny inherited method mapping");
+
+        NameMappings yarn = NameMappings.parseTinyV2(
+            "tiny\t2\t0\tintermediary\tnamed\n"
+                + "c\tnet/minecraft/class_1\tnet/minecraft/FriendlyBase\n"
+                + "\tf\tI\tfield_1\tcount\n"
+                + "\tm\t()Ljava/lang/String;\tmethod_1\tlabel\n"
+                + "\t\tp\t0\t\tignoredParameter\n"
+                + "c\tnet/minecraft/class_2\tnet/minecraft/FriendlyChild\n"
+                + "\tm\t()V\tmethod_2\ttouch\n",
+            "intermediary", "named");
+        check(yarn.classCount() == 2, "Tiny v2 class count");
+        check(yarn.fieldCount() == 1, "Tiny v2 field count");
+        check(yarn.methodCount() == 2, "Tiny v2 method count");
+        NameMappings namedToIntermediary = yarn.inverted();
+        check("net/minecraft/class_2".equals(namedToIntermediary
+            .namedToObfuscated(null).map("net/minecraft/FriendlyChild")), "Tiny v2 inverse class");
+        check("method_2".equals(namedToIntermediary.namedToObfuscated(null).mapMethodName(
+            "net/minecraft/FriendlyChild", "touch", "()V")), "Tiny v2 inverse method");
         System.out.println("name mappings fixture passed");
     }
 

@@ -190,6 +190,86 @@ final class NameMappings {
             classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
     }
 
+    /** Parses class/member names from two selected namespaces in a Tiny v2 mapping. */
+    static NameMappings parseTinyV2(String text, String sourceNamespace, String targetNamespace) {
+        String[] lines = text.split("\\r?\\n");
+        if (lines.length == 0) throw bad(0, "empty Tiny mapping");
+        String[] header = lines[0].split("\\t", -1);
+        if (header.length < 5 || !"tiny".equals(header[0]) || !"2".equals(header[1])) {
+            throw bad(0, "expected Tiny v2 header");
+        }
+        int namespaceCount = header.length - 3;
+        int sourceIndex = namespaceIndex(header, sourceNamespace);
+        int targetIndex = namespaceIndex(header, targetNamespace);
+        if (sourceIndex == targetIndex) return identity();
+
+        Map<String, String> baseToSource = new LinkedHashMap<String, String>();
+        Map<String, String> baseToTarget = new LinkedHashMap<String, String>();
+        Map<String, String> classes = new LinkedHashMap<String, String>();
+        List<TinyMember> members = new ArrayList<TinyMember>();
+        String baseOwner = null;
+        for (int lineNumber = 1; lineNumber < lines.length; lineNumber++) {
+            String raw = lines[lineNumber];
+            if (raw.isEmpty()) continue;
+            String[] columns = raw.split("\\t", -1);
+            if ("c".equals(columns[0])) {
+                if (columns.length != namespaceCount + 1) {
+                    throw bad(lineNumber, "invalid Tiny v2 class entry");
+                }
+                baseOwner = requireTiny(columns[1], lineNumber, "base class name");
+                String source = tinyName(columns, 1, sourceIndex);
+                String target = tinyName(columns, 1, targetIndex);
+                putUnique(baseToSource, baseOwner, source, "source class");
+                putUnique(baseToTarget, baseOwner, target, "target class");
+                putUnique(classes, source, target, "class");
+            } else if (columns.length > 1 && columns[0].isEmpty()
+                && ("f".equals(columns[1]) || "m".equals(columns[1]))) {
+                if (baseOwner == null) throw bad(lineNumber, "Tiny v2 member before class");
+                if (columns.length != namespaceCount + 3) {
+                    throw bad(lineNumber, "invalid Tiny v2 member entry");
+                }
+                String descriptor = requireTiny(columns[2], lineNumber, "member descriptor");
+                String source = tinyName(columns, 3, sourceIndex);
+                String target = tinyName(columns, 3, targetIndex);
+                members.add(new TinyMember("m".equals(columns[1]), baseOwner, descriptor, source, target));
+            }
+            // Parameters, locals, comments, and mapping properties do not affect bytecode names.
+        }
+
+        Map<String, String> inverseClasses = invert(classes, "class");
+        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        for (TinyMember member : members) {
+            String sourceOwner = mapClass(baseToSource, member.owner);
+            String targetOwner = mapClass(baseToTarget, member.owner);
+            String sourceDescriptor = mapDescriptor(member.descriptor, baseToSource);
+            String targetDescriptor = mapDescriptor(member.descriptor, baseToTarget);
+            MemberKey sourceKey = new MemberKey(sourceOwner, member.sourceName, sourceDescriptor);
+            MemberKey targetKey = new MemberKey(targetOwner, member.targetName, targetDescriptor);
+            if (member.method) {
+                putUnique(forwardMethods, sourceKey, member.targetName, "method");
+                putUnique(inverseMethods, targetKey, member.sourceName, "method");
+            } else {
+                putUnique(forwardFields, sourceKey, member.targetName, "field");
+                putUnique(inverseFields, targetKey, member.sourceName, "field");
+            }
+        }
+        return new NameMappings(
+            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+    }
+
+    NameMappings inverted() {
+        return new NameMappings(
+            obfuscatedToNamedClasses,
+            namedToObfuscatedClasses,
+            obfuscatedToNamedFields,
+            namedToObfuscatedFields,
+            obfuscatedToNamedMethods,
+            namedToObfuscatedMethods);
+    }
+
     View namedToObfuscated(ClassHierarchy namedHierarchy) {
         return new View(
             namedToObfuscatedClasses,
@@ -259,8 +339,24 @@ final class NameMappings {
             ? remapper.mapMethodDesc(descriptor) : remapper.mapDesc(descriptor);
     }
 
-    private static void requireTiny(String value, int lineNumber, String label) {
+    private static String requireTiny(String value, int lineNumber, String label) {
         if (value.isEmpty()) throw bad(lineNumber, "empty " + label);
+        return value;
+    }
+
+    private static int namespaceIndex(String[] header, String namespace) {
+        for (int column = 3; column < header.length; column++) {
+            if (namespace.equals(header[column])) return column - 3;
+        }
+        throw new IllegalArgumentException(
+            "Tiny v2 namespace is absent: " + namespace + "; available="
+                + java.util.Arrays.asList(header).subList(3, header.length));
+    }
+
+    private static String tinyName(String[] columns, int namesOffset, int namespaceIndex) {
+        String base = columns[namesOffset];
+        String selected = columns[namesOffset + namespaceIndex];
+        return selected.isEmpty() ? base : selected;
     }
 
     private static <K> void putUnique(Map<K, String> map, K key, String value, String kind) {

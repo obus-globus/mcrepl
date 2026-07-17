@@ -370,7 +370,7 @@ final class MojangProvider {
         return "1.20.1".equals(version) || "1.21.4".equals(version) || "26.2".equals(version);
     }
 
-    private static void remapJar(File inputFile, File outputFile, NameMappings.View mappings) throws Exception {
+    static void remapJar(File inputFile, File outputFile, NameMappings.View mappings) throws Exception {
         ZipFile input = new ZipFile(inputFile);
         ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(outputFile.toPath()));
         Set<String> written = new HashSet<String>();

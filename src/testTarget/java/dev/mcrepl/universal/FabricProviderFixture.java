@@ -14,7 +14,7 @@ public final class FabricProviderFixture {
 
         MappedSourceProvider.Resolution intermediary = MappedSourceProvider.resolve(
             target("1.21.4", "0.17.2", "intermediary", "intermediary"),
-            null, cache, false, false, false);
+            "mojmap", null, cache, false, false, false);
         check(intermediary.stages.size() == 2, "1.21.4 mapping stage count");
         check("fabric".equals(intermediary.report.get("provider")), "1.21.4 provider");
         check("mojmap->official->intermediary".equals(
@@ -23,31 +23,55 @@ public final class FabricProviderFixture {
             "1.21.4 Intermediary classes");
         MappedSourceProvider.Resolution intermediaryOffline = MappedSourceProvider.resolve(
             target("1.21.4", "0.17.2", "intermediary", "intermediary"),
-            null, cache, true, false, false);
+            "mojmap", null, cache, true, false, false);
         check(intermediaryOffline.stages.size() == 2, "1.21.4 offline stage count");
+
+        MappedSourceProvider.Resolution yarn = MappedSourceProvider.resolve(
+            target("1.21.4", "0.17.2", "intermediary", "intermediary"),
+            "yarn", null, cache, false, false, false);
+        check(yarn.stages.size() == 1, "1.21.4 Yarn submission stage count");
+        check("1.21.4+build.8".equals(yarn.report.get("mappingVersion")), "Yarn mapping version");
+        check("yarn->intermediary".equals(yarn.report.get("mappingPipeline")), "Yarn pipeline");
+        check(((Number) yarn.report.get("yarnClasses")).intValue() > 8_000, "Yarn classes");
+        check(new File(String.valueOf(yarn.report.get("compileJar"))).isFile(), "Yarn compile JAR");
+        MappedSourceProvider.Resolution yarnOffline = MappedSourceProvider.resolve(
+            target("1.21.4", "0.17.2", "intermediary", "intermediary"),
+            "yarn", null, cache, true, false, false);
+        check(yarnOffline.stages.size() == 1, "1.21.4 Yarn offline stage count");
 
         MappedSourceProvider.Resolution official = MappedSourceProvider.resolve(
             target("26.2", "0.19.3", "fabric-runtime:26.2:official", "official"),
-            null, cache, false, false, false);
+            "mojmap", null, cache, false, false, false);
         check(official.stages.size() == 1, "26.2 identity stage count");
         check("mojmap->official(identity)".equals(
             official.report.get("mappingPipeline")), "26.2 pipeline");
         MappedSourceProvider.Resolution officialOffline = MappedSourceProvider.resolve(
             target("26.2", "0.19.3", "fabric-runtime:26.2:official", "official"),
-            null, cache, true, false, false);
+            "mojmap", null, cache, true, false, false);
         check(officialOffline.stages.size() == 1, "26.2 offline stage count");
+
+        boolean missingYarnRejected = false;
+        try {
+            MappedSourceProvider.resolve(
+                target("26.2", "0.19.3", "fabric-runtime:26.2:official", "official"),
+                "yarn", null, cache, true, false, false);
+        } catch (IllegalArgumentException expected) {
+            missingYarnRejected = expected.getMessage().contains("no pinned Yarn profile");
+        }
+        check(missingYarnRejected, "26.2 Yarn absence rejection");
 
         boolean mismatchRejected = false;
         try {
             MappedSourceProvider.resolve(
                 target("1.21.4", "0.17.2", "intermediary", "intermediary"),
-                "1.20.1", cache, true, false, false);
+                "mojmap", "1.20.1", cache, true, false, false);
         } catch (IllegalArgumentException expected) {
             mismatchRejected = expected.getMessage().contains("target reports 1.21.4");
         }
         check(mismatchRejected, "neighboring version rejection");
         System.out.println("Fabric provider fixture passed: intermediary="
-            + Json.encode(intermediary.report) + " official=" + Json.encode(official.report));
+            + Json.encode(intermediary.report) + " yarn=" + Json.encode(yarn.report)
+            + " official=" + Json.encode(official.report));
     }
 
     private static Map<String, Object> target(

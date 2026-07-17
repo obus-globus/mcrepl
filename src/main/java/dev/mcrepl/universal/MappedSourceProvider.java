@@ -13,6 +13,7 @@ final class MappedSourceProvider {
     @SuppressWarnings("unchecked")
     static Resolution resolve(
         Map<String, Object> targetInfo,
+        String sourceNamespace,
         String requestedVersion,
         ArtifactCache cache,
         boolean offline,
@@ -25,16 +26,21 @@ final class MappedSourceProvider {
         Map<String, Object> target = (Map<String, Object>) rawTarget;
         String loader = string(target.get("loader"));
         if ("vanilla".equals(loader)) {
+            if (!"mojmap".equals(sourceNamespace)) {
+                throw new IllegalArgumentException(
+                    "source namespace " + sourceNamespace + " is not implemented for Vanilla");
+            }
             MojangProvider.Resolution mojang = MojangProvider.resolve(
                 targetInfo, requestedVersion, cache, offline, refresh, verbose);
             return fromMojang(mojang);
         }
         if ("fabric".equals(loader)) {
             return FabricProvider.resolve(
-                targetInfo, requestedVersion, cache, offline, refresh, verbose);
+                targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
         }
         throw new IllegalArgumentException(
-            "Mojmap source is not implemented for loader=" + loader + "; supported loaders: vanilla, fabric");
+            "mapped source is not implemented for loader=" + loader
+                + "; supported loaders: vanilla, fabric");
     }
 
     static Resolution fromMojang(MojangProvider.Resolution mojang) {

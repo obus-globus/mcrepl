@@ -41,17 +41,18 @@ final class SourceCommand {
         List<File> compileClasspath = new ArrayList<File>();
         if ("runtime".equals(options.sourceNamespace)) {
             compileClasspath.addAll(options.classpath);
-        } else if ("mojmap".equals(options.sourceNamespace)) {
+        } else if ("mojmap".equals(options.sourceNamespace) || "yarn".equals(options.sourceNamespace)) {
             ArtifactCache cache = new ArtifactCache(
                 options.cache == null ? ArtifactCache.defaultRoot() : options.cache);
             mapping = MappedSourceProvider.resolve(
-                info, options.minecraftVersion, cache, options.offline, options.refresh, options.verbose);
+                info, options.sourceNamespace, options.minecraftVersion,
+                cache, options.offline, options.refresh, options.verbose);
             compileClasspath.addAll(mapping.compileClasspath);
             compileClasspath.addAll(options.classpath);
         } else {
             throw new IllegalArgumentException(
                 "source namespace " + options.sourceNamespace
-                    + " is not implemented yet; use runtime or mojmap");
+                    + " is not implemented yet; use runtime, mojmap, or yarn");
         }
 
         Path temporary = Files.createTempDirectory("mcrepl-prepare-");

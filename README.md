@@ -39,6 +39,7 @@ java -jar mcrepl.jar run <pid> Example.java --source-namespace=runtime --mode=se
 java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out=example-classes.jar
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraft=1.20.1 --mode=server-main
 java -jar mcrepl.jar run <fabric-pid> Example.java --source-namespace=mojmap --mode=server-main
+java -jar mcrepl.jar run <fabric-1.21.4-pid> Example.java --source-namespace=yarn --mode=server-main
 ```
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
@@ -53,9 +54,11 @@ Forge, Yarn, and MCP providers remain staged work; unsupported combinations fail
 a nearby mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first Fabric exceptions:
 the provider validates authoritative loader/runtime evidence, maps Mojmap through the checksum-pinned
 official-to-Intermediary Tiny v1 artifact for 1.21.4, and uses the loader-reported official/Mojmap
-identity path for 26.2. This initial slice deliberately exposes Minecraft classes only; Fabric API,
-loader-development artifacts, target mods, access wideners, and Yarn source names are not yet
-automatic compile dependencies.
+identity path for 26.2. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct
+Yarn compile JAR through Tiny v2, and remaps Yarn submissions back to Intermediary. This initial slice
+deliberately exposes Minecraft classes only; Fabric API, loader-development artifacts, target mods,
+and access wideners are not yet automatic compile dependencies. There is no fabricated Yarn profile
+for 26.2: its friendly default remains Mojmap.
 
 The artifact cache defaults to the platform user cache and can be changed with `--cache=<directory>`
 or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` refreshes provider
