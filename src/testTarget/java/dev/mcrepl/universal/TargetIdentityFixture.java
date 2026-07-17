@@ -21,6 +21,17 @@ public final class TargetIdentityFixture {
             throw new AssertionError("legacy hook refinement failed: " + legacy);
         }
 
+        Map<String, Object> ambiguous = target("dedicated-server");
+        Map<String, Object> ambiguousHook = new LinkedHashMap<String, Object>();
+        ambiguousHook.put("plan", "server-vanilla-obfuscated-run-to-a-booleansupplier-v1");
+        TargetIdentity.addRuntimeState(
+            ambiguous, ambiguousHook, new LinkedHashMap<String, Object>(), true, false, false, false);
+        if (ambiguous.get("minecraftVersion") != null
+            || ambiguous.get("runtimeNamespace") != null
+            || !Boolean.TRUE.equals(ambiguous.get("serverMainAvailable"))) {
+            throw new AssertionError("shared hook shape claimed an exact version: " + ambiguous);
+        }
+
         Map<String, Object> client = target("client");
         client.put("minecraftVersion", "26.2");
         client.put("minecraftVersionConfidence", "authoritative");

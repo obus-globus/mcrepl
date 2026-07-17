@@ -4,10 +4,10 @@ param(
     [Parameter(Mandatory = $true)] [string] $Java17,
     [Parameter(Mandatory = $true)] [string] $Java21,
     [Parameter(Mandatory = $true)] [string] $Java25,
-    [ValidateSet('vanilla-1.7.10', 'vanilla-1.8.9', 'vanilla-1.12.2', 'vanilla-1.13.2',
+    [ValidateSet('vanilla-1.7.10', 'vanilla-1.8.9', 'vanilla-1.12.2', 'vanilla-1.13.2', 'vanilla-1.14.4',
         'vanilla-1.16.5', 'vanilla-1.17.1', 'vanilla-1.20.1', 'vanilla-1.21.4')]
     [string[]] $Profile = @('vanilla-1.7.10', 'vanilla-1.8.9', 'vanilla-1.12.2',
-        'vanilla-1.13.2', 'vanilla-1.16.5', 'vanilla-1.17.1', 'vanilla-1.20.1',
+        'vanilla-1.13.2', 'vanilla-1.14.4', 'vanilla-1.16.5', 'vanilla-1.17.1', 'vanilla-1.20.1',
         'vanilla-1.21.4'),
     [ValidateSet('agent-only', 'premain-only')]
     [string[]] $Activation = @('agent-only', 'premain-only'),
@@ -33,6 +33,8 @@ $cases = @(
     [pscustomobject]@{ Profile = 'vanilla-1.12.2'; Activation = 'premain-only'; Java = $Java8 },
     [pscustomobject]@{ Profile = 'vanilla-1.13.2'; Activation = 'agent-only'; Java = $Java8 },
     [pscustomobject]@{ Profile = 'vanilla-1.13.2'; Activation = 'premain-only'; Java = $Java8 },
+    [pscustomobject]@{ Profile = 'vanilla-1.14.4'; Activation = 'agent-only'; Java = $Java8 },
+    [pscustomobject]@{ Profile = 'vanilla-1.14.4'; Activation = 'premain-only'; Java = $Java8 },
     [pscustomobject]@{ Profile = 'vanilla-1.16.5'; Activation = 'agent-only'; Java = $Java8 },
     [pscustomobject]@{ Profile = 'vanilla-1.16.5'; Activation = 'premain-only'; Java = $Java8 },
     [pscustomobject]@{ Profile = 'vanilla-1.17.1'; Activation = 'agent-only'; Java = $Java17 },

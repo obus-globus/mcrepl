@@ -123,7 +123,7 @@ final class HookPlan {
                 "run",
                 "()V"),
             new HookPlan(
-                "server-vanilla-obfuscated-1.13.2-run-to-a-v1",
+                "server-vanilla-obfuscated-run-to-a-booleansupplier-v1",
                 "net.minecraft.server.MinecraftServer",
                 "a",
                 "(Ljava/util/function/BooleanSupplier;)V",

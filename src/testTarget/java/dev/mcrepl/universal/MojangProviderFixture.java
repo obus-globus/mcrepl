@@ -42,7 +42,7 @@ public final class MojangProviderFixture {
         expectIdentityFailure(info, arguments[0]);
         try {
             MojangProvider.resolve(info, "1.20.2", new ArtifactCache(new File(arguments[0])), true, false, false);
-            throw new AssertionError("unsupported provider version was accepted");
+            throw new AssertionError("neighboring target version was accepted");
         } catch (IllegalArgumentException expected) {
             // Expected.
         }
@@ -89,6 +89,17 @@ public final class MojangProviderFixture {
             info, "1.17.1", new ArtifactCache(new File(arguments[0])), true, false, false);
         assertSameOutput(server1171, server1171Offline, "1.17.1 server");
 
+        target.put("minecraftVersion", "1.14.4");
+        target.put("runtimeNamespace", "mojang-obf:1.14.4:dedicated-server");
+        MojangProvider.Resolution server1144 = MojangProvider.resolve(
+            info, "1.14.4", new ArtifactCache(new File(arguments[0])), false, false, true);
+        assertNamedClass(server1144, "net/minecraft/SharedConstants.class");
+        MojangProvider.Resolution server1144Offline = MojangProvider.resolve(
+            info, "1.14.4", new ArtifactCache(new File(arguments[0])), true, false, false);
+        assertSameOutput(server1144, server1144Offline, "1.14.4 server");
+        expectOfficialFailure(arguments[0], "1.13.2", "mappings are unavailable");
+        expectOfficialFailure(arguments[0], "not-a-version", "not in Mojang manifest");
+
         target.put("minecraftVersion", "1.21.4");
         target.put("runtimeNamespace", "mojang-obf:1.21.4:dedicated-server");
         target.put("distributionSide", "dedicated-server");
@@ -134,6 +145,7 @@ public final class MojangProviderFixture {
             + " client=" + Json.encode(client.report)
             + " server1165=" + Json.encode(server1165.report)
             + " server1171=" + Json.encode(server1171.report)
+            + " server1144=" + Json.encode(server1144.report)
             + " server1214=" + Json.encode(server1214.report)
             + " client1214=" + Json.encode(client1214.report)
             + " server262=" + Json.encode(server262.report)
@@ -166,6 +178,18 @@ public final class MojangProviderFixture {
             throw new AssertionError("weak target version proof was accepted without an artifact match");
         } catch (IllegalArgumentException expected) {
             // Expected.
+        }
+    }
+
+    private static void expectOfficialFailure(String cache, String version, String message) throws Exception {
+        try {
+            MojangProvider.resolveOfficial(version, "dedicated-server",
+                new ArtifactCache(new File(cache)), false, false, false);
+            throw new AssertionError("unsupported official Mojmap version was accepted: " + version);
+        } catch (IllegalArgumentException expected) {
+            if (expected.getMessage() == null || !expected.getMessage().contains(message)) {
+                throw new AssertionError("unexpected failure for " + version + ": " + expected, expected);
+            }
         }
     }
 }

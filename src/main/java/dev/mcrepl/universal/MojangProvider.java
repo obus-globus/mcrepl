@@ -21,9 +21,8 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import org.objectweb.asm.ClassReader;
 
-/** Official Mojang metadata/mappings provider for exact obfuscated Vanilla distributions. */
+/** Official Mojang metadata/mappings provider for exact Vanilla distributions. */
 final class MojangProvider {
-    private static final String SUPPORTED_VERSIONS = "1.16.5, 1.17.1, 1.20.1, 1.21.4, and 26.2";
     private static final URL VERSION_MANIFEST;
     private static final String ENGINE_VERSION = "mojang-proguard-asm-4";
 
@@ -63,11 +62,6 @@ final class MojangProvider {
             throw new IllegalArgumentException(
                 "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
         }
-        if (!supportedVersion(version)) {
-            throw new IllegalArgumentException(
-                "the Mojang provider supports Vanilla " + SUPPORTED_VERSIONS
-                    + "; requested " + version);
-        }
         if (detectedVersion != null && !detectedVersion.equals(version)) {
             throw new IllegalArgumentException(
                 "requested Minecraft " + version + " but target reports " + detectedVersion);
@@ -93,10 +87,6 @@ final class MojangProvider {
         if (!"dedicated-server".equals(side) && !"client".equals(side)) {
             throw new IllegalArgumentException("unsupported official distribution side: " + side);
         }
-        if (!supportedVersion(version)) {
-            throw new IllegalArgumentException(
-                "the Mojang provider supports " + SUPPORTED_VERSIONS + "; requested " + version);
-        }
         return resolveOfficial(version, side, null, cache, offline, refresh, verbose);
     }
 
@@ -110,17 +100,24 @@ final class MojangProvider {
         boolean verbose) throws Exception {
         String expectedNamespace = runtimeNamespace(version, side);
 
-        Distribution official = resolveDistribution(
-            version, side, cache, offline, refresh);
+        VersionMetadata metadata = resolveVersion(version, cache, offline, refresh);
         Map<String, Object> downloads = object(
-            official.versionJson.get("downloads"), "version downloads");
+            metadata.versionJson.get("downloads"), "version downloads");
         String downloadName = "client".equals(side) ? "client" : "server";
         String mappingsName = downloadName + "_mappings";
-        ArtifactCache.Resolved distribution = official.distribution;
         boolean identityMappings = "mojmap".equals(expectedNamespace);
+        Object mappingsDownload = downloads.get(mappingsName);
+        if (!identityMappings && !(mappingsDownload instanceof Map)) {
+            throw new IllegalArgumentException(
+                "official Mojmap " + side + " mappings are unavailable for exact Minecraft "
+                    + version + "; use a curated MCP profile where one exists");
+        }
+        Distribution official = resolveDistribution(
+            version, side, metadata, cache, offline, refresh);
+        ArtifactCache.Resolved distribution = official.distribution;
         ArtifactCache.Resolved mappingsArtifact = identityMappings ? null : download(
             cache, downloadName + "-mappings/" + version,
-            object(downloads.get(mappingsName), downloadName + " mappings download"),
+            object(mappingsDownload, downloadName + " mappings download"),
             offline, refresh, ArtifactCache.MAX_METADATA_BYTES);
 
         String gameHash = ArtifactCache.sha256(official.gameJar);
@@ -190,6 +187,15 @@ final class MojangProvider {
         if (!"dedicated-server".equals(side) && !"client".equals(side)) {
             throw new IllegalArgumentException("unsupported official distribution side: " + side);
         }
+        VersionMetadata metadata = resolveVersion(version, cache, offline, refresh);
+        return resolveDistribution(version, side, metadata, cache, offline, refresh);
+    }
+
+    private static VersionMetadata resolveVersion(
+        String version,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh) throws Exception {
         ArtifactCache.Resolved manifest = cache.fetch(
             "mojang", "version-manifest-v2", VERSION_MANIFEST, null, null,
             ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
@@ -200,6 +206,17 @@ final class MojangProvider {
             "SHA-1", requiredString(versionEntry, "sha1"),
             ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
         Map<String, Object> versionJson = readJson(versionMetadata.file);
+        return new VersionMetadata(manifest, versionMetadata, versionJson);
+    }
+
+    private static Distribution resolveDistribution(
+        String version,
+        String side,
+        VersionMetadata metadata,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh) throws Exception {
+        Map<String, Object> versionJson = metadata.versionJson;
         Map<String, Object> downloads = object(versionJson.get("downloads"), "version downloads");
         String downloadName = "client".equals(side) ? "client" : "server";
         ArtifactCache.Resolved distribution = download(cache, downloadName + '/' + version,
@@ -216,7 +233,7 @@ final class MojangProvider {
         }
         return new Distribution(
             version, side, artifacts.gameJar, artifacts.libraries,
-            manifest, versionMetadata, distribution, versionJson);
+            metadata.manifest, metadata.versionMetadata, distribution, versionJson);
     }
 
     private static ArtifactCache.Resolved download(
@@ -386,13 +403,26 @@ final class MojangProvider {
     }
 
     private static String runtimeNamespace(String version, String side) {
-        if ("26.2".equals(version)) return "mojmap";
+        if (isNamedRelease(version)) return "mojmap";
         return "mojang-obf:" + version + ':' + side;
     }
 
-    private static boolean supportedVersion(String version) {
-        return "1.16.5".equals(version) || "1.17.1".equals(version)
-            || "1.20.1".equals(version) || "1.21.4".equals(version) || "26.2".equals(version);
+    private static boolean isNamedRelease(String version) {
+        int separator = version.indexOf('.');
+        if (separator <= 0) return false;
+        try {
+            int major = Integer.parseInt(version.substring(0, separator));
+            if (major > 26) return true;
+            if (major < 26) return false;
+            int minorEnd = separator + 1;
+            while (minorEnd < version.length() && Character.isDigit(version.charAt(minorEnd))) {
+                minorEnd++;
+            }
+            return minorEnd > separator + 1
+                && Integer.parseInt(version.substring(separator + 1, minorEnd)) >= 1;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
     }
 
     static void remapJar(File inputFile, File outputFile, NameMappings.View mappings) throws Exception {
@@ -574,6 +604,21 @@ final class MojangProvider {
         GameArtifacts(File gameJar, List<File> libraries) {
             this.gameJar = gameJar;
             this.libraries = libraries;
+        }
+    }
+
+    private static final class VersionMetadata {
+        final ArtifactCache.Resolved manifest;
+        final ArtifactCache.Resolved versionMetadata;
+        final Map<String, Object> versionJson;
+
+        VersionMetadata(
+            ArtifactCache.Resolved manifest,
+            ArtifactCache.Resolved versionMetadata,
+            Map<String, Object> versionJson) {
+            this.manifest = manifest;
+            this.versionMetadata = versionMetadata;
+            this.versionJson = versionJson;
         }
     }
 }

@@ -45,17 +45,17 @@ java -jar mcrepl.jar run <forge-1.7.10-pid> Example.java --source-namespace=mcp 
 ```
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
-`--classpath=<paths>`. The first friendly-name provider supports exact Vanilla 1.16.5, 1.17.1,
-1.20.1, 1.21.4, and 26.2 distributions. All five dedicated-server profiles are live-certified;
-the three newest profiles also have client/integrated-server proof. It resolves official Mojang
-metadata and ProGuard
-mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game artifact and
+`--classpath=<paths>`. The first friendly-name provider accepts any exact Vanilla version in the
+official manifest that publishes the requested side's Mojmap mappings, plus named 26.1+ identity
+distributions. Six dedicated-server boundaries from 1.14.4 through 26.2 are live-certified; the
+three newest profiles also have client/integrated-server proof. It resolves official Mojang metadata
+and ProGuard mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game artifact and
 libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
-execution independently selects the client or server lane. Other Vanilla versions and uncatalogued
-loader/version combinations remain staged work; unsupported combinations fail instead of selecting
-a nearby mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first modern Fabric anchors:
+execution independently selects the client or server lane. Pre-Mojmap Vanilla versions and
+uncatalogued loader/version combinations remain staged work; unsupported combinations fail instead
+of selecting a nearby mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first modern Fabric anchors:
 the provider validates authoritative loader/runtime evidence, maps Mojmap through the checksum-pinned
 official-to-Intermediary Tiny v1 artifact for 1.21.4, and uses the loader-reported official/Mojmap
 identity path for 26.2. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct
@@ -119,7 +119,7 @@ multi-class source submission in every real game:
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-Run the five-version Vanilla server mapped-source matrix:
+Run the six-version Vanilla server mapped-source matrix:
 
 ```powershell
 .\scripts\run-mojmap-server-test.ps1 `
@@ -184,7 +184,7 @@ Run mod-only synchronized execution without Instrumentation on every Fabric/Forg
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-The current owned anchors are Vanilla 1.7.10, 1.8.9, 1.12.2, 1.13.2, 1.16.5, 1.17.1, 1.20.1,
+The current owned anchors are Vanilla 1.7.10, 1.8.9, 1.12.2, 1.13.2, 1.14.4, 1.16.5, 1.17.1, 1.20.1,
 1.21.4, and 26.2; Legacy Fabric 1.7.10 and 1.12.2; Fabric 26.2 and 1.21.4; and Forge 26.2,
 1.20.1, 1.16.5, 1.13.2, 1.12.2, 1.8.9, and 1.7.10. The focused Legacy Fabric all-activation
 matrix is:
