@@ -346,7 +346,9 @@ final class HttpExecutionService {
         Map<String, Object> context = new LinkedHashMap<String, Object>();
         context.put("instrumentation", control.instrumentation());
         context.put("activationModes", control.activationModes());
-        context.put("runtime", RuntimeDetector.detect(control.instrumentation(), control.gameClassLoader()));
+        // Keep snippet-visible identity identical to authenticated /info, including exact hook-profile
+        // refinement and dynamic client/integrated-server lane evidence.
+        context.put("runtime", control.snapshot());
         context.put("executionMode", executionMode);
         return context;
     }

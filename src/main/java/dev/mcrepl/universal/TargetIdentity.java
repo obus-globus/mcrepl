@@ -266,7 +266,8 @@ final class TargetIdentity {
                 CodeSource codeSource = codeSource(type);
                 boolean gameClass = "net.minecraft.server.MinecraftServer".equals(name)
                     || "net.minecraft.client.Minecraft".equals(name)
-                    || "enn".equals(name);
+                    || "enn".equals(name)
+                    || "flk".equals(name);
                 if (codeSource == null) {
                     if (gameClass) addOrigin(game, unavailable("class:" + name,
                         "game class has no CodeSource in " + String.valueOf(type.getClassLoader())));

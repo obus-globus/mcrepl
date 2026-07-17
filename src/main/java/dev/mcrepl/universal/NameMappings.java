@@ -54,6 +54,16 @@ final class NameMappings {
         return parseMojang(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
     }
 
+    static NameMappings identity() {
+        return new NameMappings(
+            new LinkedHashMap<String, String>(),
+            new LinkedHashMap<String, String>(),
+            new LinkedHashMap<MemberKey, String>(),
+            new LinkedHashMap<MemberKey, String>(),
+            new LinkedHashMap<MemberKey, String>(),
+            new LinkedHashMap<MemberKey, String>());
+    }
+
     static NameMappings parseMojang(String text) {
         Map<String, String> classes = new LinkedHashMap<String, String>();
         List<RawMember> members = new ArrayList<RawMember>();

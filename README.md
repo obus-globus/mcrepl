@@ -41,11 +41,12 @@ java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraf
 ```
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
-`--classpath=<paths>`. The first friendly-name provider supports exact Vanilla 1.20.1 client and
-dedicated-server distributions. It resolves official Mojang metadata and ProGuard mappings, verifies
-upstream SHA-1 plus local SHA-256, selects the side-correct game artifact and libraries, builds a
-content-keyed Mojmap compile JAR, and remaps the resulting classes back to the target's obfuscated
-namespace. An integrated server continues to use the client distribution's compile artifact while
+`--classpath=<paths>`. The first friendly-name provider supports exact Vanilla 1.20.1, 1.21.4, and
+26.2 client and dedicated-server distributions. It resolves official Mojang metadata and ProGuard
+mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game artifact and
+libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
+runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
+JAR. An integrated server continues to use the client distribution's compile artifact while
 execution independently selects the client or server lane. Other Vanilla versions, Fabric, Legacy
 Fabric, Forge, Yarn, and MCP providers remain staged work; unsupported combinations fail instead of
 selecting a nearby mapping profile.
@@ -95,18 +96,24 @@ multi-class source submission in every real game:
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-Run the first real friendly-name mapping proof on an isolated Vanilla 1.20.1 server:
+Run the three-version Vanilla server mapped-source matrix:
 
 ```powershell
 .\scripts\run-mojmap-server-test.ps1 `
-  -Java17 C:\path\to\jdk17 -CliJava C:\path\to\current-jdk
+  -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
+  -Java25 C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
 ```
 
 Run the corresponding obfuscated client plus dynamically loaded integrated-server proof:
 
 ```powershell
-.\scripts\run-mojmap-client-test.ps1 `
+.\scripts\setup-vanilla-client.ps1 -Version 1.21.4 -IncludeAssets
+.\scripts\run-mojmap-client-test.ps1 -Version 1.20.1 `
   -Java17 C:\path\to\jdk17 -CliJava C:\path\to\current-jdk
+.\scripts\run-mojmap-client-test.ps1 -Version 1.21.4 `
+  -Java21 C:\path\to\jdk21 -CliJava C:\path\to\current-jdk
+.\scripts\run-vanilla-client-test.ps1 -Activation agent-only `
+  -Java C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
 ```
 
 Run the focused plain-JRE and cross-Java native attach matrix:

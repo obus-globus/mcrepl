@@ -89,7 +89,9 @@ final class RuntimeDetector {
                 if ("unknown".equals(result.side)) result.side = "server";
                 gameLoaders.put(loaded.getClassLoader(), Boolean.TRUE);
             }
-            if ("enn".equals(name)) obfuscatedClientClasses.put(loaded.getClassLoader(), Boolean.TRUE);
+            if ("enn".equals(name) || "flk".equals(name)) {
+                obfuscatedClientClasses.put(loaded.getClassLoader(), Boolean.TRUE);
+            }
             if ("net.minecraft.client.main.Main".equals(name)) {
                 clientMainClasses.put(loaded.getClassLoader(), Boolean.TRUE);
             }

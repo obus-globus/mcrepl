@@ -62,10 +62,9 @@ final class MojangProvider {
             throw new IllegalArgumentException(
                 "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
         }
-        if (!"1.20.1".equals(version)) {
+        if (!supportedVersion(version)) {
             throw new IllegalArgumentException(
-                "the Mojang provider is currently restricted to Vanilla 1.20.1; requested "
-                    + version);
+                "the Mojang provider supports Vanilla 1.20.1, 1.21.4, and 26.2; requested " + version);
         }
         if (detectedVersion != null && !detectedVersion.equals(version)) {
             throw new IllegalArgumentException(
@@ -95,9 +94,11 @@ final class MojangProvider {
         ArtifactCache.Resolved distribution = download(cache, downloadName + '/' + version,
             object(downloads.get(downloadName), downloadName + " download"), offline, refresh,
             ArtifactCache.MAX_ARTIFACT_BYTES);
-        ArtifactCache.Resolved mappingsArtifact = download(cache, downloadName + "-mappings/" + version,
-            object(downloads.get(mappingsName), downloadName + " mappings download"), offline, refresh,
-            ArtifactCache.MAX_METADATA_BYTES);
+        boolean identityMappings = "mojmap".equals(expectedNamespace);
+        ArtifactCache.Resolved mappingsArtifact = identityMappings ? null : download(
+            cache, downloadName + "-mappings/" + version,
+            object(downloads.get(mappingsName), downloadName + " mappings download"),
+            offline, refresh, ArtifactCache.MAX_METADATA_BYTES);
 
         GameArtifacts artifacts;
         if ("client".equals(side)) {
@@ -111,23 +112,29 @@ final class MojangProvider {
         String identityProof = verifyTargetArtifact(
             target, version, side, distribution.sha256, gameHash);
 
-        NameMappings mappings = NameMappings.parseMojang(mappingsArtifact.file.toPath());
-        if (mappings.classCount() == 0 || mappings.methodCount() == 0) {
+        NameMappings mappings = identityMappings
+            ? NameMappings.identity() : NameMappings.parseMojang(mappingsArtifact.file.toPath());
+        if (!identityMappings && (mappings.classCount() == 0 || mappings.methodCount() == 0)) {
             throw new IOException("Mojang mappings contain no classes or methods for " + version);
         }
-        String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
-            + gameHash + '\n' + mappingsArtifact.sha256;
-        File namedJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
-            @Override
-            public void build(File output) throws Exception {
-                if (verbose) {
-                    System.err.println("[mcrepl] generating Mojmap " + side
-                        + " compile JAR for " + version);
+        File namedJar;
+        if (identityMappings) {
+            namedJar = artifacts.gameJar;
+        } else {
+            String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
+                + gameHash + '\n' + mappingsArtifact.sha256;
+            namedJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
+                @Override
+                public void build(File output) throws Exception {
+                    if (verbose) {
+                        System.err.println("[mcrepl] generating Mojmap " + side
+                            + " compile JAR for " + version);
+                    }
+                    remapJar(artifacts.gameJar, output,
+                        mappings.obfuscatedToNamed(ClassHierarchy.fromJar(artifacts.gameJar)));
                 }
-                remapJar(artifacts.gameJar, output,
-                    mappings.obfuscatedToNamed(ClassHierarchy.fromJar(artifacts.gameJar)));
-            }
-        });
+            });
+        }
         validateJar(namedJar);
 
         List<File> compileClasspath = new ArrayList<File>();
@@ -145,7 +152,8 @@ final class MojangProvider {
         report.put("distributionArtifactSha256", distribution.sha256);
         if ("dedicated-server".equals(side)) report.put("outerServerSha256", distribution.sha256);
         report.put("gameJarSha256", gameHash);
-        report.put("mappingsSha256", mappingsArtifact.sha256);
+        report.put("mappingFormat", identityMappings ? "identity" : "mojang-proguard");
+        if (mappingsArtifact != null) report.put("mappingsSha256", mappingsArtifact.sha256);
         report.put("mappingClasses", Integer.valueOf(mappings.classCount()));
         report.put("mappingFields", Integer.valueOf(mappings.fieldCount()));
         report.put("mappingMethods", Integer.valueOf(mappings.methodCount()));
@@ -323,7 +331,12 @@ final class MojangProvider {
     }
 
     private static String runtimeNamespace(String version, String side) {
+        if ("26.2".equals(version)) return "mojmap";
         return "mojang-obf:" + version + ':' + side;
+    }
+
+    private static boolean supportedVersion(String version) {
+        return "1.20.1".equals(version) || "1.21.4".equals(version) || "26.2".equals(version);
     }
 
     private static void remapJar(File inputFile, File outputFile, NameMappings.View mappings) throws Exception {

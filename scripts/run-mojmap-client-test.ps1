@@ -1,25 +1,29 @@
 [CmdletBinding()]
 param(
     [string] $Java17 = $env:JAVA17_HOME,
+    [string] $Java21 = $env:JAVA21_HOME,
+    [ValidateSet('1.20.1', '1.21.4')]
+    [string] $Version = '1.20.1',
     [string] $CliJava = $env:JAVA25_HOME
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$client = Join-Path $projectRoot '.clients\vanilla-1.20.1'
+$client = Join-Path $projectRoot ".clients\vanilla-$Version"
 $game = Join-Path $client 'run'
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapClientSnippet.java'
 $openIntegratedSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapOpenIntegratedServerSnippet.java'
 $integratedSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapIntegratedServerSnippet.java'
 
-if (Test-Path -LiteralPath $Java17 -PathType Container) { $Java17 = Join-Path $Java17 'bin\java.exe' }
+$Java = if ($Version -eq '1.21.4') { $Java21 } else { $Java17 }
+if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
 if (Test-Path -LiteralPath $CliJava -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
-foreach ($required in @($Java17, $CliJava, $jar, $source, $openIntegratedSource, $integratedSource,
+foreach ($required in @($Java, $CliJava, $jar, $source, $openIntegratedSource, $integratedSource,
         (Join-Path $client 'client.jar'),
         (Join-Path $client 'version.json'), (Join-Path $client 'classpath.txt'))) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
-        throw "Required 1.20.1 client fixture file is missing: $required"
+        throw "Required $Version client fixture file is missing: $required"
     }
 }
 
@@ -56,7 +60,7 @@ function Wait-ForClient([Diagnostics.Process] $Process, [string] $OutputLog) {
         if ($text -match 'Backend library: LWJGL|OpenAL initialized|Setting user:') { return }
         Start-Sleep -Milliseconds 200
     }
-    throw 'Timed out waiting for the isolated 1.20.1 client runtime.'
+    throw "Timed out waiting for the isolated $Version client runtime."
 }
 
 $arguments = @(
@@ -72,7 +76,7 @@ if ($null -ne $metadata.logging -and $null -ne $metadata.logging.client) {
 }
 $arguments += @(
     '-cp', $classpath, [string]$metadata.mainClass,
-    '--username', 'mcREPL', '--version', '1.20.1', '--gameDir', $game,
+    '--username', 'mcREPL', '--version', $Version, '--gameDir', $game,
     '--assetsDir', $assets, '--assetIndex', [string]$metadata.assetIndex.id,
     '--uuid', '00000000000000000000000000000001', '--accessToken', '0',
     '--clientId', '0', '--xuid', '0', '--versionType', 'release',
@@ -85,27 +89,33 @@ try {
     $stdout = Join-Path $logs 'client.out.log'
     $stderr = Join-Path $logs 'client.err.log'
     Remove-Item -LiteralPath $stdout, $stderr, (Join-Path $game 'logs\latest.log') -Force -ErrorAction SilentlyContinue
-    $process = Start-Process -FilePath $Java17 -ArgumentList $arguments -WorkingDirectory $game `
+    $process = Start-Process -FilePath $Java -ArgumentList $arguments -WorkingDirectory $game `
         -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     Wait-ForClient $process $stdout
     [void](Invoke-Cli @('attach', [string]$process.Id))
 
     $info = (Invoke-Cli @('info', [string]$process.Id)) | ConvertFrom-Json
+    $expectedClientPlan = if ($Version -eq '1.21.4') {
+        'client-vanilla-obfuscated-1.21.4-flk-t-v1'
+    } else { 'client-vanilla-obfuscated-1.20.1-enn-s-v1' }
+    $expectedServerPlan = if ($Version -eq '1.21.4') {
+        'server-vanilla-obfuscated-1.21.4-y-to-a-v1'
+    } else { 'server-vanilla-obfuscated-w-to-a-v1' }
+    $expectedNamespace = "mojang-obf:${Version}:client"
     if (-not $info.minecraft -or $info.side -ne 'client' -or -not $info.instrumentation -or
         @($info.activationModes) -notcontains 'agentmain' -or -not $info.mainThread.clientMainAvailable -or
-        $info.mainThread.clientHook.plan -ne 'client-vanilla-obfuscated-1.20.1-enn-s-v1') {
-        throw "Unexpected 1.20.1 client/hook state: $($info | ConvertTo-Json -Depth 8 -Compress)"
+        $info.mainThread.clientHook.plan -ne $expectedClientPlan) {
+        throw "Unexpected $Version client/hook state: $($info | ConvertTo-Json -Depth 8 -Compress)"
     }
-    if ($info.target.minecraftVersion -ne '1.20.1' -or
+    if ($info.target.minecraftVersion -ne $Version -or
         $info.target.minecraftVersionConfidence -ne 'hook-profile' -or
-        $info.target.loader -ne 'vanilla' -or
-        $info.target.runtimeNamespace -ne 'mojang-obf:1.20.1:client' -or
+        $info.target.loader -ne 'vanilla' -or $info.target.runtimeNamespace -ne $expectedNamespace -or
         $info.target.distributionSide -ne 'client') {
-        throw "Unexpected 1.20.1 target identity: $($info.target | ConvertTo-Json -Depth 6 -Compress)"
+        throw "Unexpected $Version target identity: $($info.target | ConvertTo-Json -Depth 6 -Compress)"
     }
 
     $mappedArguments = @('run', [string]$process.Id, $source, '--source-namespace=mojmap',
-        '--minecraft=1.20.1', '--mode=client-main', '--verbose')
+        "--minecraft=$Version", '--mode=client-main', '--verbose')
     $mappedOutput = Invoke-Cli $mappedArguments
     $mapped = (($mappedOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
     if (-not $mapped.ok -or $mapped.executionMode -ne 'client-main' -or
@@ -119,7 +129,7 @@ try {
     }
 
     $openArguments = @('run', [string]$process.Id, $openIntegratedSource,
-        '--source-namespace=mojmap', '--minecraft=1.20.1', '--mode=client-main', '--offline')
+        '--source-namespace=mojmap', "--minecraft=$Version", '--mode=client-main', '--offline')
     $integratedState = $null
     $deadline = [DateTime]::UtcNow.AddMinutes(3)
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -143,15 +153,15 @@ try {
     }
     if (-not $integratedInfo.target.integratedServerRunning -or
         -not $integratedInfo.mainThread.serverMainAvailable -or
-        $integratedInfo.mainThread.ledger.plan -ne 'server-vanilla-obfuscated-w-to-a-v1') {
+        $integratedInfo.mainThread.ledger.plan -ne $expectedServerPlan) {
         throw "Integrated-server hook was not installed: $($integratedInfo | ConvertTo-Json -Depth 8 -Compress)"
     }
 
     $integratedOutput = Invoke-Cli @('run', [string]$process.Id, $integratedSource,
-        '--source-namespace=mojmap', '--minecraft=1.20.1', '--mode=server-main', '--offline')
+        '--source-namespace=mojmap', "--minecraft=$Version", '--mode=server-main', '--offline')
     $integrated = (($integratedOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
     if (-not $integrated.ok -or $integrated.executionMode -ne 'server-main' -or
-        $integrated.result -notlike 'mojmap-integrated;version=1.20.1;same=true;mode=server-main;thread=Server thread*') {
+        $integrated.result -notlike "mojmap-integrated;version=$Version;same=true;mode=server-main;thread=Server thread*") {
         throw "Mapped integrated-server source failed: $integratedOutput"
     }
 
@@ -164,7 +174,7 @@ try {
 
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $jar).Hash
     [ordered]@{
-        profile = 'vanilla-client-1.20.1'
+        profile = "vanilla-client-$Version"
         activation = 'agent-only'
         sha256 = $hash
         info = $info
@@ -173,7 +183,7 @@ try {
         integratedInfo = $integratedInfo
         integratedSourceExecution = $integrated
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $logs 'last-agent-only.json') -Encoding UTF8
-    Write-Host "PASS: vanilla-client-1.20.1 pid=$($process.Id)"
+    Write-Host "PASS: vanilla-client-$Version pid=$($process.Id)"
     Write-Host "mappedSource=$($mapped.result)"
     Write-Host "mappedOffline=$($offline.result)"
     Write-Host "mappedIntegrated=$($integrated.result)"

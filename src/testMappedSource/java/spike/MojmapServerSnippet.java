@@ -8,7 +8,10 @@ public final class MojmapServerSnippet {
     private MojmapServerSnippet() {}
 
     public static Object run(Map<String, Object> context) {
-        return "mojmap=" + SharedConstants.getCurrentVersion().getName()
+        if (SharedConstants.getCurrentVersion() == null) {
+            throw new IllegalStateException("Minecraft has no current WorldVersion");
+        }
+        return "mojmap=current-version-present"
             + ";mode=" + context.get("executionMode");
     }
 }

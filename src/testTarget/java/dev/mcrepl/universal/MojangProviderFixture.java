@@ -66,8 +66,74 @@ public final class MojangProviderFixture {
             .equals(ArtifactCache.sha256(clientOffline.namedGameJar))) {
             throw new AssertionError("warm offline client provider output differs");
         }
+
+        target.put("minecraftVersion", "1.21.4");
+        target.put("runtimeNamespace", "mojang-obf:1.21.4:dedicated-server");
+        target.put("distributionSide", "dedicated-server");
+        MojangProvider.Resolution server1214 = MojangProvider.resolve(
+            info, "1.21.4", new ArtifactCache(new File(arguments[0])), false, false, true);
+        assertNamedClass(server1214, "net/minecraft/SharedConstants.class");
+        MojangProvider.Resolution server1214Offline = MojangProvider.resolve(
+            info, "1.21.4", new ArtifactCache(new File(arguments[0])), true, false, false);
+        assertSameOutput(server1214, server1214Offline, "1.21.4 server");
+
+        target.put("runtimeNamespace", "mojang-obf:1.21.4:client");
+        target.put("distributionSide", "client");
+        MojangProvider.Resolution client1214 = MojangProvider.resolve(
+            info, "1.21.4", new ArtifactCache(new File(arguments[0])), false, false, true);
+        assertNamedClass(client1214, "net/minecraft/client/Minecraft.class");
+        MojangProvider.Resolution client1214Offline = MojangProvider.resolve(
+            info, "1.21.4", new ArtifactCache(new File(arguments[0])), true, false, false);
+        assertSameOutput(client1214, client1214Offline, "1.21.4 client");
+
+        target.put("minecraftVersion", "26.2");
+        target.put("runtimeNamespace", "mojmap");
+        target.put("distributionSide", "dedicated-server");
+        MojangProvider.Resolution server262 = MojangProvider.resolve(
+            info, "26.2", new ArtifactCache(new File(arguments[0])), false, false, true);
+        assertNamedClass(server262, "net/minecraft/SharedConstants.class");
+        if (!ArtifactCache.sha256(server262.runtimeGameJar)
+            .equals(ArtifactCache.sha256(server262.namedGameJar))) {
+            throw new AssertionError("26.2 identity profile copied or changed the named game JAR");
+        }
+        MojangProvider.Resolution server262Offline = MojangProvider.resolve(
+            info, "26.2", new ArtifactCache(new File(arguments[0])), true, false, false);
+        assertSameOutput(server262, server262Offline, "26.2 server");
+
+        target.put("distributionSide", "client");
+        MojangProvider.Resolution client262 = MojangProvider.resolve(
+            info, "26.2", new ArtifactCache(new File(arguments[0])), false, false, true);
+        assertNamedClass(client262, "net/minecraft/client/Minecraft.class");
+        MojangProvider.Resolution client262Offline = MojangProvider.resolve(
+            info, "26.2", new ArtifactCache(new File(arguments[0])), true, false, false);
+        assertSameOutput(client262, client262Offline, "26.2 client");
+
         System.out.println("Mojang provider fixture passed: server=" + Json.encode(resolution.report)
-            + " client=" + Json.encode(client.report));
+            + " client=" + Json.encode(client.report)
+            + " server1214=" + Json.encode(server1214.report)
+            + " client1214=" + Json.encode(client1214.report)
+            + " server262=" + Json.encode(server262.report)
+            + " client262=" + Json.encode(client262.report));
+    }
+
+    private static void assertNamedClass(MojangProvider.Resolution resolution, String name)
+        throws Exception {
+        ZipFile named = new ZipFile(resolution.namedGameJar);
+        try {
+            if (named.getEntry(name) == null) throw new AssertionError("named class is absent: " + name);
+        } finally {
+            named.close();
+        }
+    }
+
+    private static void assertSameOutput(
+        MojangProvider.Resolution online,
+        MojangProvider.Resolution offline,
+        String profile) throws Exception {
+        if (!ArtifactCache.sha256(online.namedGameJar)
+            .equals(ArtifactCache.sha256(offline.namedGameJar))) {
+            throw new AssertionError("warm offline provider output differs for " + profile);
+        }
     }
 
     private static void expectIdentityFailure(Map<String, Object> info, String cache) throws Exception {

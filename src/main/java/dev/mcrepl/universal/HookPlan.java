@@ -187,6 +187,12 @@ final class HookPlan {
                 "enn",
                 "s",
                 "()V",
+                "drainClient"),
+            new HookPlan(
+                "client-vanilla-obfuscated-1.21.4-flk-t-v1",
+                "flk",
+                "t",
+                "()V",
                 "drainClient")));
     }
 

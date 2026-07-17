@@ -15,12 +15,14 @@ $clientSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\Cl
 $integratedSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\OpenIntegratedServerSnippet.class'
 $serverSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\ServerThreadSnippet.class'
 $helloSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\HelloSnippet.class'
+$mappedClientSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapClientSnippet.java'
+$mappedServerSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapIntegratedServerSnippet.java'
 
 if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
 if (Test-Path -LiteralPath $CliJava -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
 foreach ($required in @($Java, $CliJava, $jar, (Join-Path $client 'client.jar'),
         (Join-Path $client 'version.json'), (Join-Path $client 'classpath.txt'), $clientSnippet,
-        $integratedSnippet, $serverSnippet, $helloSnippet)) {
+        $integratedSnippet, $serverSnippet, $helloSnippet, $mappedClientSource, $mappedServerSource)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Required client fixture file is missing: $required" }
 }
 
@@ -106,6 +108,20 @@ try {
         $clientMain.result -notlike 'client-main;current=*;same=true;mode=client-main') {
         throw "Client-main execution failed: $($clientMain | ConvertTo-Json -Compress)"
     }
+    $mappedClientArguments = @('run', [string]$process.Id, $mappedClientSource,
+        '--source-namespace=mojmap', '--minecraft=26.2', '--mode=client-main')
+    $mappedClientOutput = Invoke-Cli $mappedClientArguments
+    $mappedClient = (($mappedClientOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
+    if (-not $mappedClient.ok -or
+        $mappedClient.result -notlike 'mojmap-client;same=true;mode=client-main;thread=*') {
+        throw "Mapped client source failed: $mappedClientOutput"
+    }
+    $mappedClientOfflineOutput = Invoke-Cli ($mappedClientArguments + '--offline')
+    $mappedClientOffline = (($mappedClientOfflineOutput -split "`n") | Select-Object -Last 1) |
+        ConvertFrom-Json
+    if (-not $mappedClientOffline.ok -or $mappedClientOffline.result -ne $mappedClient.result) {
+        throw "Offline mapped client source failed: $mappedClientOfflineOutput"
+    }
 
     $integratedState = $null
     $deadline = [DateTime]::UtcNow.AddMinutes(2)
@@ -126,6 +142,20 @@ try {
     if (-not $serverMain.ok -or $serverMain.executionMode -ne 'server-main' -or
         $serverMain.result -notlike 'server-main;current=*;expected=*;same=true;mode=server-main') {
         throw "Integrated server-main execution failed: $($serverMain | ConvertTo-Json -Compress)"
+    }
+    $mappedServerArguments = @('run', [string]$process.Id, $mappedServerSource,
+        '--source-namespace=mojmap', '--minecraft=26.2', '--mode=server-main')
+    $mappedServerOutput = Invoke-Cli $mappedServerArguments
+    $mappedServer = (($mappedServerOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
+    if (-not $mappedServer.ok -or
+        $mappedServer.result -notlike 'mojmap-integrated;version=26.2;same=true;mode=server-main;thread=Server thread*') {
+        throw "Mapped integrated-server source failed: $mappedServerOutput"
+    }
+    $mappedServerOfflineOutput = Invoke-Cli ($mappedServerArguments + '--offline')
+    $mappedServerOffline = (($mappedServerOfflineOutput -split "`n") | Select-Object -Last 1) |
+        ConvertFrom-Json
+    if (-not $mappedServerOffline.ok -or $mappedServerOffline.result -ne $mappedServer.result) {
+        throw "Offline mapped integrated-server source failed: $mappedServerOfflineOutput"
     }
     $hello = (Invoke-Cli @('exec', [string]$process.Id, $helloSnippet, 'spike.HelloSnippet')) | ConvertFrom-Json
     $info = (Invoke-Cli @('info', [string]$process.Id)) | ConvertFrom-Json
@@ -151,12 +181,18 @@ try {
         info = $info
         helloExecution = $hello
         clientMainExecution = $clientMain
+        mappedClientExecution = $mappedClient
+        mappedClientOfflineExecution = $mappedClientOffline
         integratedServerState = $integratedState
         serverMainExecution = $serverMain
+        mappedIntegratedServerExecution = $mappedServer
+        mappedIntegratedServerOfflineExecution = $mappedServerOffline
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $logs "last-$Activation.json") -Encoding UTF8
     Write-Host "PASS: vanilla-client-26.2 activation=$Activation pid=$($process.Id)"
     Write-Host "clientMain=$($clientMain.result)"
+    Write-Host "mappedClient=$($mappedClient.result)"
     Write-Host "serverMain=$($serverMain.result)"
+    Write-Host "mappedIntegrated=$($mappedServer.result)"
     Write-Host "SHA-256: $hash"
 
     $stopResult = (Invoke-Cli @('stop', [string]$process.Id)) | ConvertFrom-Json
