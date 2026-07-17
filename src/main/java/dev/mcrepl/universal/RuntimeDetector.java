@@ -75,6 +75,8 @@ final class RuntimeDetector {
         }
         Class<?>[] classes = instrumentation.getAllLoadedClasses();
         Map<ClassLoader, Boolean> gameLoaders = new IdentityHashMap<ClassLoader, Boolean>();
+        Map<ClassLoader, Boolean> obfuscatedClientClasses = new IdentityHashMap<ClassLoader, Boolean>();
+        Map<ClassLoader, Boolean> clientMainClasses = new IdentityHashMap<ClassLoader, Boolean>();
         result.loadedClassCount = classes.length;
         for (Class<?> loaded : classes) {
             String name = loaded.getName();
@@ -87,11 +89,21 @@ final class RuntimeDetector {
                 if ("unknown".equals(result.side)) result.side = "server";
                 gameLoaders.put(loaded.getClassLoader(), Boolean.TRUE);
             }
+            if ("enn".equals(name)) obfuscatedClientClasses.put(loaded.getClassLoader(), Boolean.TRUE);
+            if ("net.minecraft.client.main.Main".equals(name)) {
+                clientMainClasses.put(loaded.getClassLoader(), Boolean.TRUE);
+            }
 
             if (name.startsWith("net.fabricmc.loader.")) result.loader = "fabric";
             if (name.startsWith("cpw.mods.fml.") || name.startsWith("net.minecraftforge.fml.")) {
                 if (!"fabric".equals(result.loader)) result.loader = "forge";
             }
+        }
+        for (ClassLoader candidate : obfuscatedClientClasses.keySet()) {
+            if (!clientMainClasses.containsKey(candidate)) continue;
+            result.minecraft = true;
+            result.side = "client";
+            gameLoaders.put(candidate, Boolean.TRUE);
         }
         if (gameLoaders.size() == 1) {
             result.gameLoader = gameLoaders.keySet().iterator().next();

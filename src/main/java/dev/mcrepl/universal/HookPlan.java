@@ -181,6 +181,12 @@ final class HookPlan {
                 "net.minecraft.client.Minecraft",
                 "func_71407_l",
                 "()V",
+                "drainClient"),
+            new HookPlan(
+                "client-vanilla-obfuscated-1.20.1-enn-s-v1",
+                "enn",
+                "s",
+                "()V",
                 "drainClient")));
     }
 

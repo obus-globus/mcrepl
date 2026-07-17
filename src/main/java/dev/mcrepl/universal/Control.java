@@ -122,6 +122,10 @@ public final class Control implements DynamicMBean {
     }
 
     public synchronized Map<String, Object> snapshot() {
+        // Client distributions load MinecraftServer only when an integrated world starts.
+        // Keep discovery truthful after that boundary, even before the first server-main request.
+        serverHookManager.refresh(instrumentation);
+        clientHookManager.refresh(instrumentation);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("ok", Boolean.TRUE);
         result.put("version", Bootstrap.VERSION);

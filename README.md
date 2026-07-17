@@ -41,12 +41,14 @@ java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraf
 ```
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
-`--classpath=<paths>`. The first friendly-name provider supports a Vanilla 1.20.1 dedicated server:
-it resolves official Mojang metadata and ProGuard mappings, verifies upstream SHA-1 plus local
-SHA-256, extracts the exact bundled server/libraries, builds a content-keyed Mojmap compile JAR, and
-remaps the resulting classes back to the target's obfuscated namespace. Historical/client Vanilla,
-Fabric, Legacy Fabric, Forge, Yarn, and MCP providers remain staged work; unsupported combinations
-fail instead of selecting a nearby mapping profile.
+`--classpath=<paths>`. The first friendly-name provider supports exact Vanilla 1.20.1 client and
+dedicated-server distributions. It resolves official Mojang metadata and ProGuard mappings, verifies
+upstream SHA-1 plus local SHA-256, selects the side-correct game artifact and libraries, builds a
+content-keyed Mojmap compile JAR, and remaps the resulting classes back to the target's obfuscated
+namespace. An integrated server continues to use the client distribution's compile artifact while
+execution independently selects the client or server lane. Other Vanilla versions, Fabric, Legacy
+Fabric, Forge, Yarn, and MCP providers remain staged work; unsupported combinations fail instead of
+selecting a nearby mapping profile.
 
 The artifact cache defaults to the platform user cache and can be changed with `--cache=<directory>`
 or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` refreshes provider
@@ -97,6 +99,13 @@ Run the first real friendly-name mapping proof on an isolated Vanilla 1.20.1 ser
 
 ```powershell
 .\scripts\run-mojmap-server-test.ps1 `
+  -Java17 C:\path\to\jdk17 -CliJava C:\path\to\current-jdk
+```
+
+Run the corresponding obfuscated client plus dynamically loaded integrated-server proof:
+
+```powershell
+.\scripts\run-mojmap-client-test.ps1 `
   -Java17 C:\path\to\jdk17 -CliJava C:\path\to\current-jdk
 ```
 

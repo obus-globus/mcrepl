@@ -21,7 +21,7 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import org.objectweb.asm.ClassReader;
 
-/** Official Mojang metadata/mappings provider, initially certified for obfuscated dedicated servers. */
+/** Official Mojang metadata/mappings provider for exact obfuscated Vanilla distributions. */
 final class MojangProvider {
     private static final URL VERSION_MANIFEST;
     private static final String ENGINE_VERSION = "mojang-proguard-asm-3";
@@ -49,11 +49,11 @@ final class MojangProvider {
         String side = string(target.get("distributionSide"));
         if (!"vanilla".equals(loader)) {
             throw new IllegalArgumentException(
-                "the Mojang Phase 1A provider supports vanilla targets only; detected loader=" + loader);
+                "the Mojang provider supports vanilla targets only; detected loader=" + loader);
         }
-        if (!"dedicated-server".equals(side)) {
+        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
             throw new IllegalArgumentException(
-                "the Mojang Phase 1A provider supports dedicated-server targets only; detected side=" + side);
+                "the Mojang provider requires a client or dedicated-server distribution; detected side=" + side);
         }
 
         String detectedVersion = string(target.get("minecraftVersion"));
@@ -64,7 +64,7 @@ final class MojangProvider {
         }
         if (!"1.20.1".equals(version)) {
             throw new IllegalArgumentException(
-                "the Mojang Phase 1A provider is currently restricted to Vanilla 1.20.1; requested "
+                "the Mojang provider is currently restricted to Vanilla 1.20.1; requested "
                     + version);
         }
         if (detectedVersion != null && !detectedVersion.equals(version)) {
@@ -72,11 +72,11 @@ final class MojangProvider {
                 "requested Minecraft " + version + " but target reports " + detectedVersion);
         }
         String runtimeNamespace = string(target.get("runtimeNamespace"));
-        if (runtimeNamespace != null
-            && !runtimeNamespace.equals("mojang-obf:" + version + ":dedicated-server")) {
+        String expectedNamespace = runtimeNamespace(version, side);
+        if (runtimeNamespace != null && !runtimeNamespace.equals(expectedNamespace)) {
             throw new IllegalArgumentException(
                 "target runtime namespace is " + runtimeNamespace
-                    + "; expected mojang-obf:" + version + ":dedicated-server");
+                    + "; expected " + expectedNamespace);
         }
 
         ArtifactCache.Resolved manifest = cache.fetch(
@@ -90,46 +90,60 @@ final class MojangProvider {
             ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
         Map<String, Object> versionJson = readJson(versionMetadata.file);
         Map<String, Object> downloads = object(versionJson.get("downloads"), "version downloads");
-        ArtifactCache.Resolved outerServer = download(cache, "server/" + version,
-            object(downloads.get("server"), "server download"), offline, refresh,
+        String downloadName = "client".equals(side) ? "client" : "server";
+        String mappingsName = downloadName + "_mappings";
+        ArtifactCache.Resolved distribution = download(cache, downloadName + '/' + version,
+            object(downloads.get(downloadName), downloadName + " download"), offline, refresh,
             ArtifactCache.MAX_ARTIFACT_BYTES);
-        ArtifactCache.Resolved mappingsArtifact = download(cache, "server-mappings/" + version,
-            object(downloads.get("server_mappings"), "server mappings download"), offline, refresh,
+        ArtifactCache.Resolved mappingsArtifact = download(cache, downloadName + "-mappings/" + version,
+            object(downloads.get(mappingsName), downloadName + " mappings download"), offline, refresh,
             ArtifactCache.MAX_METADATA_BYTES);
 
-        ExtractedServer extracted = extractServer(cache, outerServer.file);
-        String gameHash = ArtifactCache.sha256(extracted.gameJar);
-        String identityProof = verifyTargetArtifact(target, version, outerServer.sha256, gameHash);
+        GameArtifacts artifacts;
+        if ("client".equals(side)) {
+            artifacts = new GameArtifacts(
+                distribution.file,
+                resolveClientLibraries(cache, versionJson, offline, refresh));
+        } else {
+            artifacts = extractServer(cache, distribution.file);
+        }
+        String gameHash = ArtifactCache.sha256(artifacts.gameJar);
+        String identityProof = verifyTargetArtifact(
+            target, version, side, distribution.sha256, gameHash);
 
         NameMappings mappings = NameMappings.parseMojang(mappingsArtifact.file.toPath());
         if (mappings.classCount() == 0 || mappings.methodCount() == 0) {
             throw new IOException("Mojang mappings contain no classes or methods for " + version);
         }
-        String preparedKey = ENGINE_VERSION + '\n' + version + "\ndedicated-server\n"
+        String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
             + gameHash + '\n' + mappingsArtifact.sha256;
         File namedJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
             @Override
             public void build(File output) throws Exception {
-                if (verbose) System.err.println("[mcrepl] generating Mojmap compile JAR for " + version);
-                remapJar(extracted.gameJar, output,
-                    mappings.obfuscatedToNamed(ClassHierarchy.fromJar(extracted.gameJar)));
+                if (verbose) {
+                    System.err.println("[mcrepl] generating Mojmap " + side
+                        + " compile JAR for " + version);
+                }
+                remapJar(artifacts.gameJar, output,
+                    mappings.obfuscatedToNamed(ClassHierarchy.fromJar(artifacts.gameJar)));
             }
         });
         validateJar(namedJar);
 
         List<File> compileClasspath = new ArrayList<File>();
         compileClasspath.add(namedJar);
-        compileClasspath.addAll(extracted.libraries);
+        compileClasspath.addAll(artifacts.libraries);
         Map<String, Object> report = new LinkedHashMap<String, Object>();
         report.put("provider", "mojang");
         report.put("minecraftVersion", version);
-        report.put("side", "dedicated-server");
+        report.put("side", side);
         report.put("sourceNamespace", "mojmap");
-        report.put("runtimeNamespace", "mojang-obf:" + version + ":dedicated-server");
+        report.put("runtimeNamespace", expectedNamespace);
         report.put("identityProof", identityProof);
         report.put("manifestSha256", manifest.sha256);
         report.put("versionMetadataSha256", versionMetadata.sha256);
-        report.put("outerServerSha256", outerServer.sha256);
+        report.put("distributionArtifactSha256", distribution.sha256);
+        if ("dedicated-server".equals(side)) report.put("outerServerSha256", distribution.sha256);
         report.put("gameJarSha256", gameHash);
         report.put("mappingsSha256", mappingsArtifact.sha256);
         report.put("mappingClasses", Integer.valueOf(mappings.classCount()));
@@ -137,8 +151,9 @@ final class MojangProvider {
         report.put("mappingMethods", Integer.valueOf(mappings.methodCount()));
         report.put("compileJar", namedJar.getCanonicalPath());
         report.put("compileJarSha256", ArtifactCache.sha256(namedJar));
-        report.put("libraryCount", Integer.valueOf(extracted.libraries.size()));
-        return new Resolution(version, extracted.gameJar, namedJar, compileClasspath, mappings, report);
+        report.put("libraryCount", Integer.valueOf(artifacts.libraries.size()));
+        return new Resolution(version, side, artifacts.gameJar, namedJar,
+            compileClasspath, mappings, report);
     }
 
     private static ArtifactCache.Resolved download(
@@ -152,7 +167,7 @@ final class MojangProvider {
             "SHA-1", requiredString(metadata, "sha1"), maximumBytes, offline, refresh);
     }
 
-    private static ExtractedServer extractServer(ArtifactCache cache, File outer) throws Exception {
+    private static GameArtifacts extractServer(ArtifactCache cache, File outer) throws Exception {
         ZipFile zip = new ZipFile(outer);
         try {
             List<? extends ZipEntry> versions = matching(zip, "META-INF/versions/", ".jar");
@@ -185,10 +200,75 @@ final class MojangProvider {
                 String path = library.getCanonicalPath();
                 if (seen.add(path)) libraries.add(library);
             }
-            return new ExtractedServer(game, libraries);
+            return new GameArtifacts(game, libraries);
         } finally {
             zip.close();
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<File> resolveClientLibraries(
+        ArtifactCache cache,
+        Map<String, Object> versionJson,
+        boolean offline,
+        boolean refresh) throws Exception {
+        Object raw = versionJson.get("libraries");
+        if (!(raw instanceof List)) throw new IllegalArgumentException("version metadata has no libraries");
+        List<File> result = new ArrayList<File>();
+        Set<String> seen = new HashSet<String>();
+        for (Object item : (List<Object>) raw) {
+            Map<String, Object> library = object(item, "library entry");
+            if (!libraryAllowed(library.get("rules"))) continue;
+            Object rawDownloads = library.get("downloads");
+            if (!(rawDownloads instanceof Map)) continue;
+            Map<String, Object> libraryDownloads = (Map<String, Object>) rawDownloads;
+            Object rawArtifact = libraryDownloads.get("artifact");
+            if (!(rawArtifact instanceof Map)) continue;
+            Map<String, Object> artifact = (Map<String, Object>) rawArtifact;
+            String path = requiredString(artifact, "path");
+            ArtifactCache.Resolved resolved = download(
+                cache, "library/" + path, artifact, offline, refresh,
+                ArtifactCache.MAX_ARTIFACT_BYTES);
+            String canonical = resolved.file.getCanonicalPath();
+            if (seen.add(canonical)) result.add(resolved.file);
+        }
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean libraryAllowed(Object rawRules) {
+        if (!(rawRules instanceof List) || ((List<Object>) rawRules).isEmpty()) return true;
+        boolean allowed = false;
+        for (Object item : (List<Object>) rawRules) {
+            Map<String, Object> rule = object(item, "library rule");
+            if (!ruleMatches(rule)) continue;
+            allowed = "allow".equals(string(rule.get("action")));
+        }
+        return allowed;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean ruleMatches(Map<String, Object> rule) {
+        if (rule.get("features") instanceof Map && !((Map<Object, Object>) rule.get("features")).isEmpty()) {
+            return false;
+        }
+        Object rawOs = rule.get("os");
+        if (!(rawOs instanceof Map)) return true;
+        Map<String, Object> os = (Map<String, Object>) rawOs;
+        String requiredName = string(os.get("name"));
+        if (requiredName != null && !requiredName.equals(currentOsName())) return false;
+        String requiredArch = string(os.get("arch"));
+        if (requiredArch != null && !System.getProperty("os.arch", "").matches(requiredArch)) return false;
+        String requiredVersion = string(os.get("version"));
+        return requiredVersion == null
+            || System.getProperty("os.version", "").matches(requiredVersion);
+    }
+
+    private static String currentOsName() {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        if (os.contains("win")) return "windows";
+        if (os.contains("mac")) return "osx";
+        return "linux";
     }
 
     private static List<? extends ZipEntry> matching(ZipFile zip, String prefix, String suffix) {
@@ -212,9 +292,10 @@ final class MojangProvider {
     private static String verifyTargetArtifact(
         Map<String, Object> target,
         String version,
-        String outerHash,
+        String side,
+        String distributionHash,
         String gameHash) throws Exception {
-        String expectedNamespace = "mojang-obf:" + version + ":dedicated-server";
+        String expectedNamespace = runtimeNamespace(version, side);
         if (version.equals(string(target.get("minecraftVersion")))
             && "authoritative".equals(string(target.get("minecraftVersionConfidence")))
             && expectedNamespace.equals(string(target.get("runtimeNamespace")))) {
@@ -233,12 +314,16 @@ final class MojangProvider {
             if (!file.isFile()) continue;
             String hash = ArtifactCache.sha256(file);
             inspected.add(file.getName() + '=' + hash);
-            if (outerHash.equals(hash) || gameHash.equals(hash)) return "target-artifact-sha256";
+            if (distributionHash.equals(hash) || gameHash.equals(hash)) return "target-artifact-sha256";
         }
         throw new IllegalArgumentException(
             "cannot prove that target is Minecraft " + version
-                + "; no target game artifact matches the verified Mojang server (inspected "
+                + "; no target game artifact matches the verified Mojang " + side + " artifact (inspected "
                 + inspected + ')');
+    }
+
+    private static String runtimeNamespace(String version, String side) {
+        return "mojang-obf:" + version + ':' + side;
     }
 
     private static void remapJar(File inputFile, File outputFile, NameMappings.View mappings) throws Exception {
@@ -350,6 +435,7 @@ final class MojangProvider {
 
     static final class Resolution {
         final String version;
+        final String side;
         final File runtimeGameJar;
         final File namedGameJar;
         final List<File> compileClasspath;
@@ -358,12 +444,14 @@ final class MojangProvider {
 
         Resolution(
             String version,
+            String side,
             File runtimeGameJar,
             File namedGameJar,
             List<File> compileClasspath,
             NameMappings mappings,
             Map<String, Object> report) {
             this.version = version;
+            this.side = side;
             this.runtimeGameJar = runtimeGameJar;
             this.namedGameJar = namedGameJar;
             this.compileClasspath = Collections.unmodifiableList(new ArrayList<File>(compileClasspath));
@@ -372,11 +460,11 @@ final class MojangProvider {
         }
     }
 
-    private static final class ExtractedServer {
+    private static final class GameArtifacts {
         final File gameJar;
         final List<File> libraries;
 
-        ExtractedServer(File gameJar, List<File> libraries) {
+        GameArtifacts(File gameJar, List<File> libraries) {
             this.gameJar = gameJar;
             this.libraries = libraries;
         }

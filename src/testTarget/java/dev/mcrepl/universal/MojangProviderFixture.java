@@ -46,7 +46,28 @@ public final class MojangProviderFixture {
         } catch (IllegalArgumentException expected) {
             // Expected.
         }
-        System.out.println("Mojang provider fixture passed: " + Json.encode(resolution.report));
+        target.put("minecraftVersionConfidence", "authoritative");
+        target.put("runtimeNamespace", "mojang-obf:1.20.1:client");
+        target.put("distributionSide", "client");
+        MojangProvider.Resolution client = MojangProvider.resolve(
+            info, "1.20.1", new ArtifactCache(new File(arguments[0])), false, false, true);
+        ZipFile clientNamed = new ZipFile(client.namedGameJar);
+        try {
+            if (clientNamed.getEntry("net/minecraft/client/Minecraft.class") == null
+                || clientNamed.getEntry("net/minecraft/SharedConstants.class") == null) {
+                throw new AssertionError("named client classes are absent");
+            }
+        } finally {
+            clientNamed.close();
+        }
+        MojangProvider.Resolution clientOffline = MojangProvider.resolve(
+            info, "1.20.1", new ArtifactCache(new File(arguments[0])), true, false, false);
+        if (!ArtifactCache.sha256(client.namedGameJar)
+            .equals(ArtifactCache.sha256(clientOffline.namedGameJar))) {
+            throw new AssertionError("warm offline client provider output differs");
+        }
+        System.out.println("Mojang provider fixture passed: server=" + Json.encode(resolution.report)
+            + " client=" + Json.encode(client.report));
     }
 
     private static void expectIdentityFailure(Map<String, Object> info, String cache) throws Exception {

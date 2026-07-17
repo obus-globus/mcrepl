@@ -76,7 +76,9 @@ final class TargetIdentity {
         String source) {
         String version = string(target.get("minecraftVersion"));
         if (version == null) {
-            String[] versions = {"1.7.10", "1.8.9", "1.12.2", "1.13.2", "1.17.1", "1.21.4"};
+            String[] versions = {
+                "1.7.10", "1.8.9", "1.12.2", "1.13.2", "1.17.1", "1.20.1", "1.21.4"
+            };
             for (String candidate : versions) {
                 if (plan.contains(candidate)) {
                     target.put("minecraftVersion", candidate);
@@ -263,7 +265,8 @@ final class TargetIdentity {
                 if (jdkOrMcrepl(name)) continue;
                 CodeSource codeSource = codeSource(type);
                 boolean gameClass = "net.minecraft.server.MinecraftServer".equals(name)
-                    || "net.minecraft.client.Minecraft".equals(name);
+                    || "net.minecraft.client.Minecraft".equals(name)
+                    || "enn".equals(name);
                 if (codeSource == null) {
                     if (gameClass) addOrigin(game, unavailable("class:" + name,
                         "game class has no CodeSource in " + String.valueOf(type.getClassLoader())));
