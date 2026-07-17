@@ -1,0 +1,216 @@
+package dev.mcrepl.universal;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+
+/** Synthetic proof of descriptors, inverse class mapping, and inherited member resolution. */
+public final class NameMappingsFixture {
+    private NameMappingsFixture() {}
+
+    public static void main(String[] arguments) {
+        String text = "named.Base -> a:\n"
+            + "    int count -> b\n"
+            + "    java.lang.String label() -> c\n"
+            + "named.Child -> d:\n"
+            + "    void touch() -> e\n"
+            + "named.Mode -> m:\n"
+            + "    named.Mode FAST -> a\n"
+            + "named.Marker -> n:\n"
+            + "    named.Mode value() -> b\n"
+            + "named.Function -> f:\n"
+            + "    java.lang.String apply(java.lang.String) -> g\n"
+            + "    int apply(int) -> h\n";
+        NameMappings mappings = NameMappings.parseMojang(text);
+        check(mappings.classCount() == 5, "class count");
+        check(mappings.fieldCount() == 2, "field count");
+        check(mappings.methodCount() == 5, "method count");
+
+        byte[] base = base();
+        byte[] child = child();
+        ClassHierarchy hierarchy = new ClassHierarchy();
+        hierarchy.add(base);
+        hierarchy.add(child);
+        byte[] mapped = mappings.namedToObfuscated(hierarchy).remap(child);
+        Evidence evidence = new Evidence();
+        new ClassReader(mapped).accept(evidence, 0);
+        check("d".equals(evidence.className), "child class maps to d");
+        check("a".equals(evidence.superName), "base class maps to a");
+        check(evidence.fieldReference, "inherited field reference maps to a/d.b:I");
+        check(evidence.methodReference, "inherited method reference maps to a/d.c()Ljava/lang/String;");
+        check(evidence.declaredMethod, "declared method touch maps to e");
+        check(evidence.annotationEnum, "annotation attribute, enum descriptor, and enum constant map");
+        check(evidence.invokeDynamic, "overloaded LambdaMetafactory SAM maps by exact descriptor");
+
+        Handle metafactory = new Handle(
+            Opcodes.H_INVOKESTATIC,
+            "java/lang/invoke/LambdaMetafactory",
+            "metafactory",
+            "()V",
+            false);
+        String indy = mappings.namedToObfuscated(hierarchy).mapInvokeDynamicMethodName(
+            "apply",
+            "()Lnamed/Function;",
+            metafactory,
+            org.objectweb.asm.Type.getMethodType("(Ljava/lang/String;)Ljava/lang/String;"));
+        check("g".equals(indy), "overloaded LambdaMetafactory SAM maps by exact descriptor");
+
+        ClassHierarchy inverseHierarchy = new ClassHierarchy();
+        inverseHierarchy.add(mapped);
+        byte[] restored = mappings.obfuscatedToNamed(inverseHierarchy).remap(mapped);
+        check("named/Child".equals(new ClassReader(restored).getClassName()), "inverse class mapping");
+        System.out.println("name mappings fixture passed");
+    }
+
+    private static byte[] base() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "named/Base", null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_PUBLIC, "count", "I", null, null).visitEnd();
+        MethodVisitor label = writer.visitMethod(
+            Opcodes.ACC_PUBLIC, "label", "()Ljava/lang/String;", null, null);
+        label.visitCode();
+        label.visitLdcInsn("label");
+        label.visitInsn(Opcodes.ARETURN);
+        label.visitMaxs(1, 1);
+        label.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static byte[] child() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "named/Child", null, "named/Base", null);
+        AnnotationVisitor marker = writer.visitAnnotation("Lnamed/Marker;", true);
+        marker.visitEnum("value", "Lnamed/Mode;", "FAST");
+        marker.visitEnd();
+        MethodVisitor touch = writer.visitMethod(Opcodes.ACC_PUBLIC, "touch", "()V", null, null);
+        touch.visitCode();
+        touch.visitVarInsn(Opcodes.ALOAD, 0);
+        touch.visitInsn(Opcodes.DUP);
+        touch.visitFieldInsn(Opcodes.GETFIELD, "named/Child", "count", "I");
+        touch.visitInsn(Opcodes.POP);
+        touch.visitMethodInsn(
+            Opcodes.INVOKEVIRTUAL,
+            "named/Child",
+            "label",
+            "()Ljava/lang/String;",
+            false);
+        touch.visitInsn(Opcodes.POP);
+        Handle metafactory = new Handle(
+            Opcodes.H_INVOKESTATIC,
+            "java/lang/invoke/LambdaMetafactory",
+            "metafactory",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
+                + "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;"
+                + "Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+            false);
+        org.objectweb.asm.Type sam = org.objectweb.asm.Type.getMethodType(
+            "(Ljava/lang/String;)Ljava/lang/String;");
+        touch.visitInvokeDynamicInsn(
+            "apply",
+            "()Lnamed/Function;",
+            metafactory,
+            sam,
+            new Handle(
+                Opcodes.H_INVOKESTATIC,
+                "named/Child",
+                "lambda",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                false),
+            sam);
+        touch.visitInsn(Opcodes.POP);
+        touch.visitInsn(Opcodes.RETURN);
+        touch.visitMaxs(2, 1);
+        touch.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static void check(boolean condition, String label) {
+        if (!condition) throw new AssertionError("failed: " + label);
+    }
+
+    private static final class Evidence extends ClassVisitor {
+        String className;
+        String superName;
+        boolean fieldReference;
+        boolean methodReference;
+        boolean declaredMethod;
+        boolean annotationEnum;
+        boolean invokeDynamic;
+
+        Evidence() {
+            super(Opcodes.ASM9);
+        }
+
+        @Override
+        public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
+            if (!"Ln;".equals(descriptor)) return null;
+            return new AnnotationVisitor(Opcodes.ASM9) {
+                @Override
+                public void visitEnum(String name, String descriptor, String value) {
+                    if ("b".equals(name) && "Lm;".equals(descriptor) && "a".equals(value)) {
+                        annotationEnum = true;
+                    }
+                }
+            };
+        }
+
+        @Override
+        public void visit(
+            int version,
+            int access,
+            String name,
+            String signature,
+            String superName,
+            String[] interfaces) {
+            className = name;
+            this.superName = superName;
+        }
+
+        @Override
+        public MethodVisitor visitMethod(
+            int access,
+            String name,
+            String descriptor,
+            String signature,
+            String[] exceptions) {
+            if ("e".equals(name) && "()V".equals(descriptor)) declaredMethod = true;
+            return new MethodVisitor(Opcodes.ASM9) {
+                @Override
+                public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
+                    if ("d".equals(owner) && "b".equals(name) && "I".equals(descriptor)) {
+                        fieldReference = true;
+                    }
+                }
+
+                @Override
+                public void visitMethodInsn(
+                    int opcode,
+                    String owner,
+                    String name,
+                    String descriptor,
+                    boolean isInterface) {
+                    if ("d".equals(owner) && "c".equals(name)
+                        && "()Ljava/lang/String;".equals(descriptor)) methodReference = true;
+                }
+
+                @Override
+                public void visitInvokeDynamicInsn(
+                    String name,
+                    String descriptor,
+                    Handle bootstrapMethodHandle,
+                    Object... bootstrapMethodArguments) {
+                    if ("g".equals(name) && "()Lf;".equals(descriptor)) invokeDynamic = true;
+                }
+            };
+        }
+    }
+}

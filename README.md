@@ -37,14 +37,23 @@ classes:
 ```text
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=runtime --mode=server-main
 java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out=example-classes.jar
+java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraft=1.20.1 --mode=server-main
 ```
 
-This first preparation tranche is deliberately explicit: source must use the target's runtime
-namespace and game/mod dependencies must be supplied with `--classpath=<paths>`. Source compilation
-requires a JDK or `--javac=<path>`; attachment and raw-class execution remain JRE-capable. Exact
-target identity and typed artifact-origin reporting are implemented. Mojmap/Yarn/MCP resolution and
-friendly-to-runtime remapping follow the reviewed
-[`MAPPED_SOURCE_CLI_SPEC.md`](MAPPED_SOURCE_CLI_SPEC.md); current evidence is recorded in
+`runtime` source uses the target's native namespace and requires game/mod dependencies through
+`--classpath=<paths>`. The first friendly-name provider supports a Vanilla 1.20.1 dedicated server:
+it resolves official Mojang metadata and ProGuard mappings, verifies upstream SHA-1 plus local
+SHA-256, extracts the exact bundled server/libraries, builds a content-keyed Mojmap compile JAR, and
+remaps the resulting classes back to the target's obfuscated namespace. Historical/client Vanilla,
+Fabric, Legacy Fabric, Forge, Yarn, and MCP providers remain staged work; unsupported combinations
+fail instead of selecting a nearby mapping profile.
+
+The artifact cache defaults to the platform user cache and can be changed with `--cache=<directory>`
+or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` refreshes provider
+references. Minecraft artifacts, mappings, and generated named JARs are cached locally and are not
+distributed inside mcREPL. Source compilation requires a JDK or `--javac=<path>`; attachment and
+raw-class execution remain JRE-capable. See the reviewed
+[`MAPPED_SOURCE_CLI_SPEC.md`](MAPPED_SOURCE_CLI_SPEC.md) and current
 [`MAPPED_SOURCE_CLI_RESULTS.md`](MAPPED_SOURCE_CLI_RESULTS.md).
 
 The injector does not require a JDK. It uses the JDK Attach API reflectively when available and
@@ -82,6 +91,13 @@ multi-class source submission in every real game:
 .\scripts\run-target-identity-matrix.ps1 `
   -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
+Run the first real friendly-name mapping proof on an isolated Vanilla 1.20.1 server:
+
+```powershell
+.\scripts\run-mojmap-server-test.ps1 `
+  -Java17 C:\path\to\jdk17 -CliJava C:\path\to\current-jdk
 ```
 
 Run the focused plain-JRE and cross-Java native attach matrix:

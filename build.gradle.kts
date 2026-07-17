@@ -30,6 +30,7 @@ sourceSets.main {
 
 dependencies {
     implementation("org.ow2.asm:asm:9.9.1")
+    implementation("org.ow2.asm:asm-commons:9.9.1")
     compileOnly("net.fabricmc:sponge-mixin:0.16.3+mixin.0.8.7")
 }
 
@@ -259,6 +260,30 @@ tasks.register<JavaExec>("verifyTargetIdentity") {
     mainClass.set("dev.mcrepl.universal.TargetIdentityFixture")
 }
 
+tasks.register<JavaExec>("verifyNameMappings") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.NameMappingsFixture")
+}
+
+tasks.register<JavaExec>("verifyMojangProvider") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Opt-in live proof of Mojang metadata, hashes, mappings, and named compile-JAR generation."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.MojangProviderFixture")
+    args(project.findProperty("mcreplTestCache")?.toString()
+        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("verifyArtifactCache") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.ArtifactCacheFixture")
+}
+
 tasks.register<JavaExec>("verifyExplicitDiscovery") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -278,6 +303,7 @@ tasks.register("prepareMcRepl") {
         verifyUniversalJar, tasks.named("verifyGateDTransform"), tasks.named("verifyHookCatalog"),
         tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyExplicitDiscovery"),
         tasks.named("verifyAttachBackends"), tasks.named("verifySourcePreparation"),
-        tasks.named("verifyTargetIdentity"))
+        tasks.named("verifyTargetIdentity"), tasks.named("verifyNameMappings"),
+        tasks.named("verifyArtifactCache"))
     group = "verification"
 }

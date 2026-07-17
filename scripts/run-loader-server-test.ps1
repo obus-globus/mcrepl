@@ -12,7 +12,12 @@ param(
     [string] $CliJava = (Get-Command java -ErrorAction Stop).Source,
     [ValidateSet('mod-then-agent', 'mod-only', 'agent-only', 'premain-only', 'premain-plus-mod')]
     [string] $Activation = 'mod-then-agent',
-    [switch] $ExpectServerMain
+    [switch] $ExpectServerMain,
+    [string] $MappedSource,
+    [string] $MappedSourceNamespace = 'mojmap',
+    [string] $MappedMinecraftVersion,
+    [string] $MappedExpectedResult,
+    [switch] $MappedVerifyOffline
 )
 
 $ErrorActionPreference = 'Stop'
@@ -209,6 +214,8 @@ try {
 
     $serverMain = $null
     $sourceExecution = $null
+    $mappedSourceExecution = $null
+    $mappedOfflineExecution = $null
     if ($isVanilla -or $ExpectServerMain) {
         $serverMain = (Invoke-Cli @('exec-server', [string]$process.Id, $serverThreadSnippet,
             'spike.ServerThreadSnippet')) | ConvertFrom-Json
@@ -223,6 +230,26 @@ try {
             $sourceExecution.result -ne 'runtime-source+sibling+nested;mode=server-main' -or
             [int]$sourceExecution.classCount -ne 3) {
             throw "Source execution failed: $sourceOutput"
+        }
+        if ($MappedSource) {
+            $mappedArguments = @('run', [string]$process.Id, $MappedSource,
+                "--source-namespace=$MappedSourceNamespace", '--mode=server-main', '--verbose')
+            if ($MappedMinecraftVersion) { $mappedArguments += "--minecraft=$MappedMinecraftVersion" }
+            $mappedOutput = Invoke-Cli $mappedArguments
+            $mappedSourceExecution = (($mappedOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
+            if (-not $mappedSourceExecution.ok -or
+                ($MappedExpectedResult -and $mappedSourceExecution.result -ne $MappedExpectedResult)) {
+                throw "Mapped source execution failed: $mappedOutput"
+            }
+            if ($MappedVerifyOffline) {
+                $offlineOutput = Invoke-Cli ($mappedArguments + '--offline')
+                $mappedOfflineExecution = (($offlineOutput -split "`n") | Select-Object -Last 1) |
+                    ConvertFrom-Json
+                if (-not $mappedOfflineExecution.ok -or
+                    $mappedOfflineExecution.result -ne $mappedSourceExecution.result) {
+                    throw "Offline mapped source execution failed: $offlineOutput"
+                }
+            }
         }
     }
 
@@ -241,12 +268,16 @@ try {
         helloExecution = $hello
         serverMainExecution = $serverMain
         sourceExecution = $sourceExecution
+        mappedSourceExecution = $mappedSourceExecution
+        mappedOfflineExecution = $mappedOfflineExecution
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $logs "last-$Activation.json") -Encoding UTF8
     Write-Host "PASS: $Profile activation=$Activation pid=$($process.Id)"
     Write-Host "game=$($game.result)"
     Write-Host "modes=$(@($after.activationModes) -join ',') instrumentation=$($after.instrumentation)"
     if ($null -ne $serverMain) { Write-Host "serverMain=$($serverMain.result)" }
     if ($null -ne $sourceExecution) { Write-Host "source=$($sourceExecution.result)" }
+    if ($null -ne $mappedSourceExecution) { Write-Host "mappedSource=$($mappedSourceExecution.result)" }
+    if ($null -ne $mappedOfflineExecution) { Write-Host "mappedOffline=$($mappedOfflineExecution.result)" }
     Write-Host "SHA-256: $sourceHash"
 
     $stopResult = (Invoke-Cli @('stop', [string]$process.Id)) | ConvertFrom-Json

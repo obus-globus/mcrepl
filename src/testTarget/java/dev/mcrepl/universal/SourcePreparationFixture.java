@@ -49,6 +49,7 @@ public final class SourcePreparationFixture {
 
             verifyCentralMismatchRejected(first);
             verifyMismatchedClassRejected(compiled.classes.values().iterator().next());
+            verifyClasspathConflicts(temporary, compiled.classes.values().iterator().next());
             verifyJson();
             if (SourceCompiler.parseJavacFeature("javac 1.8.0_422") != 8
                 || SourceCompiler.parseJavacFeature("javac 25.0.1") != 25) {
@@ -58,6 +59,25 @@ public final class SourcePreparationFixture {
                 + " bytes=" + first.length + " result=" + result);
         } finally {
             deleteTree(temporary);
+        }
+    }
+
+    private static void verifyClasspathConflicts(Path temporary, byte[] classBytes) throws Exception {
+        Path first = temporary.resolve("classpath-first/example");
+        Path second = temporary.resolve("classpath-second/example");
+        Files.createDirectories(first);
+        Files.createDirectories(second);
+        Files.write(first.resolve("Duplicate.class"), classBytes);
+        Files.write(second.resolve("Duplicate.class"), classBytes);
+        CompileClasspath.validate(Arrays.asList(first.getParent().toFile(), second.getParent().toFile()));
+        byte[] different = classBytes.clone();
+        different[different.length - 1] ^= 1;
+        Files.write(second.resolve("Duplicate.class"), different);
+        try {
+            CompileClasspath.validate(Arrays.asList(first.getParent().toFile(), second.getParent().toFile()));
+            throw new AssertionError("different duplicate compile classes were accepted");
+        } catch (IllegalArgumentException expected) {
+            // Expected.
         }
     }
 

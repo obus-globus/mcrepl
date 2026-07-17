@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.objectweb.asm.ClassReader;
 
 /** Source preparation commands kept entirely in the CLI process. */
 final class SourceCommand {
@@ -35,18 +36,31 @@ final class SourceCommand {
                     + Bootstrap.PROTOCOL);
         }
         int targetJava = number(info.get("javaFeature"), "target info javaFeature");
-        if (!"runtime".equals(options.sourceNamespace)) {
+        SourceCompiler.preflight(targetJava, options.release, options.javac);
+        MojangProvider.Resolution mapping = null;
+        List<File> compileClasspath = new ArrayList<File>();
+        if ("runtime".equals(options.sourceNamespace)) {
+            compileClasspath.addAll(options.classpath);
+        } else if ("mojmap".equals(options.sourceNamespace)) {
+            ArtifactCache cache = new ArtifactCache(
+                options.cache == null ? ArtifactCache.defaultRoot() : options.cache);
+            mapping = MojangProvider.resolve(
+                info, options.minecraftVersion, cache, options.offline, options.refresh, options.verbose);
+            compileClasspath.addAll(mapping.compileClasspath);
+            compileClasspath.addAll(options.classpath);
+        } else {
             throw new IllegalArgumentException(
                 "source namespace " + options.sourceNamespace
-                    + " is not implemented yet; Phase 0A requires --source-namespace=runtime");
+                    + " is not implemented yet; use runtime or mojmap");
         }
 
         Path temporary = Files.createTempDirectory("mcrepl-prepare-");
         try {
+            CompileClasspath.validate(compileClasspath);
             File output = temporary.resolve("classes").toFile();
             SourceCompiler.Result compiled = SourceCompiler.compile(
                 options.source,
-                options.classpath,
+                compileClasspath,
                 output,
                 targetJava,
                 options.release,
@@ -57,9 +71,22 @@ final class SourceCommand {
                 throw new IllegalArgumentException(
                     "entry class " + entryClass + " was not produced; classes=" + compiled.classes.keySet());
             }
-            byte[] archive = SubmissionArchive.pack(compiled.classes);
+            Map<String, byte[]> submissionClasses = compiled.classes;
+            if (mapping != null) {
+                ClassHierarchy hierarchy = ClassHierarchy.fromJar(mapping.namedGameJar);
+                hierarchy.addAll(compiled.classes.values());
+                NameMappings.View remapper = mapping.mappings.namedToObfuscated(hierarchy);
+                submissionClasses = remap(compiled.classes, remapper);
+                entryClass = binary(remapper.map(internal(entryClass)));
+            }
+            if (!submissionClasses.containsKey(entryClass)) {
+                throw new IllegalArgumentException(
+                    "mapped entry class " + entryClass + " was not produced; classes="
+                        + submissionClasses.keySet());
+            }
+            byte[] archive = SubmissionArchive.pack(submissionClasses);
             String hash = sha256(archive);
-            report(options, compiled, targetJava, archive.length, hash);
+            report(options, compiled, targetJava, archive.length, hash, compileClasspath, mapping);
             if (execute) {
                 String path = "/exec?class=" + Main.encode(entryClass)
                     + "&method=" + Main.encode(options.method)
@@ -79,6 +106,7 @@ final class SourceCommand {
                 result.put("classCount", Integer.valueOf(compiled.classes.size()));
                 result.put("archiveBytes", Integer.valueOf(archive.length));
                 result.put("sha256", hash);
+                if (mapping != null) result.put("mappingProfile", mapping.report);
                 System.out.println(Json.encode(result));
             }
         } finally {
@@ -91,7 +119,9 @@ final class SourceCommand {
         SourceCompiler.Result compiled,
         int targetJava,
         int archiveBytes,
-        String hash) {
+        String hash,
+        List<File> compileClasspath,
+        MojangProvider.Resolution mapping) {
         System.err.println("[mcrepl] prepared sourceNamespace=" + options.sourceNamespace
             + " targetJava=" + targetJava
             + " compiler=\"" + compiled.compilerIdentity + "\""
@@ -101,9 +131,32 @@ final class SourceCommand {
             + " sha256=" + hash);
         if (options.verbose) {
             System.err.println("[mcrepl] compilerOptions=" + compiled.options);
-            System.err.println("[mcrepl] classpath=" + options.classpath);
+            System.err.println("[mcrepl] classpath=" + compileClasspath);
             System.err.println("[mcrepl] classes=" + compiled.classes.keySet());
+            if (mapping != null) System.err.println("[mcrepl] mappingProfile=" + Json.encode(mapping.report));
         }
+    }
+
+    private static Map<String, byte[]> remap(
+        Map<String, byte[]> classes,
+        NameMappings.View remapper) {
+        Map<String, byte[]> result = new LinkedHashMap<String, byte[]>();
+        for (byte[] original : classes.values()) {
+            byte[] mapped = remapper.remap(original);
+            String name = binary(new ClassReader(mapped).getClassName());
+            if (result.put(name, mapped) != null) {
+                throw new IllegalArgumentException("mapped submission class collision: " + name);
+            }
+        }
+        return result;
+    }
+
+    private static String internal(String binaryName) {
+        return binaryName.replace('.', '/');
+    }
+
+    private static String binary(String internalName) {
+        return internalName.replace('/', '.');
     }
 
     private static String inferEntryClass(File source) throws IOException {
@@ -182,6 +235,10 @@ final class SourceCommand {
         File javac;
         Integer release;
         File output;
+        String minecraftVersion;
+        File cache;
+        boolean offline;
+        boolean refresh;
         boolean verbose;
 
         static Options parse(String[] arguments, boolean execute) throws IOException {
@@ -211,7 +268,13 @@ final class SourceCommand {
                     result.release = Integer.valueOf(argument.substring(10));
                 } else if (argument.startsWith("--out=")) {
                     result.output = new File(argument.substring(6)).getCanonicalFile();
-                } else if ("--verbose".equals(argument)) result.verbose = true;
+                } else if (argument.startsWith("--minecraft=")) {
+                    result.minecraftVersion = argument.substring("--minecraft=".length());
+                } else if (argument.startsWith("--cache=")) {
+                    result.cache = new File(argument.substring("--cache=".length())).getCanonicalFile();
+                } else if ("--offline".equals(argument)) result.offline = true;
+                else if ("--refresh".equals(argument)) result.refresh = true;
+                else if ("--verbose".equals(argument)) result.verbose = true;
                 else throw new IllegalArgumentException("unknown source option: " + argument);
             }
             if (!result.source.isFile()) throw new IllegalArgumentException("source not found: " + result.source);
@@ -221,6 +284,12 @@ final class SourceCommand {
             }
             if (!execute && result.output == null) {
                 throw new IllegalArgumentException("prepare requires --out=<classes.jar>");
+            }
+            if (result.offline && result.refresh) {
+                throw new IllegalArgumentException("--offline and --refresh cannot be used together");
+            }
+            if ("runtime".equals(result.sourceNamespace) && result.minecraftVersion != null) {
+                throw new IllegalArgumentException("--minecraft applies to mapped source namespaces, not runtime");
             }
             return result;
         }

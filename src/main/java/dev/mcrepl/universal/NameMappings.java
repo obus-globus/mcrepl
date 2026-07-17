@@ -1,0 +1,555 @@
+package dev.mcrepl.universal;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.RecordComponentVisitor;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.AnnotationRemapper;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.FieldRemapper;
+import org.objectweb.asm.commons.MethodRemapper;
+import org.objectweb.asm.commons.RecordComponentRemapper;
+import org.objectweb.asm.commons.Remapper;
+
+/** Bidirectional class/member mappings parsed from Mojang's ProGuard mapping files. */
+final class NameMappings {
+    private final Map<String, String> namedToObfuscatedClasses;
+    private final Map<String, String> obfuscatedToNamedClasses;
+    private final Map<MemberKey, String> namedToObfuscatedFields;
+    private final Map<MemberKey, String> obfuscatedToNamedFields;
+    private final Map<MemberKey, String> namedToObfuscatedMethods;
+    private final Map<MemberKey, String> obfuscatedToNamedMethods;
+
+    private NameMappings(
+        Map<String, String> namedToObfuscatedClasses,
+        Map<String, String> obfuscatedToNamedClasses,
+        Map<MemberKey, String> namedToObfuscatedFields,
+        Map<MemberKey, String> obfuscatedToNamedFields,
+        Map<MemberKey, String> namedToObfuscatedMethods,
+        Map<MemberKey, String> obfuscatedToNamedMethods) {
+        this.namedToObfuscatedClasses = namedToObfuscatedClasses;
+        this.obfuscatedToNamedClasses = obfuscatedToNamedClasses;
+        this.namedToObfuscatedFields = namedToObfuscatedFields;
+        this.obfuscatedToNamedFields = obfuscatedToNamedFields;
+        this.namedToObfuscatedMethods = namedToObfuscatedMethods;
+        this.obfuscatedToNamedMethods = obfuscatedToNamedMethods;
+    }
+
+    static NameMappings parseMojang(Path file) throws IOException {
+        return parseMojang(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+    }
+
+    static NameMappings parseMojang(String text) {
+        Map<String, String> classes = new LinkedHashMap<String, String>();
+        List<RawMember> members = new ArrayList<RawMember>();
+        String owner = null;
+        String[] lines = text.split("\\r?\\n");
+        for (int lineNumber = 0; lineNumber < lines.length; lineNumber++) {
+            String raw = lines[lineNumber];
+            if (raw.trim().isEmpty() || raw.startsWith("#")) continue;
+            if (!Character.isWhitespace(raw.charAt(0))) {
+                String line = raw.trim();
+                if (!line.endsWith(":")) throw bad(lineNumber, "invalid class mapping");
+                int arrow = line.indexOf(" -> ");
+                if (arrow < 1) throw bad(lineNumber, "class mapping has no arrow");
+                String named = internal(line.substring(0, arrow).trim());
+                String obfuscated = internal(line.substring(arrow + 4, line.length() - 1).trim());
+                putUnique(classes, named, obfuscated, "class");
+                owner = named;
+                continue;
+            }
+            if (owner == null) throw bad(lineNumber, "member before class mapping");
+            String line = stripLineRange(raw.trim());
+            int arrow = line.lastIndexOf(" -> ");
+            if (arrow < 1) throw bad(lineNumber, "member mapping has no arrow");
+            String left = stripTrailingLineRange(line.substring(0, arrow).trim());
+            String obfuscatedName = line.substring(arrow + 4).trim();
+            int open = left.indexOf('(');
+            if (open >= 0) {
+                int close = left.lastIndexOf(')');
+                int nameSpace = left.lastIndexOf(' ', open);
+                if (close < open || nameSpace < 1) throw bad(lineNumber, "invalid method mapping");
+                String returnType = left.substring(0, nameSpace).trim();
+                String namedName = left.substring(nameSpace + 1, open).trim();
+                String arguments = left.substring(open + 1, close).trim();
+                members.add(RawMember.method(owner, namedName, obfuscatedName, returnType, arguments));
+            } else {
+                int nameSpace = left.lastIndexOf(' ');
+                if (nameSpace < 1) throw bad(lineNumber, "invalid field mapping");
+                members.add(RawMember.field(
+                    owner,
+                    left.substring(nameSpace + 1).trim(),
+                    obfuscatedName,
+                    left.substring(0, nameSpace).trim()));
+            }
+        }
+
+        Map<String, String> inverseClasses = invert(classes, "class");
+        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        for (RawMember member : members) {
+            String namedDescriptor = member.descriptor(classes, false);
+            String obfuscatedDescriptor = member.descriptor(classes, true);
+            String obfuscatedOwner = mapClass(classes, member.owner);
+            MemberKey namedKey = new MemberKey(member.owner, member.namedName, namedDescriptor);
+            MemberKey obfuscatedKey = new MemberKey(obfuscatedOwner, member.obfuscatedName, obfuscatedDescriptor);
+            if (member.method) {
+                putUnique(forwardMethods, namedKey, member.obfuscatedName, "method");
+                putUnique(inverseMethods, obfuscatedKey, member.namedName, "method");
+            } else {
+                putUnique(forwardFields, namedKey, member.obfuscatedName, "field");
+                putUnique(inverseFields, obfuscatedKey, member.namedName, "field");
+            }
+        }
+        return new NameMappings(
+            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+    }
+
+    View namedToObfuscated(ClassHierarchy namedHierarchy) {
+        return new View(
+            namedToObfuscatedClasses,
+            namedToObfuscatedFields,
+            namedToObfuscatedMethods,
+            namedHierarchy);
+    }
+
+    View obfuscatedToNamed(ClassHierarchy obfuscatedHierarchy) {
+        return new View(
+            obfuscatedToNamedClasses,
+            obfuscatedToNamedFields,
+            obfuscatedToNamedMethods,
+            obfuscatedHierarchy);
+    }
+
+    int classCount() {
+        return namedToObfuscatedClasses.size();
+    }
+
+    int fieldCount() {
+        return namedToObfuscatedFields.size();
+    }
+
+    int methodCount() {
+        return namedToObfuscatedMethods.size();
+    }
+
+    private static String stripLineRange(String line) {
+        int first = line.indexOf(':');
+        if (first <= 0 || !digits(line, 0, first)) return line;
+        int second = line.indexOf(':', first + 1);
+        if (second <= first + 1 || !digits(line, first + 1, second)) return line;
+        return line.substring(second + 1);
+    }
+
+    private static String stripTrailingLineRange(String line) {
+        int close = line.lastIndexOf(')');
+        if (close < 0 || close == line.length() - 1) return line;
+        String suffix = line.substring(close + 1);
+        if (!suffix.matches(":\\d+:\\d+")) return line;
+        return line.substring(0, close + 1);
+    }
+
+    private static boolean digits(String value, int start, int end) {
+        for (int i = start; i < end; i++) if (!Character.isDigit(value.charAt(i))) return false;
+        return start < end;
+    }
+
+    private static String internal(String binaryName) {
+        return binaryName.replace('.', '/');
+    }
+
+    private static String mapClass(Map<String, String> classes, String internalName) {
+        String mapped = classes.get(internalName);
+        return mapped == null ? internalName : mapped;
+    }
+
+    private static <K> void putUnique(Map<K, String> map, K key, String value, String kind) {
+        String previous = map.put(key, value);
+        if (previous != null && !previous.equals(value)) {
+            throw new IllegalArgumentException(kind + " mapping collision for " + key);
+        }
+    }
+
+    private static Map<String, String> invert(Map<String, String> source, String kind) {
+        Map<String, String> result = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> entry : source.entrySet()) {
+            putUnique(result, entry.getValue(), entry.getKey(), kind);
+        }
+        return result;
+    }
+
+    private static IllegalArgumentException bad(int zeroBasedLine, String message) {
+        return new IllegalArgumentException(message + " at mapping line " + (zeroBasedLine + 1));
+    }
+
+    static final class View extends Remapper {
+        private static final String AMBIGUOUS = "\u0000";
+
+        private final Map<String, String> classes;
+        private final Map<MemberKey, String> fields;
+        private final Map<MemberKey, String> methods;
+        private final Map<OwnerName, String> uniqueFields;
+        private final Map<OwnerName, String> uniqueMethods;
+        private final ClassHierarchy hierarchy;
+
+        View(
+            Map<String, String> classes,
+            Map<MemberKey, String> fields,
+            Map<MemberKey, String> methods,
+            ClassHierarchy hierarchy) {
+            super(Opcodes.ASM9);
+            this.classes = classes;
+            this.fields = fields;
+            this.methods = methods;
+            this.uniqueFields = unique(fields);
+            this.uniqueMethods = unique(methods);
+            this.hierarchy = hierarchy;
+        }
+
+        @Override
+        public String map(String internalName) {
+            String mapped = classes.get(internalName);
+            return mapped == null ? internalName : mapped;
+        }
+
+        @Override
+        public String mapFieldName(String owner, String name, String descriptor) {
+            String mapped = inherited(fields, owner, name, descriptor);
+            return mapped == null ? name : mapped;
+        }
+
+        @Override
+        public String mapMethodName(String owner, String name, String descriptor) {
+            if ("<init>".equals(name) || "<clinit>".equals(name)) return name;
+            String mapped = inherited(methods, owner, name, descriptor);
+            return mapped == null ? name : mapped;
+        }
+
+        @Override
+        public String mapInvokeDynamicMethodName(
+            String name,
+            String descriptor,
+            Handle bootstrapMethodHandle,
+            Object... bootstrapMethodArguments) {
+            if (bootstrapMethodHandle != null
+                && "java/lang/invoke/LambdaMetafactory".equals(bootstrapMethodHandle.getOwner())
+                && bootstrapMethodArguments.length > 0
+                && bootstrapMethodArguments[0] instanceof Type) {
+                Type sam = (Type) bootstrapMethodArguments[0];
+                Type result = Type.getReturnType(descriptor);
+                if (sam.getSort() == Type.METHOD && result.getSort() == Type.OBJECT) {
+                    return mapMethodName(result.getInternalName(), name, sam.getDescriptor());
+                }
+            }
+            return super.mapInvokeDynamicMethodName(
+                name, descriptor, bootstrapMethodHandle, bootstrapMethodArguments);
+        }
+
+        @Override
+        public String mapAnnotationAttributeName(String descriptor, String name) {
+            Type annotation = Type.getType(descriptor);
+            if (annotation.getSort() != Type.OBJECT) return name;
+            String mapped = inheritedUnique(uniqueMethods, annotation.getInternalName(), name);
+            return mapped == null ? name : mapped;
+        }
+
+        @Override
+        public String mapRecordComponentName(String owner, String name, String descriptor) {
+            String mapped = inherited(fields, owner, name, descriptor);
+            if (mapped == null) mapped = inheritedUnique(uniqueMethods, owner, name);
+            return mapped == null ? name : mapped;
+        }
+
+        byte[] remap(byte[] classBytes) {
+            ClassReader reader = new ClassReader(classBytes);
+            ClassWriter writer = new ClassWriter(reader, 0);
+            reader.accept(classRemapper(writer), 0);
+            return writer.toByteArray();
+        }
+
+        private ClassVisitor classRemapper(ClassVisitor visitor) {
+            return new ClassRemapper(visitor, this) {
+                @Override
+                protected AnnotationVisitor createAnnotationRemapper(
+                    String descriptor,
+                    AnnotationVisitor annotationVisitor) {
+                    return View.this.annotationRemapper(descriptor, annotationVisitor);
+                }
+
+                @Override
+                protected FieldVisitor createFieldRemapper(FieldVisitor fieldVisitor) {
+                    return new FieldRemapper(fieldVisitor, View.this) {
+                        @Override
+                        protected AnnotationVisitor createAnnotationRemapper(
+                            String descriptor,
+                            AnnotationVisitor annotationVisitor) {
+                            return View.this.annotationRemapper(descriptor, annotationVisitor);
+                        }
+                    };
+                }
+
+                @Override
+                protected MethodVisitor createMethodRemapper(MethodVisitor methodVisitor) {
+                    return new MethodRemapper(methodVisitor, View.this) {
+                        @Override
+                        protected AnnotationVisitor createAnnotationRemapper(
+                            String descriptor,
+                            AnnotationVisitor annotationVisitor) {
+                            return View.this.annotationRemapper(descriptor, annotationVisitor);
+                        }
+
+                        @Override
+                        protected AnnotationVisitor createAnnotationRemapper(
+                            AnnotationVisitor annotationVisitor) {
+                            return View.this.annotationRemapper(null, annotationVisitor);
+                        }
+                    };
+                }
+
+                @Override
+                protected RecordComponentVisitor createRecordComponentRemapper(
+                    RecordComponentVisitor recordComponentVisitor) {
+                    return new RecordComponentRemapper(recordComponentVisitor, View.this) {
+                        @Override
+                        protected AnnotationVisitor createAnnotationRemapper(
+                            String descriptor,
+                            AnnotationVisitor annotationVisitor) {
+                            return View.this.annotationRemapper(descriptor, annotationVisitor);
+                        }
+                    };
+                }
+            };
+        }
+
+        private AnnotationVisitor annotationRemapper(
+            final String annotationDescriptor,
+            AnnotationVisitor visitor) {
+            return new AnnotationRemapper(annotationDescriptor, visitor, this) {
+                @Override
+                public void visitEnum(String name, String descriptor, String value) {
+                    Type enumType = Type.getType(descriptor);
+                    String mapped = value;
+                    if (enumType.getSort() == Type.OBJECT) {
+                        mapped = View.this.mapFieldName(enumType.getInternalName(), value, descriptor);
+                    }
+                    super.visitEnum(name, descriptor, mapped);
+                }
+
+                @Override
+                protected AnnotationVisitor createAnnotationRemapper(
+                    String descriptor,
+                    AnnotationVisitor annotationVisitor) {
+                    return View.this.annotationRemapper(descriptor, annotationVisitor);
+                }
+
+                @Override
+                protected AnnotationVisitor createAnnotationRemapper(
+                    AnnotationVisitor annotationVisitor) {
+                    return View.this.annotationRemapper(null, annotationVisitor);
+                }
+            };
+        }
+
+        private String inherited(
+            Map<MemberKey, String> mappings,
+            String owner,
+            String name,
+            String descriptor) {
+            List<List<String>> levels = hierarchy == null
+                ? java.util.Collections.singletonList(java.util.Collections.singletonList(owner))
+                : hierarchy.searchLevels(owner);
+            for (List<String> level : levels) {
+                String result = null;
+                for (String candidate : level) {
+                    String mapped = mappings.get(new MemberKey(candidate, name, descriptor));
+                    if (mapped == null) continue;
+                    if (result != null && !result.equals(mapped)) {
+                        throw new IllegalArgumentException(
+                            "ambiguous inherited member mapping for " + owner + '.' + name + descriptor);
+                    }
+                    result = mapped;
+                }
+                if (result != null) return result;
+            }
+            return null;
+        }
+
+        private String inheritedUnique(Map<OwnerName, String> mappings, String owner, String name) {
+            List<List<String>> levels = hierarchy == null
+                ? java.util.Collections.singletonList(java.util.Collections.singletonList(owner))
+                : hierarchy.searchLevels(owner);
+            for (List<String> level : levels) {
+                String result = null;
+                for (String candidate : level) {
+                    String mapped = mappings.get(new OwnerName(candidate, name));
+                    if (mapped == null || AMBIGUOUS.equals(mapped)) continue;
+                    if (result != null && !result.equals(mapped)) {
+                        throw new IllegalArgumentException(
+                            "ambiguous inherited member name mapping for " + owner + '.' + name);
+                    }
+                    result = mapped;
+                }
+                if (result != null) return result;
+            }
+            return null;
+        }
+
+        private static Map<OwnerName, String> unique(Map<MemberKey, String> mappings) {
+            Map<OwnerName, String> result = new HashMap<OwnerName, String>();
+            for (Map.Entry<MemberKey, String> entry : mappings.entrySet()) {
+                OwnerName key = new OwnerName(entry.getKey().owner, entry.getKey().name);
+                String previous = result.get(key);
+                if (previous == null) result.put(key, entry.getValue());
+                else if (!previous.equals(entry.getValue())) result.put(key, AMBIGUOUS);
+            }
+            return result;
+        }
+    }
+
+    private static final class RawMember {
+        final boolean method;
+        final String owner;
+        final String namedName;
+        final String obfuscatedName;
+        final String type;
+        final String arguments;
+
+        private RawMember(
+            boolean method,
+            String owner,
+            String namedName,
+            String obfuscatedName,
+            String type,
+            String arguments) {
+            this.method = method;
+            this.owner = owner;
+            this.namedName = namedName;
+            this.obfuscatedName = obfuscatedName;
+            this.type = type;
+            this.arguments = arguments;
+        }
+
+        static RawMember field(String owner, String named, String obfuscated, String type) {
+            return new RawMember(false, owner, named, obfuscated, type, null);
+        }
+
+        static RawMember method(
+            String owner,
+            String named,
+            String obfuscated,
+            String returnType,
+            String arguments) {
+            return new RawMember(true, owner, named, obfuscated, returnType, arguments);
+        }
+
+        String descriptor(Map<String, String> classMappings, boolean obfuscated) {
+            if (!method) return typeDescriptor(type, classMappings, obfuscated);
+            StringBuilder result = new StringBuilder("(");
+            if (!arguments.isEmpty()) {
+                for (String argument : arguments.split(",")) {
+                    result.append(typeDescriptor(argument.trim(), classMappings, obfuscated));
+                }
+            }
+            return result.append(')')
+                .append(typeDescriptor(type, classMappings, obfuscated)).toString();
+        }
+
+        private static String typeDescriptor(
+            String supplied,
+            Map<String, String> classMappings,
+            boolean obfuscated) {
+            String type = supplied.trim();
+            int dimensions = 0;
+            while (type.endsWith("[]")) {
+                dimensions++;
+                type = type.substring(0, type.length() - 2);
+            }
+            String descriptor;
+            if ("void".equals(type)) descriptor = "V";
+            else if ("boolean".equals(type)) descriptor = "Z";
+            else if ("byte".equals(type)) descriptor = "B";
+            else if ("char".equals(type)) descriptor = "C";
+            else if ("short".equals(type)) descriptor = "S";
+            else if ("int".equals(type)) descriptor = "I";
+            else if ("long".equals(type)) descriptor = "J";
+            else if ("float".equals(type)) descriptor = "F";
+            else if ("double".equals(type)) descriptor = "D";
+            else {
+                String internal = type.replace('.', '/');
+                if (obfuscated) internal = mapClass(classMappings, internal);
+                descriptor = 'L' + internal + ';';
+            }
+            StringBuilder result = new StringBuilder();
+            for (int i = 0; i < dimensions; i++) result.append('[');
+            return result.append(descriptor).toString();
+        }
+    }
+
+    private static final class MemberKey {
+        final String owner;
+        final String name;
+        final String descriptor;
+
+        MemberKey(String owner, String name, String descriptor) {
+            this.owner = owner;
+            this.name = name;
+            this.descriptor = descriptor;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (!(other instanceof MemberKey)) return false;
+            MemberKey key = (MemberKey) other;
+            return owner.equals(key.owner) && name.equals(key.name) && descriptor.equals(key.descriptor);
+        }
+
+        @Override
+        public int hashCode() {
+            return (owner.hashCode() * 31 + name.hashCode()) * 31 + descriptor.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return owner + '.' + name + descriptor;
+        }
+    }
+
+    private static final class OwnerName {
+        final String owner;
+        final String name;
+
+        OwnerName(String owner, String name) {
+            this.owner = owner;
+            this.name = name;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (!(other instanceof OwnerName)) return false;
+            OwnerName key = (OwnerName) other;
+            return owner.equals(key.owner) && name.equals(key.name);
+        }
+
+        @Override
+        public int hashCode() {
+            return owner.hashCode() * 31 + name.hashCode();
+        }
+    }
+}

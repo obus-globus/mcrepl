@@ -33,6 +33,23 @@ final class SourceCompiler {
 
     private SourceCompiler() {}
 
+    static void preflight(int targetJavaFeature, Integer requestedRelease, File externalJavac)
+        throws IOException {
+        if (externalJavac != null) {
+            if (!externalJavac.isFile()) {
+                throw new IllegalArgumentException("javac does not exist: " + externalJavac);
+            }
+            CompilerProbe probe = probe(externalJavac);
+            selectRelease(targetJavaFeature, requestedRelease, probe.feature);
+            return;
+        }
+        if (ToolProvider.getSystemJavaCompiler() == null) {
+            throw new IllegalStateException(
+                "source compilation requires a JDK or --javac=<path>; this Java runtime has no compiler");
+        }
+        selectRelease(targetJavaFeature, requestedRelease, RuntimeDetector.javaFeature());
+    }
+
     static Result compile(
         File source,
         List<File> classpath,

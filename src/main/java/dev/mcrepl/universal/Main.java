@@ -263,7 +263,7 @@ public final class Main {
         System.out.println("  java -jar mcrepl.jar exec <pid> <class-or-archive> <binary-name> [method]");
         System.out.println("  java -jar mcrepl.jar exec-server <pid> <class-or-archive> <binary-name> [method]");
         System.out.println("  java -jar mcrepl.jar exec-client <pid> <class-or-archive> <binary-name> [method]");
-        System.out.println("  java -jar mcrepl.jar run <pid> <source.java> [--source-namespace=runtime] [options]");
+        System.out.println("  java -jar mcrepl.jar run <pid> <source.java> [--source-namespace=runtime|mojmap] [options]");
         System.out.println("  java -jar mcrepl.jar prepare <pid> <source.java> --out=<classes.jar> [options]");
         System.out.println("  java -jar mcrepl.jar stop <pid>");
     }
