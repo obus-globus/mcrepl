@@ -37,6 +37,55 @@ final class MojangProvider {
 
     private MojangProvider() {}
 
+    static Map<String, Object> catalogSummary() {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("loader", "vanilla");
+        row.put("provider", "mojang");
+        row.put("versionPolicy", "exact-official-metadata");
+        row.put("sourceNamespace", "mojmap");
+        row.put("obfuscatedAvailability", "side mapping artifact required");
+        row.put("namedIdentityFrom", "26.1");
+        row.put("dedicatedServerLiveCertified", java.util.Arrays.asList(
+            "1.14.4", "1.16.5", "1.17.1", "1.20.1", "1.21.4", "26.2"));
+        row.put("clientLiveCertified", java.util.Arrays.asList("1.20.1", "1.21.4", "26.2"));
+        row.put("integratedServerLiveCertified", java.util.Arrays.asList(
+            "1.20.1", "1.21.4", "26.2"));
+        return row;
+    }
+
+    static Map<String, Object> inspectVersion(
+        String version,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh) throws Exception {
+        VersionMetadata metadata = resolveVersion(version, cache, offline, refresh);
+        Map<String, Object> downloads = object(
+            metadata.versionJson.get("downloads"), "version downloads");
+        boolean named = isNamedRelease(version);
+        boolean client = downloads.get("client") instanceof Map
+            && (named || downloads.get("client_mappings") instanceof Map);
+        boolean server = downloads.get("server") instanceof Map
+            && (named || downloads.get("server_mappings") instanceof Map);
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("loader", "vanilla");
+        row.put("provider", "mojang");
+        row.put("minecraftVersion", version);
+        row.put("sourceNamespace", "mojmap");
+        row.put("mappingFormat", named ? "identity" : "mojang-proguard");
+        row.put("clientResolvable", Boolean.valueOf(client));
+        row.put("dedicatedServerResolvable", Boolean.valueOf(server));
+        row.put("clientRuntimeNamespace", runtimeNamespace(version, "client"));
+        row.put("dedicatedServerRuntimeNamespace", runtimeNamespace(version, "dedicated-server"));
+        row.put("manifestSha256", metadata.manifest.sha256);
+        row.put("versionMetadataSha256", metadata.versionMetadata.sha256);
+        row.put("dedicatedServerLiveCertified", Boolean.valueOf(
+            java.util.Arrays.asList("1.14.4", "1.16.5", "1.17.1", "1.20.1", "1.21.4", "26.2")
+                .contains(version)));
+        row.put("clientLiveCertified", Boolean.valueOf(
+            java.util.Arrays.asList("1.20.1", "1.21.4", "26.2").contains(version)));
+        return row;
+    }
+
     static Resolution resolve(
         Map<String, Object> targetInfo,
         String requestedVersion,

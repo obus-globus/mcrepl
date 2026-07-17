@@ -42,15 +42,22 @@ java -jar mcrepl.jar run <fabric-pid> Example.java --source-namespace=mojmap --m
 java -jar mcrepl.jar run <fabric-1.21.4-pid> Example.java --source-namespace=yarn --mode=server-main
 java -jar mcrepl.jar run <legacy-fabric-pid> Example.java --source-namespace=yarn --mode=server-main
 java -jar mcrepl.jar run <forge-1.7.10-pid> Example.java --source-namespace=mcp --mode=server-main
+java -jar mcrepl.jar mappings status
+java -jar mcrepl.jar mappings status --minecraft=1.12.2 --loader=forge
 ```
+
+`mappings status` is read-only. Without filters it prints the provider-owned pinned catalog and the
+dynamic Vanilla policy as JSON. An exact Vanilla filter resolves only the official manifest/version
+metadata, reports client/server availability and live-certification state, and does not download the
+game JAR. It accepts `--cache`, `--offline`, and `--refresh`.
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
 `--classpath=<paths>`. The first friendly-name provider accepts any exact Vanilla version in the
 official manifest that publishes the requested side's Mojmap mappings, plus named 26.1+ identity
 distributions. Six dedicated-server boundaries from 1.14.4 through 26.2 are live-certified; the
 three newest profiles also have client/integrated-server proof. It resolves official Mojang metadata
-and ProGuard mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game artifact and
-libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
+and ProGuard mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game
+artifact and libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
 execution independently selects the client or server lane. Pre-Mojmap Vanilla versions and

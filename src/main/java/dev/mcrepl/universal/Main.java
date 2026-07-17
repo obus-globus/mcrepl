@@ -71,6 +71,8 @@ public final class Main {
             SourceCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), true);
         } else if ("prepare".equals(command) && arguments.length >= 3) {
             SourceCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), false);
+        } else if ("mappings".equals(command) && arguments.length >= 2) {
+            MappingCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
         } else if ("stop".equals(command) && arguments.length == 2) {
             System.out.println(request(arguments[1], "POST", "/stop", new byte[0]));
         } else {
@@ -265,6 +267,7 @@ public final class Main {
         System.out.println("  java -jar mcrepl.jar exec-client <pid> <class-or-archive> <binary-name> [method]");
         System.out.println("  java -jar mcrepl.jar run <pid> <source.java> [--source-namespace=runtime|mojmap|yarn] [options]");
         System.out.println("  java -jar mcrepl.jar prepare <pid> <source.java> --out=<classes.jar> [options]");
+        System.out.println("  java -jar mcrepl.jar mappings status [--minecraft=<version>] [--loader=<loader>] [options]");
         System.out.println("  java -jar mcrepl.jar stop <pid>");
     }
 }

@@ -99,6 +99,19 @@ public final class MojangProviderFixture {
         assertSameOutput(server1144, server1144Offline, "1.14.4 server");
         expectOfficialFailure(arguments[0], "1.13.2", "mappings are unavailable");
         expectOfficialFailure(arguments[0], "not-a-version", "not in Mojang manifest");
+        Map<String, Object> status1144 = MojangProvider.inspectVersion(
+            "1.14.4", new ArtifactCache(new File(arguments[0])), true, false);
+        if (!Boolean.TRUE.equals(status1144.get("dedicatedServerResolvable"))
+            || !Boolean.TRUE.equals(status1144.get("clientResolvable"))
+            || !Boolean.TRUE.equals(status1144.get("dedicatedServerLiveCertified"))) {
+            throw new AssertionError("wrong 1.14.4 catalog status: " + status1144);
+        }
+        Map<String, Object> status1132 = MojangProvider.inspectVersion(
+            "1.13.2", new ArtifactCache(new File(arguments[0])), true, false);
+        if (!Boolean.FALSE.equals(status1132.get("dedicatedServerResolvable"))
+            || !Boolean.FALSE.equals(status1132.get("clientResolvable"))) {
+            throw new AssertionError("pre-Mojmap version is cataloged as resolvable: " + status1132);
+        }
 
         target.put("minecraftVersion", "1.21.4");
         target.put("runtimeNamespace", "mojang-obf:1.21.4:dedicated-server");

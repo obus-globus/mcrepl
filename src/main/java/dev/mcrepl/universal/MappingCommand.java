@@ -1,0 +1,40 @@
+package dev.mcrepl.universal;
+
+import java.io.File;
+
+/** Implements the read-only mapping catalog CLI. */
+final class MappingCommand {
+    private MappingCommand() {}
+
+    static void run(String[] arguments) throws Exception {
+        if (arguments.length < 1 || !"status".equals(arguments[0])) {
+            throw new IllegalArgumentException("mappings requires: status [options]");
+        }
+        String minecraftVersion = null;
+        String loader = null;
+        File cache = null;
+        boolean offline = false;
+        boolean refresh = false;
+        for (int index = 1; index < arguments.length; index++) {
+            String argument = arguments[index];
+            if (argument.startsWith("--minecraft=")) {
+                minecraftVersion = argument.substring("--minecraft=".length());
+            } else if (argument.startsWith("--loader=")) {
+                loader = argument.substring("--loader=".length());
+            } else if (argument.startsWith("--cache=")) {
+                cache = new File(argument.substring("--cache=".length())).getCanonicalFile();
+            } else if ("--offline".equals(argument)) {
+                offline = true;
+            } else if ("--refresh".equals(argument)) {
+                refresh = true;
+            } else {
+                throw new IllegalArgumentException("unknown mappings option: " + argument);
+            }
+        }
+        if (offline && refresh) {
+            throw new IllegalArgumentException("--offline and --refresh cannot be used together");
+        }
+        System.out.println(Json.encode(MappingCatalog.status(
+            minecraftVersion, loader, cache, offline, refresh)));
+    }
+}

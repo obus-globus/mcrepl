@@ -1,0 +1,71 @@
+package dev.mcrepl.universal;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.List;
+import java.util.Map;
+
+/** Plain-JVM regression for mapping catalog filtering and provider-owned defaults. */
+public final class MappingCatalogFixture {
+    private MappingCatalogFixture() {}
+
+    @SuppressWarnings("unchecked")
+    public static void main(String[] arguments) throws Exception {
+        Path temporary = Files.createTempDirectory("mcrepl-catalog-fixture-");
+        try {
+            File cache = temporary.toFile();
+            Map<String, Object> all = MappingCatalog.status(null, null, cache, true, false);
+            List<Map<String, Object>> profiles = (List<Map<String, Object>>) all.get("profiles");
+            List<Map<String, Object>> dynamic =
+                (List<Map<String, Object>>) all.get("dynamicProviders");
+            check(profiles.size() == 11, "static profile count");
+            check(dynamic.size() == 1, "dynamic provider count");
+
+            Map<String, Object> forge = MappingCatalog.status(
+                "1.12.2", "forge", cache, true, false);
+            List<Map<String, Object>> forgeProfiles =
+                (List<Map<String, Object>>) forge.get("profiles");
+            check(forgeProfiles.size() == 1, "Forge exact filter");
+            check("stable-39".equals(forgeProfiles.get(0).get("mappingVersion")),
+                "Forge mapping default");
+
+            Map<String, Object> absent = MappingCatalog.status(
+                "1.20.1", "legacy-fabric", cache, true, false);
+            check(((Number) absent.get("matchCount")).intValue() == 0, "empty exact filter");
+            try {
+                MappingCatalog.status(null, "quilt", cache, true, false);
+                throw new AssertionError("unknown loader filter was accepted");
+            } catch (IllegalArgumentException expected) {
+                // Expected.
+            }
+            System.out.println("PASS: mapping catalog profiles=" + profiles.size()
+                + " dynamic=" + dynamic.size());
+        } finally {
+            Files.walkFileTree(temporary, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
+                    throws IOException {
+                    Files.delete(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path directory, IOException failure)
+                    throws IOException {
+                    if (failure != null) throw failure;
+                    Files.delete(directory);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        }
+    }
+
+    private static void check(boolean condition, String label) {
+        if (!condition) throw new AssertionError("failed: " + label);
+    }
+}

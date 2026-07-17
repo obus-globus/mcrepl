@@ -20,6 +20,36 @@ final class FabricProvider {
 
     private FabricProvider() {}
 
+    static List<Map<String, Object>> catalogProfiles() {
+        List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
+        result.add(catalogProfile(
+            "1.21.4", "0.17.2", java.util.Arrays.asList("mojmap", "yarn"),
+            "intermediary", YARN_1_21_4));
+        result.add(catalogProfile(
+            "26.2", "0.19.3", java.util.Collections.singletonList("mojmap"),
+            "official", "identity"));
+        return result;
+    }
+
+    private static Map<String, Object> catalogProfile(
+        String version,
+        String certifiedLoaderVersion,
+        List<String> sourceNamespaces,
+        String runtimeNamespace,
+        String mappingVersion) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("loader", "fabric");
+        row.put("minecraftVersion", version);
+        row.put("certifiedLoaderVersion", certifiedLoaderVersion);
+        row.put("sourceNamespaces", sourceNamespaces);
+        row.put("runtimeNamespace", runtimeNamespace);
+        row.put("mappingVersion", mappingVersion);
+        row.put("dedicatedServerLiveCertified", Boolean.TRUE);
+        row.put("clientLiveCertified", Boolean.TRUE);
+        row.put("integratedServerLiveCertified", Boolean.TRUE);
+        return row;
+    }
+
     static MappedSourceProvider.Resolution resolve(
         Map<String, Object> targetInfo,
         String sourceNamespace,

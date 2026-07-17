@@ -17,6 +17,25 @@ final class ForgeProvider {
 
     private ForgeProvider() {}
 
+    static List<Map<String, Object>> catalogProfiles() {
+        List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
+        for (Profile profile : PROFILES.values()) {
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("loader", "forge");
+            row.put("minecraftVersion", profile.version);
+            row.put("loaderVersion", profile.loaderVersion);
+            row.put("sourceNamespace", profile.sourceNamespace);
+            row.put("runtimeNamespace", profile.runtimeNamespace);
+            row.put("mappingVersion", profile.mappingVersion);
+            row.put("mappingFormat", profile.mappingFormat);
+            row.put("artifact", profile.forgeCoordinate + ':' + profile.forgeClassifier);
+            row.put("dedicatedServerLiveCertified", Boolean.TRUE);
+            row.put("clientProviderCertified", Boolean.valueOf("1.7.10".equals(profile.version)));
+            result.add(row);
+        }
+        return result;
+    }
+
     static MappedSourceProvider.Resolution resolve(
         Map<String, Object> targetInfo,
         String sourceNamespace,

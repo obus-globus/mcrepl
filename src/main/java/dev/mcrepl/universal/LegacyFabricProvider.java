@@ -14,6 +14,29 @@ final class LegacyFabricProvider {
 
     private LegacyFabricProvider() {}
 
+    static List<Map<String, Object>> catalogProfiles() {
+        List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
+        result.add(catalogProfile("1.7.10", "0.19.3", Profile.forVersion("1.7.10")));
+        result.add(catalogProfile("1.12.2", "0.19.3", Profile.forVersion("1.12.2")));
+        return result;
+    }
+
+    private static Map<String, Object> catalogProfile(
+        String version,
+        String certifiedLoaderVersion,
+        Profile profile) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("loader", "legacy-fabric");
+        row.put("minecraftVersion", version);
+        row.put("certifiedLoaderVersion", certifiedLoaderVersion);
+        row.put("sourceNamespace", "yarn");
+        row.put("runtimeNamespace", "intermediary");
+        row.put("mappingVersion", profile.yarnVersion);
+        row.put("dedicatedServerLiveCertified", Boolean.TRUE);
+        row.put("clientLiveCertified", Boolean.FALSE);
+        return row;
+    }
+
     static MappedSourceProvider.Resolution resolve(
         Map<String, Object> targetInfo,
         String sourceNamespace,
