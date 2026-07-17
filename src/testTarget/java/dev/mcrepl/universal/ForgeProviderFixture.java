@@ -12,12 +12,19 @@ public final class ForgeProviderFixture {
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 1) throw new IllegalArgumentException("expected cache directory");
         ArtifactCache cache = new ArtifactCache(new File(arguments[0]));
-        verifyProfile(cache, "1.7.10", "10.13.4.1614", "stable-12",
-            "classic-srg", "net/minecraft/util/MathHelper.class");
-        verifyProfile(cache, "1.8.9", "11.15.1.2318", "stable-22",
-            "lzma-srg", "net/minecraft/util/MathHelper.class");
-        verifyProfile(cache, "1.12.2", "14.23.5.2859", "stable-39",
-            "tsrg-v1", "net/minecraft/util/math/MathHelper.class");
+        verifyProfile(cache, "1.7.10", "10.13.4.1614", "mcp", "forge-srg",
+            "stable-12", "classic-srg", 1, "net/minecraft/util/MathHelper.class");
+        verifyProfile(cache, "1.8.9", "11.15.1.2318", "mcp", "forge-srg",
+            "stable-22", "lzma-srg", 1, "net/minecraft/util/MathHelper.class");
+        verifyProfile(cache, "1.12.2", "14.23.5.2859", "mcp", "forge-srg",
+            "stable-39", "tsrg-v1", 1, "net/minecraft/util/math/MathHelper.class");
+        verifyProfile(cache, "1.13.2", "25.0.223", "mcp", "forge-srg",
+            "stable-47", "tsrg-v1", 1, "net/minecraft/util/math/MathHelper.class");
+        verifyProfile(cache, "1.16.5", "36.2.42", "mcp", "forge-srg",
+            "snapshot-20210309", "tsrg-v1", 1, "net/minecraft/util/math/MathHelper.class");
+        verifyProfile(cache, "1.20.1", "47.4.2", "mojmap", "forge-official-srg",
+            "official+20230612.114412", "tsrg-v2-official", 2,
+            "net/minecraft/util/Mth.class");
 
         Map<String, Object> target = target("1.7.10", "10.13.4.1614", "forge-srg:1.7.10");
         rejects(cache, target, "mojmap", null,
@@ -28,6 +35,13 @@ public final class ForgeProviderFixture {
             "requires Loader 11.15.1.2318", "wrong Forge build");
         rejects(cache, target("1.12.2", "14.23.5.2859", "mojang-obf:1.12.2:dedicated-server"),
             "mcp", null, "expected runtime namespace forge-srg:1.12.2", "wrong runtime namespace");
+        rejects(cache, target("1.20.1", "47.4.2", "forge-official-srg:1.20.1"),
+            "mcp", null, "use --source-namespace=mojmap", "wrong official source namespace");
+        MappedSourceProvider.Resolution loaderBound = MappedSourceProvider.resolve(
+            target(null, "25.0.223", "forge-srg:unknown", "unknown"),
+            "mcp", "1.13.2", cache, true, false, false);
+        check("exact-forge-loader-profile-and-srg-runtime".equals(
+            loaderBound.report.get("identityProof")), "loader-bound explicit version");
         System.out.println("Forge provider fixtures passed");
     }
 
@@ -35,19 +49,26 @@ public final class ForgeProviderFixture {
         ArtifactCache cache,
         String version,
         String loaderVersion,
+        String sourceNamespace,
+        String runtimeNamespace,
         String mappingVersion,
         String mappingFormat,
+        int stageCount,
         String expectedClass) throws Exception {
-        Map<String, Object> target = target(version, loaderVersion, "forge-srg:" + version);
+        Map<String, Object> target = target(version, loaderVersion, runtimeNamespace + ':' + version);
         MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(
-            target, "mcp", null, cache, false, false, false);
-        check(online.stages.size() == 1, "submission stage count");
+            target, sourceNamespace, null, cache, false, false, false);
+        check(online.stages.size() == stageCount, "submission stage count");
         check("forge".equals(online.report.get("provider")), "provider");
+        check(sourceNamespace.equals(online.report.get("sourceNamespace")), "source namespace");
         check(mappingVersion.equals(online.report.get("mappingVersion")), "mapping version");
         check(mappingFormat.equals(online.report.get("mappingFormat")), "mapping format");
-        check("mcp->forge-srg".equals(online.report.get("mappingPipeline")), "pipeline");
+        check((sourceNamespace + "->" + runtimeNamespace).equals(
+            online.report.get("mappingPipeline")), "pipeline");
         check(((Number) online.report.get("srgClasses")).intValue() > 1_500, "SRG classes");
-        check(((Number) online.report.get("mcpMethods")).intValue() > 5_000, "MCP methods");
+        if ("mcp".equals(sourceNamespace)) {
+            check(((Number) online.report.get("mcpMethods")).intValue() > 5_000, "MCP methods");
+        }
         File compileJar = new File(String.valueOf(online.report.get("compileJar")));
         ZipFile zip = new ZipFile(compileJar);
         try {
@@ -57,7 +78,7 @@ public final class ForgeProviderFixture {
         }
 
         MappedSourceProvider.Resolution offline = MappedSourceProvider.resolve(
-            target, "mcp", null, cache, true, false, false);
+            target, sourceNamespace, null, cache, true, false, false);
         check(online.report.get("compileJarSha256").equals(
             offline.report.get("compileJarSha256")), "offline compile JAR");
         System.out.println("Forge provider profile passed: " + Json.encode(online.report));
@@ -84,9 +105,17 @@ public final class ForgeProviderFixture {
         String version,
         String loaderVersion,
         String runtimeNamespace) {
+        return target(version, loaderVersion, runtimeNamespace, "authoritative");
+    }
+
+    private static Map<String, Object> target(
+        String version,
+        String loaderVersion,
+        String runtimeNamespace,
+        String confidence) {
         Map<String, Object> target = new LinkedHashMap<String, Object>();
         target.put("minecraftVersion", version);
-        target.put("minecraftVersionConfidence", "authoritative");
+        target.put("minecraftVersionConfidence", confidence);
         target.put("loader", "forge");
         target.put("loaderVersion", loaderVersion);
         target.put("runtimeNamespace", runtimeNamespace);

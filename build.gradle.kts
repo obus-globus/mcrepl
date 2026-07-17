@@ -309,7 +309,7 @@ tasks.register<JavaExec>("verifyLegacyFabricProvider") {
 tasks.register<JavaExec>("verifyForgeProvider") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
-    description = "Opt-in live proof of exact Forge MCP/SRG generation profiles and cache reuse."
+    description = "Opt-in live proof of exact Forge mapped-source profiles and cache reuse."
     classpath = sourceSets["testTarget"].runtimeClasspath
     mainClass.set("dev.mcrepl.universal.ForgeProviderFixture")
     args(project.findProperty("mcreplTestCache")?.toString()

@@ -138,6 +138,22 @@ public final class NameMappingsFixture {
         check("c".equals(tsrg.inverted().namedToObfuscated(null).mapMethodName(
             "net/minecraft/Example", "func_1", "(Lnet/minecraft/Example;)I")),
             "TSRG inverse descriptor");
+        Map<String, String> officialClasses = new LinkedHashMap<String, String>();
+        officialClasses.put("a", "net/minecraft/Example");
+        NameMappings tsrg2 = NameMappings.parseTsrg2(
+            "tsrg2 obf srg id\n"
+                + "a net/minecraft/src/C_1_ 1\n"
+                + "\tb f_1_ 2\n"
+                + "\tc (La;)I m_1_ 3\n"
+                + "\t\t0 o p_1_ 4\n",
+            officialClasses);
+        check("net/minecraft/Example".equals(
+            tsrg2.namedToObfuscated(null).map("a")), "TSRG2 overridden class");
+        check("m_1_".equals(tsrg2.namedToObfuscated(null).mapMethodName("a", "c", "(La;)I")),
+            "TSRG2 method");
+        check("c".equals(tsrg2.inverted().namedToObfuscated(null).mapMethodName(
+            "net/minecraft/Example", "m_1_", "(Lnet/minecraft/Example;)I")),
+            "TSRG2 inverse descriptor");
         System.out.println("name mappings fixture passed");
     }
 

@@ -9,9 +9,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Exact Forge MCP/SRG providers across the classic SRG and first TSRG generations. */
+/** Exact Forge friendly-source providers across classic SRG, TSRG1, and official TSRG2. */
 final class ForgeProvider {
-    private static final String ENGINE_VERSION = "forge-mcp-srg-asm-2";
+    private static final String ENGINE_VERSION = "forge-mapped-source-asm-3";
     private static final String MAVEN = "https://maven.minecraftforge.net/";
     private static final Map<String, Profile> PROFILES = profiles();
 
@@ -44,14 +44,10 @@ final class ForgeProvider {
             throw new IllegalArgumentException(
                 "requested Minecraft " + version + " but target reports " + detectedVersion);
         }
-        if (!"authoritative".equals(string(target.get("minecraftVersionConfidence")))) {
-            throw new IllegalArgumentException(
-                "Forge mapped source requires an authoritative target Minecraft version");
-        }
         Profile profile = PROFILES.get(version);
         if (profile == null) {
             throw new IllegalArgumentException(
-                "the Forge MCP provider supports exact profiles " + PROFILES.keySet()
+                "the Forge mapped-source provider supports exact profiles " + PROFILES.keySet()
                     + "; requested " + version);
         }
         String loaderVersion = string(target.get("loaderVersion"));
@@ -60,21 +56,32 @@ final class ForgeProvider {
                 "Forge " + version + " profile requires Loader " + profile.loaderVersion
                     + "; target reports " + loaderVersion);
         }
-        String expectedRuntime = "forge-srg:" + version;
+        String expectedRuntime = profile.runtimeNamespace + ':' + version;
         String runtimeNamespace = string(target.get("runtimeNamespace"));
-        if (!expectedRuntime.equals(runtimeNamespace)) {
+        String unversionedRuntime = profile.runtimeNamespace + ":unknown";
+        boolean loaderBoundRuntime = unversionedRuntime.equals(runtimeNamespace)
+            && requestedVersion != null;
+        if (!expectedRuntime.equals(runtimeNamespace) && !loaderBoundRuntime) {
             throw new IllegalArgumentException(
                 "Forge " + version + " provider expected runtime namespace " + expectedRuntime
                     + "; detected " + runtimeNamespace);
         }
-        if (!"mcp".equals(sourceNamespace)) {
+        String versionConfidence = string(target.get("minecraftVersionConfidence"));
+        boolean authoritativeVersion = "authoritative".equals(versionConfidence);
+        if (!authoritativeVersion && requestedVersion == null && detectedVersion == null) {
+            throw new IllegalArgumentException(
+                "Forge mapped source requires a detected Minecraft version or --minecraft=<exact-version>");
+        }
+        if (!profile.sourceNamespace.equals(sourceNamespace)) {
             throw new IllegalArgumentException(
                 "Forge " + version + " source namespace is not implemented: " + sourceNamespace
-                    + "; use --source-namespace=mcp");
+                    + "; use --source-namespace=" + profile.sourceNamespace);
         }
 
         final MojangProvider.Distribution official = MojangProvider.resolveDistribution(
             version, side, cache, offline, refresh);
+        final MojangProvider.Resolution mojmap = "mojmap".equals(profile.sourceNamespace)
+            ? MojangProvider.resolveOfficial(version, side, cache, offline, refresh, verbose) : null;
         ArtifactCache.Resolved forgeArtifact = cache.fetch(
             "forge",
             profile.forgeClassifier + "/" + profile.forgeCoordinate,
@@ -86,56 +93,72 @@ final class ForgeProvider {
             offline,
             refresh);
         final MappingSet mappings = mappings(
-            profile, forgeArtifact, cache, offline, refresh);
+            profile, forgeArtifact,
+            mojmap == null ? null : mojmap.mappings.invertedClassNames(),
+            cache, offline, refresh);
         if (mappings.officialToSrg.classCount() == 0
             || mappings.officialToSrg.methodCount() == 0
-            || mappings.srgToMcp.methodCount() == 0) {
+            || ("mcp".equals(profile.sourceNamespace)
+                && (mappings.srgToMcp == null || mappings.srgToMcp.methodCount() == 0))) {
             throw new IOException("Forge " + version + " mappings are empty or incomplete");
         }
 
         final String gameSha256 = ArtifactCache.sha256(official.gameJar);
-        String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
-            + profile.mappingVersion + '\n' + gameSha256 + '\n' + mappings.inputKey;
-        final File mcpGameJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
-            @Override
-            public void build(File output) throws Exception {
-                if (verbose) {
-                    System.err.println("[mcrepl] generating Forge " + profile.mappingVersion + ' '
-                        + side + " compile JAR for " + profile.version);
-                }
-                File srgJar = File.createTempFile("mcrepl-forge-srg-", ".jar", output.getParentFile());
-                try {
-                    MojangProvider.remapJar(
-                        official.gameJar,
-                        srgJar,
-                        mappings.officialToSrg.namedToObfuscated(
-                            ClassHierarchy.fromJar(official.gameJar)));
-                    MojangProvider.remapJar(
-                        srgJar,
-                        output,
-                        mappings.srgToMcp.namedToObfuscated(ClassHierarchy.fromJar(srgJar)));
-                } finally {
-                    Files.deleteIfExists(srgJar.toPath());
-                }
-            }
-        });
-
+        final File compileJar;
         List<File> compileClasspath = new ArrayList<File>();
-        compileClasspath.add(mcpGameJar);
-        compileClasspath.addAll(official.libraries);
         List<MappedSourceProvider.Stage> stages = new ArrayList<MappedSourceProvider.Stage>();
-        stages.add(new MappedSourceProvider.Stage(
-            "mcp-to-forge-srg", mcpGameJar, mappings.srgToMcp.inverted()));
+        if (mojmap != null) {
+            compileJar = mojmap.namedGameJar;
+            compileClasspath.addAll(mojmap.compileClasspath);
+            stages.add(new MappedSourceProvider.Stage(
+                "mojmap-to-official", mojmap.namedGameJar, mojmap.mappings));
+            stages.add(new MappedSourceProvider.Stage(
+                "official-to-forge-srg", official.gameJar, mappings.officialToSrg));
+        } else {
+            String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
+                + profile.mappingVersion + '\n' + gameSha256 + '\n' + mappings.inputKey;
+            compileJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
+                @Override
+                public void build(File output) throws Exception {
+                    if (verbose) {
+                        System.err.println("[mcrepl] generating Forge " + profile.mappingVersion + ' '
+                            + side + " compile JAR for " + profile.version);
+                    }
+                    File srgJar = File.createTempFile(
+                        "mcrepl-forge-srg-", ".jar", output.getParentFile());
+                    try {
+                        MojangProvider.remapJar(
+                            official.gameJar,
+                            srgJar,
+                            mappings.officialToSrg.namedToObfuscated(
+                                ClassHierarchy.fromJar(official.gameJar)));
+                        MojangProvider.remapJar(
+                            srgJar,
+                            output,
+                            mappings.srgToMcp.namedToObfuscated(ClassHierarchy.fromJar(srgJar)));
+                    } finally {
+                        Files.deleteIfExists(srgJar.toPath());
+                    }
+                }
+            });
+            compileClasspath.add(compileJar);
+            compileClasspath.addAll(official.libraries);
+            stages.add(new MappedSourceProvider.Stage(
+                "mcp-to-forge-srg", compileJar, mappings.srgToMcp.inverted()));
+        }
 
         Map<String, Object> report = new LinkedHashMap<String, Object>();
         report.put("provider", "forge");
-        report.put("sourceNamespace", "mcp");
+        report.put("sourceNamespace", profile.sourceNamespace);
         report.put("minecraftVersion", version);
         report.put("side", side);
         report.put("loaderVersion", loaderVersion);
         report.put("runtimeNamespace", runtimeNamespace);
-        report.put("identityProof", "authoritative-forge-version-loader-and-srg-runtime");
-        report.put("mappingPipeline", "mcp->forge-srg");
+        report.put("identityProof", authoritativeVersion
+            && !loaderBoundRuntime ? "authoritative-forge-version-loader-and-srg-runtime"
+            : "exact-forge-loader-profile-and-srg-runtime");
+        report.put("minecraftVersionConfidence", versionConfidence);
+        report.put("mappingPipeline", profile.sourceNamespace + "->" + profile.runtimeNamespace);
         report.put("mappingFormat", profile.mappingFormat);
         report.put("mappingVersion", profile.mappingVersion);
         report.put("manifestSha256", official.manifest.sha256);
@@ -149,11 +172,13 @@ final class ForgeProvider {
         report.put("srgClasses", Integer.valueOf(mappings.officialToSrg.classCount()));
         report.put("srgFields", Integer.valueOf(mappings.officialToSrg.fieldCount()));
         report.put("srgMethods", Integer.valueOf(mappings.officialToSrg.methodCount()));
-        report.put("mcpFields", Integer.valueOf(mappings.srgToMcp.fieldCount()));
-        report.put("mcpMethods", Integer.valueOf(mappings.srgToMcp.methodCount()));
+        if (mappings.srgToMcp != null) {
+            report.put("mcpFields", Integer.valueOf(mappings.srgToMcp.fieldCount()));
+            report.put("mcpMethods", Integer.valueOf(mappings.srgToMcp.methodCount()));
+        }
         report.put("compileInput", "verified-mojang-distribution-unpatched");
-        report.put("compileJar", mcpGameJar.getCanonicalPath());
-        report.put("compileJarSha256", ArtifactCache.sha256(mcpGameJar));
+        report.put("compileJar", compileJar.getCanonicalPath());
+        report.put("compileJarSha256", ArtifactCache.sha256(compileJar));
         report.put("libraryCount", Integer.valueOf(official.libraries.size()));
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
     }
@@ -161,6 +186,7 @@ final class ForgeProvider {
     private static MappingSet mappings(
         Profile profile,
         ArtifactCache.Resolved forgeArtifact,
+        Map<String, String> targetClassOverrides,
         ArtifactCache cache,
         boolean offline,
         boolean refresh) throws Exception {
@@ -178,7 +204,8 @@ final class ForgeProvider {
                 "Forge " + profile.version + " universal");
             srgText = MappingArtifacts.decompressLzma(
                 compressed, "Forge " + profile.version + " deobfuscation table");
-        } else if ("tsrg-v1".equals(profile.mappingFormat)) {
+        } else if ("tsrg-v1".equals(profile.mappingFormat)
+            || "tsrg-v2-official".equals(profile.mappingFormat)) {
             Map<String, Object> userdevConfig = Json.decodeObject(MappingArtifacts.readText(
                 forgeArtifact.file, "config.json", "Forge " + profile.version + " userdev3"));
             if (!profile.configCoordinate.equals(string(userdevConfig.get("mcp")))) {
@@ -196,30 +223,42 @@ final class ForgeProvider {
             throw new AssertionError("unknown Forge mapping format " + profile.mappingFormat);
         }
 
-        String methodsCsv;
-        String fieldsCsv;
-        if (profile.namesCoordinate == null) {
-            methodsCsv = MappingArtifacts.readText(
-                forgeArtifact.file, "conf/methods.csv", "Forge " + profile.version + " userdev");
-            fieldsCsv = MappingArtifacts.readText(
-                forgeArtifact.file, "conf/fields.csv", "Forge " + profile.version + " userdev");
+        NameMappings officialToSrg;
+        if ("tsrg-v1".equals(profile.mappingFormat)) {
+            officialToSrg = NameMappings.parseTsrg(srgText);
+        } else if ("tsrg-v2-official".equals(profile.mappingFormat)) {
+            if (targetClassOverrides == null || targetClassOverrides.isEmpty()) {
+                throw new IOException("Forge " + profile.version + " TSRG2 requires Mojmap classes");
+            }
+            officialToSrg = NameMappings.parseTsrg2(srgText, targetClassOverrides);
         } else {
-            namesArtifact = fetchMcp(
-                cache, "mcp_stable", profile.namesCoordinate, profile.namesSha1,
-                offline, refresh);
-            methodsCsv = MappingArtifacts.readText(
-                namesArtifact.file, "methods.csv", "Forge " + profile.version + " MCP names");
-            fieldsCsv = MappingArtifacts.readText(
-                namesArtifact.file, "fields.csv", "Forge " + profile.version + " MCP names");
-            report.put("mcpNamesCoordinate", profile.namesCoordinate);
-            report.put("mcpNamesSha256", namesArtifact.sha256);
+            officialToSrg = NameMappings.parseSrg(srgText);
         }
 
-        NameMappings officialToSrg = "tsrg-v1".equals(profile.mappingFormat)
-            ? NameMappings.parseTsrg(srgText) : NameMappings.parseSrg(srgText);
-        NameMappings srgToMcp = officialToSrg.targetRenameOverlay(
-            parseNameCsv(methodsCsv, "methods.csv"),
-            parseNameCsv(fieldsCsv, "fields.csv"));
+        NameMappings srgToMcp = null;
+        if ("mcp".equals(profile.sourceNamespace)) {
+            String methodsCsv;
+            String fieldsCsv;
+            if (profile.namesCoordinate == null) {
+                methodsCsv = MappingArtifacts.readText(
+                    forgeArtifact.file, "conf/methods.csv", "Forge " + profile.version + " userdev");
+                fieldsCsv = MappingArtifacts.readText(
+                    forgeArtifact.file, "conf/fields.csv", "Forge " + profile.version + " userdev");
+            } else {
+                namesArtifact = fetchMcp(
+                    cache, profile.namesArtifact, profile.namesCoordinate, profile.namesSha1,
+                    offline, refresh);
+                methodsCsv = MappingArtifacts.readText(
+                    namesArtifact.file, "methods.csv", "Forge " + profile.version + " MCP names");
+                fieldsCsv = MappingArtifacts.readText(
+                    namesArtifact.file, "fields.csv", "Forge " + profile.version + " MCP names");
+                report.put("mcpNamesCoordinate", profile.namesCoordinate);
+                report.put("mcpNamesSha256", namesArtifact.sha256);
+            }
+            srgToMcp = officialToSrg.targetRenameOverlay(
+                parseNameCsv(methodsCsv, "methods.csv"),
+                parseNameCsv(fieldsCsv, "fields.csv"));
+        }
         String inputKey = forgeArtifact.sha256
             + (configArtifact == null ? "" : '\n' + configArtifact.sha256)
             + (namesArtifact == null ? "" : '\n' + namesArtifact.sha256);
@@ -255,24 +294,57 @@ final class ForgeProvider {
     private static Map<String, Profile> profiles() {
         Map<String, Profile> profiles = new LinkedHashMap<String, Profile>();
         add(profiles, new Profile(
-            "1.7.10", "10.13.4.1614", "stable-12", "classic-srg",
+            "1.7.10", "10.13.4.1614", "mcp", "forge-srg",
+            "stable-12", "classic-srg",
             "1.7.10-10.13.4.1614-1.7.10", "userdev",
             "5670a6438e76598e1d6e4e190982d80a0d626a7c",
-            null, null, null, null));
+            null, null, null, null, null));
         add(profiles, new Profile(
-            "1.8.9", "11.15.1.2318", "stable-22", "lzma-srg",
+            "1.8.9", "11.15.1.2318", "mcp", "forge-srg",
+            "stable-22", "lzma-srg",
             "1.8.9-11.15.1.2318-1.8.9", "universal",
             "beda619c465af293e63952dd573c137c17c0a4cd",
+            "mcp_stable",
             "de.oceanlabs.mcp:mcp_stable:22-1.8.9",
             "a0ac11737e5e8100f91c65b66da02b1fbbf08809", null, null));
         add(profiles, new Profile(
-            "1.12.2", "14.23.5.2859", "stable-39", "tsrg-v1",
+            "1.12.2", "14.23.5.2859", "mcp", "forge-srg",
+            "stable-39", "tsrg-v1",
             "1.12.2-14.23.5.2859", "userdev3",
             "0b9554199c66d6d109383ac917ed022392a76cdf",
+            "mcp_stable",
             "de.oceanlabs.mcp:mcp_stable:39-1.12",
             "eead02d7aea31dcd0e2080cac702720a0b979a6e",
             "de.oceanlabs.mcp:mcp_config:1.12.2-20200226.224830@zip",
             "72e1b936f56e0dd394c64caf9c86af01f64dc979"));
+        add(profiles, new Profile(
+            "1.13.2", "25.0.223", "mcp", "forge-srg",
+            "stable-47", "tsrg-v1",
+            "1.13.2-25.0.223", "userdev",
+            "debc0ea089303392fdb629e27f5876a899612253",
+            "mcp_stable",
+            "de.oceanlabs.mcp:mcp_stable:47-1.13.2",
+            "4bd078817fec520328d05efd42d77cd0f48c90e0",
+            "de.oceanlabs.mcp:mcp_config:1.13.2-20190213.203750@zip",
+            "b2e3d59e19521e1040e11d97db22d41bb9065a38"));
+        add(profiles, new Profile(
+            "1.16.5", "36.2.42", "mcp", "forge-srg",
+            "snapshot-20210309", "tsrg-v1",
+            "1.16.5-36.2.42", "userdev",
+            "9d5c2141274d4396a9eccda74f78d45842d1cbfd",
+            "mcp_snapshot",
+            "de.oceanlabs.mcp:mcp_snapshot:20210309-1.16.5",
+            "f6273df8817a92d41cf417a1a5935c08e09035ec",
+            "de.oceanlabs.mcp:mcp_config:1.16.5-20210115.111550@zip",
+            "a81464c686be42933aacac7898f8c0d50edccf51"));
+        add(profiles, new Profile(
+            "1.20.1", "47.4.2", "mojmap", "forge-official-srg",
+            "official+20230612.114412", "tsrg-v2-official",
+            "1.20.1-47.4.2", "userdev",
+            "665a133c8a931dfb53eea959ccd66ac8f3d43757",
+            null, null, null,
+            "de.oceanlabs.mcp:mcp_config:1.20.1-20230612.114412@zip",
+            "c7d29380ddb38becad7c0819b5b325e43bca23f0"));
         return profiles;
     }
 
@@ -362,11 +434,14 @@ final class ForgeProvider {
     private static final class Profile {
         final String version;
         final String loaderVersion;
+        final String sourceNamespace;
+        final String runtimeNamespace;
         final String mappingVersion;
         final String mappingFormat;
         final String forgeCoordinate;
         final String forgeClassifier;
         final String forgeSha1;
+        final String namesArtifact;
         final String namesCoordinate;
         final String namesSha1;
         final String configCoordinate;
@@ -375,22 +450,28 @@ final class ForgeProvider {
         Profile(
             String version,
             String loaderVersion,
+            String sourceNamespace,
+            String runtimeNamespace,
             String mappingVersion,
             String mappingFormat,
             String forgeCoordinate,
             String forgeClassifier,
             String forgeSha1,
+            String namesArtifact,
             String namesCoordinate,
             String namesSha1,
             String configCoordinate,
             String configSha1) {
             this.version = version;
             this.loaderVersion = loaderVersion;
+            this.sourceNamespace = sourceNamespace;
+            this.runtimeNamespace = runtimeNamespace;
             this.mappingVersion = mappingVersion;
             this.mappingFormat = mappingFormat;
             this.forgeCoordinate = forgeCoordinate;
             this.forgeClassifier = forgeClassifier;
             this.forgeSha1 = forgeSha1;
+            this.namesArtifact = namesArtifact;
             this.namesCoordinate = namesCoordinate;
             this.namesSha1 = namesSha1;
             this.configCoordinate = configCoordinate;
