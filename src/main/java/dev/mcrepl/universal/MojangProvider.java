@@ -108,6 +108,86 @@ final class MojangProvider {
         boolean verbose) throws Exception {
         String expectedNamespace = runtimeNamespace(version, side);
 
+        Distribution official = resolveDistribution(
+            version, side, cache, offline, refresh);
+        Map<String, Object> downloads = object(
+            official.versionJson.get("downloads"), "version downloads");
+        String downloadName = "client".equals(side) ? "client" : "server";
+        String mappingsName = downloadName + "_mappings";
+        ArtifactCache.Resolved distribution = official.distribution;
+        boolean identityMappings = "mojmap".equals(expectedNamespace);
+        ArtifactCache.Resolved mappingsArtifact = identityMappings ? null : download(
+            cache, downloadName + "-mappings/" + version,
+            object(downloads.get(mappingsName), downloadName + " mappings download"),
+            offline, refresh, ArtifactCache.MAX_METADATA_BYTES);
+
+        String gameHash = ArtifactCache.sha256(official.gameJar);
+        String identityProof = target == null
+            ? "official-artifacts-for-authoritative-loader-target"
+            : verifyTargetArtifact(target, version, side, distribution.sha256, gameHash);
+
+        NameMappings mappings = identityMappings
+            ? NameMappings.identity() : NameMappings.parseMojang(mappingsArtifact.file.toPath());
+        if (!identityMappings && (mappings.classCount() == 0 || mappings.methodCount() == 0)) {
+            throw new IOException("Mojang mappings contain no classes or methods for " + version);
+        }
+        File namedJar;
+        if (identityMappings) {
+            namedJar = official.gameJar;
+        } else {
+            String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
+                + gameHash + '\n' + mappingsArtifact.sha256;
+            namedJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
+                @Override
+                public void build(File output) throws Exception {
+                    if (verbose) {
+                        System.err.println("[mcrepl] generating Mojmap " + side
+                            + " compile JAR for " + version);
+                    }
+                    remapJar(official.gameJar, output,
+                        mappings.obfuscatedToNamed(ClassHierarchy.fromJar(official.gameJar)));
+                }
+            });
+        }
+        validateJar(namedJar);
+
+        List<File> compileClasspath = new ArrayList<File>();
+        compileClasspath.add(namedJar);
+        compileClasspath.addAll(official.libraries);
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("provider", "mojang");
+        report.put("minecraftVersion", version);
+        report.put("side", side);
+        report.put("sourceNamespace", "mojmap");
+        report.put("runtimeNamespace", expectedNamespace);
+        report.put("identityProof", identityProof);
+        report.put("manifestSha256", official.manifest.sha256);
+        report.put("versionMetadataSha256", official.versionMetadata.sha256);
+        report.put("distributionArtifactSha256", distribution.sha256);
+        if ("dedicated-server".equals(side)) report.put("outerServerSha256", distribution.sha256);
+        report.put("gameJarSha256", gameHash);
+        report.put("mappingFormat", identityMappings ? "identity" : "mojang-proguard");
+        if (mappingsArtifact != null) report.put("mappingsSha256", mappingsArtifact.sha256);
+        report.put("mappingClasses", Integer.valueOf(mappings.classCount()));
+        report.put("mappingFields", Integer.valueOf(mappings.fieldCount()));
+        report.put("mappingMethods", Integer.valueOf(mappings.methodCount()));
+        report.put("compileJar", namedJar.getCanonicalPath());
+        report.put("compileJarSha256", ArtifactCache.sha256(namedJar));
+        report.put("libraryCount", Integer.valueOf(official.libraries.size()));
+        return new Resolution(version, side, official.gameJar, namedJar,
+            compileClasspath, mappings, report);
+    }
+
+    /** Resolves an exact side-correct Mojang distribution without assuming published name mappings. */
+    static Distribution resolveDistribution(
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh) throws Exception {
+        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
+            throw new IllegalArgumentException("unsupported official distribution side: " + side);
+        }
         ArtifactCache.Resolved manifest = cache.fetch(
             "mojang", "version-manifest-v2", VERSION_MANIFEST, null, null,
             ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
@@ -120,15 +200,9 @@ final class MojangProvider {
         Map<String, Object> versionJson = readJson(versionMetadata.file);
         Map<String, Object> downloads = object(versionJson.get("downloads"), "version downloads");
         String downloadName = "client".equals(side) ? "client" : "server";
-        String mappingsName = downloadName + "_mappings";
         ArtifactCache.Resolved distribution = download(cache, downloadName + '/' + version,
             object(downloads.get(downloadName), downloadName + " download"), offline, refresh,
             ArtifactCache.MAX_ARTIFACT_BYTES);
-        boolean identityMappings = "mojmap".equals(expectedNamespace);
-        ArtifactCache.Resolved mappingsArtifact = identityMappings ? null : download(
-            cache, downloadName + "-mappings/" + version,
-            object(downloads.get(mappingsName), downloadName + " mappings download"),
-            offline, refresh, ArtifactCache.MAX_METADATA_BYTES);
 
         GameArtifacts artifacts;
         if ("client".equals(side)) {
@@ -138,61 +212,9 @@ final class MojangProvider {
         } else {
             artifacts = extractServer(cache, distribution.file);
         }
-        String gameHash = ArtifactCache.sha256(artifacts.gameJar);
-        String identityProof = target == null
-            ? "official-artifacts-for-authoritative-loader-target"
-            : verifyTargetArtifact(target, version, side, distribution.sha256, gameHash);
-
-        NameMappings mappings = identityMappings
-            ? NameMappings.identity() : NameMappings.parseMojang(mappingsArtifact.file.toPath());
-        if (!identityMappings && (mappings.classCount() == 0 || mappings.methodCount() == 0)) {
-            throw new IOException("Mojang mappings contain no classes or methods for " + version);
-        }
-        File namedJar;
-        if (identityMappings) {
-            namedJar = artifacts.gameJar;
-        } else {
-            String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
-                + gameHash + '\n' + mappingsArtifact.sha256;
-            namedJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
-                @Override
-                public void build(File output) throws Exception {
-                    if (verbose) {
-                        System.err.println("[mcrepl] generating Mojmap " + side
-                            + " compile JAR for " + version);
-                    }
-                    remapJar(artifacts.gameJar, output,
-                        mappings.obfuscatedToNamed(ClassHierarchy.fromJar(artifacts.gameJar)));
-                }
-            });
-        }
-        validateJar(namedJar);
-
-        List<File> compileClasspath = new ArrayList<File>();
-        compileClasspath.add(namedJar);
-        compileClasspath.addAll(artifacts.libraries);
-        Map<String, Object> report = new LinkedHashMap<String, Object>();
-        report.put("provider", "mojang");
-        report.put("minecraftVersion", version);
-        report.put("side", side);
-        report.put("sourceNamespace", "mojmap");
-        report.put("runtimeNamespace", expectedNamespace);
-        report.put("identityProof", identityProof);
-        report.put("manifestSha256", manifest.sha256);
-        report.put("versionMetadataSha256", versionMetadata.sha256);
-        report.put("distributionArtifactSha256", distribution.sha256);
-        if ("dedicated-server".equals(side)) report.put("outerServerSha256", distribution.sha256);
-        report.put("gameJarSha256", gameHash);
-        report.put("mappingFormat", identityMappings ? "identity" : "mojang-proguard");
-        if (mappingsArtifact != null) report.put("mappingsSha256", mappingsArtifact.sha256);
-        report.put("mappingClasses", Integer.valueOf(mappings.classCount()));
-        report.put("mappingFields", Integer.valueOf(mappings.fieldCount()));
-        report.put("mappingMethods", Integer.valueOf(mappings.methodCount()));
-        report.put("compileJar", namedJar.getCanonicalPath());
-        report.put("compileJarSha256", ArtifactCache.sha256(namedJar));
-        report.put("libraryCount", Integer.valueOf(artifacts.libraries.size()));
-        return new Resolution(version, side, artifacts.gameJar, namedJar,
-            compileClasspath, mappings, report);
+        return new Distribution(
+            version, side, artifacts.gameJar, artifacts.libraries,
+            manifest, versionMetadata, distribution, versionJson);
     }
 
     private static ArtifactCache.Resolved download(
@@ -501,6 +523,36 @@ final class MojangProvider {
             this.compileClasspath = Collections.unmodifiableList(new ArrayList<File>(compileClasspath));
             this.mappings = mappings;
             this.report = report;
+        }
+    }
+
+    static final class Distribution {
+        final String version;
+        final String side;
+        final File gameJar;
+        final List<File> libraries;
+        final ArtifactCache.Resolved manifest;
+        final ArtifactCache.Resolved versionMetadata;
+        final ArtifactCache.Resolved distribution;
+        final Map<String, Object> versionJson;
+
+        Distribution(
+            String version,
+            String side,
+            File gameJar,
+            List<File> libraries,
+            ArtifactCache.Resolved manifest,
+            ArtifactCache.Resolved versionMetadata,
+            ArtifactCache.Resolved distribution,
+            Map<String, Object> versionJson) {
+            this.version = version;
+            this.side = side;
+            this.gameJar = gameJar;
+            this.libraries = Collections.unmodifiableList(new ArrayList<File>(libraries));
+            this.manifest = manifest;
+            this.versionMetadata = versionMetadata;
+            this.distribution = distribution;
+            this.versionJson = versionJson;
         }
     }
 

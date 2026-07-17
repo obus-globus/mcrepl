@@ -38,11 +38,15 @@ final class MappingArtifacts {
     }
 
     static String readTiny(File artifact, String provider) throws Exception {
+        return readText(artifact, "mappings/mappings.tiny", provider);
+    }
+
+    static String readText(File artifact, String entryName, String provider) throws Exception {
         ZipFile zip = new ZipFile(artifact);
         try {
-            ZipEntry entry = zip.getEntry("mappings/mappings.tiny");
+            ZipEntry entry = zip.getEntry(entryName);
             if (entry == null || entry.isDirectory()) {
-                throw new IOException(provider + " mapping artifact has no mappings/mappings.tiny");
+                throw new IOException(provider + " artifact has no " + entryName);
             }
             InputStream input = zip.getInputStream(entry);
             try {
@@ -51,7 +55,7 @@ final class MappingArtifacts {
                 int read;
                 while ((read = input.read(buffer)) >= 0) {
                     if ((long) output.size() > ArtifactCache.MAX_METADATA_BYTES - read) {
-                        throw new IOException(provider + " mapping exceeds metadata size limit");
+                        throw new IOException(provider + " entry exceeds metadata size limit: " + entryName);
                     }
                     output.write(buffer, 0, read);
                 }

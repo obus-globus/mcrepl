@@ -296,6 +296,16 @@ tasks.register<JavaExec>("verifyLegacyFabricProvider") {
     args(layout.buildDirectory.dir("test-legacy-fabric-validation-cache").get().asFile.absolutePath)
 }
 
+tasks.register<JavaExec>("verifyForgeProvider") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Opt-in live proof of the exact Forge 1.7.10 MCP/SRG pipeline and cache reuse."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.ForgeProviderFixture")
+    args(project.findProperty("mcreplTestCache")?.toString()
+        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
+}
+
 tasks.register<JavaExec>("verifyArtifactCache") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"

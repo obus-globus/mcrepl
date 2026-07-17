@@ -102,6 +102,29 @@ public final class NameMappingsFixture {
             .namedToObfuscated(null).map("net/minecraft/FriendlyChild")), "Tiny v2 inverse class");
         check("method_2".equals(namedToIntermediary.namedToObfuscated(null).mapMethodName(
             "net/minecraft/FriendlyChild", "touch", "()V")), "Tiny v2 inverse method");
+
+        NameMappings srg = NameMappings.parseSrg(
+            "PK: . net/minecraft/src\n"
+                + "CL: a net/minecraft/Example\n"
+                + "FD: a/b net/minecraft/Example/field_1\n"
+                + "MD: a/c (D)I net/minecraft/Example/func_1 (D)I\n");
+        check("net/minecraft/Example".equals(
+            srg.namedToObfuscated(null).map("a")), "SRG class");
+        check("field_1".equals(srg.namedToObfuscated(null).mapFieldName("a", "b", "I")),
+            "descriptorless SRG field");
+        check("func_1".equals(srg.namedToObfuscated(null).mapMethodName("a", "c", "(D)I")),
+            "SRG method");
+        Map<String, String> mcpMethods = new LinkedHashMap<String, String>();
+        mcpMethods.put("func_1", "floor_double");
+        Map<String, String> mcpFields = new LinkedHashMap<String, String>();
+        mcpFields.put("field_1", "count");
+        NameMappings mcp = srg.targetRenameOverlay(mcpMethods, mcpFields);
+        check("floor_double".equals(mcp.namedToObfuscated(null).mapMethodName(
+            "net/minecraft/Example", "func_1", "(D)I")), "SRG to MCP method");
+        check("func_1".equals(mcp.inverted().namedToObfuscated(null).mapMethodName(
+            "net/minecraft/Example", "floor_double", "(D)I")), "MCP to SRG method");
+        check("field_1".equals(mcp.inverted().namedToObfuscated(null).mapFieldName(
+            "net/minecraft/Example", "count", "I")), "MCP to descriptorless SRG field");
         System.out.println("name mappings fixture passed");
     }
 

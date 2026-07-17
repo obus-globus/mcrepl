@@ -41,7 +41,8 @@ final class SourceCommand {
         List<File> compileClasspath = new ArrayList<File>();
         if ("runtime".equals(options.sourceNamespace)) {
             compileClasspath.addAll(options.classpath);
-        } else if ("mojmap".equals(options.sourceNamespace) || "yarn".equals(options.sourceNamespace)) {
+        } else if ("mojmap".equals(options.sourceNamespace) || "yarn".equals(options.sourceNamespace)
+            || "mcp".equals(options.sourceNamespace)) {
             ArtifactCache cache = new ArtifactCache(
                 options.cache == null ? ArtifactCache.defaultRoot() : options.cache);
             mapping = MappedSourceProvider.resolve(
@@ -52,7 +53,7 @@ final class SourceCommand {
         } else {
             throw new IllegalArgumentException(
                 "source namespace " + options.sourceNamespace
-                    + " is not implemented yet; use runtime, mojmap, or yarn");
+                    + " is not implemented yet; use runtime, mojmap, yarn, or mcp");
         }
 
         Path temporary = Files.createTempDirectory("mcrepl-prepare-");

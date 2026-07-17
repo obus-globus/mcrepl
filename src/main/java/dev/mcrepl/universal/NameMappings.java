@@ -260,6 +260,88 @@ final class NameMappings {
             classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
     }
 
+    /** Parses classic SRG source-to-target class/member mappings. */
+    static NameMappings parseSrg(String text) {
+        Map<String, String> classes = new LinkedHashMap<String, String>();
+        List<SrgMember> members = new ArrayList<SrgMember>();
+        String[] lines = text.split("\\r?\\n");
+        for (int lineNumber = 0; lineNumber < lines.length; lineNumber++) {
+            String line = lines[lineNumber].trim();
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("PK:")) continue;
+            String[] columns = line.split("\\s+");
+            if ("CL:".equals(columns[0]) && columns.length == 3) {
+                putUnique(classes,
+                    requireSrg(columns[1], lineNumber, "class source"),
+                    requireSrg(columns[2], lineNumber, "class target"),
+                    "class");
+            } else if ("FD:".equals(columns[0]) && columns.length == 3) {
+                members.add(SrgMember.field(
+                    memberPath(columns[1], lineNumber, "field source"),
+                    memberPath(columns[2], lineNumber, "field target")));
+            } else if ("MD:".equals(columns[0]) && columns.length == 5) {
+                members.add(SrgMember.method(
+                    memberPath(columns[1], lineNumber, "method source"),
+                    requireSrg(columns[2], lineNumber, "method source descriptor"),
+                    memberPath(columns[3], lineNumber, "method target"),
+                    requireSrg(columns[4], lineNumber, "method target descriptor")));
+            } else {
+                throw bad(lineNumber, "invalid SRG entry");
+            }
+        }
+
+        Map<String, String> inverseClasses = invert(classes, "class");
+        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        for (SrgMember member : members) {
+            MemberKey source = new MemberKey(
+                member.source.owner, member.source.name, member.sourceDescriptor);
+            MemberKey target = new MemberKey(
+                member.target.owner, member.target.name, member.targetDescriptor);
+            if (member.method) {
+                putUnique(forwardMethods, source, member.target.name, "method");
+                putUnique(inverseMethods, target, member.source.name, "method");
+            } else {
+                putUnique(forwardFields, source, member.target.name, "field");
+                putUnique(inverseFields, target, member.source.name, "field");
+            }
+        }
+        return new NameMappings(
+            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+    }
+
+    /** Builds a target-namespace-to-friendly overlay from globally named MCP CSV entries. */
+    NameMappings targetRenameOverlay(
+        Map<String, String> methodNames,
+        Map<String, String> fieldNames) {
+        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
+        for (MemberKey runtime : obfuscatedToNamedFields.keySet()) {
+            String friendly = fieldNames.get(runtime.name);
+            if (friendly == null || friendly.equals(runtime.name)) continue;
+            putUnique(forwardFields, runtime, friendly, "field");
+            putUnique(inverseFields,
+                new MemberKey(runtime.owner, friendly, runtime.descriptor), runtime.name, "field");
+        }
+        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
+        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        for (MemberKey runtime : obfuscatedToNamedMethods.keySet()) {
+            String friendly = methodNames.get(runtime.name);
+            if (friendly == null || friendly.equals(runtime.name)) continue;
+            putUnique(forwardMethods, runtime, friendly, "method");
+            putUnique(inverseMethods,
+                new MemberKey(runtime.owner, friendly, runtime.descriptor), runtime.name, "method");
+        }
+        return new NameMappings(
+            new LinkedHashMap<String, String>(),
+            new LinkedHashMap<String, String>(),
+            forwardFields,
+            inverseFields,
+            forwardMethods,
+            inverseMethods);
+    }
+
     NameMappings inverted() {
         return new NameMappings(
             obfuscatedToNamedClasses,
@@ -344,6 +426,20 @@ final class NameMappings {
         return value;
     }
 
+    private static String requireSrg(String value, int lineNumber, String label) {
+        if (value == null || value.isEmpty()) throw bad(lineNumber, "empty " + label);
+        return value;
+    }
+
+    private static MemberPath memberPath(String value, int lineNumber, String label) {
+        requireSrg(value, lineNumber, label);
+        int slash = value.lastIndexOf('/');
+        if (slash <= 0 || slash == value.length() - 1) {
+            throw bad(lineNumber, "invalid " + label);
+        }
+        return new MemberPath(value.substring(0, slash), value.substring(slash + 1));
+    }
+
     private static int namespaceIndex(String[] header, String namespace) {
         for (int column = 3; column < header.length; column++) {
             if (namespace.equals(header[column])) return column - 3;
@@ -411,6 +507,7 @@ final class NameMappings {
         @Override
         public String mapFieldName(String owner, String name, String descriptor) {
             String mapped = inherited(fields, owner, name, descriptor);
+            if (mapped == null) mapped = inheritedUnique(uniqueFields, owner, name);
             return mapped == null ? name : mapped;
         }
 
@@ -699,6 +796,49 @@ final class NameMappings {
             this.descriptor = descriptor;
             this.sourceName = sourceName;
             this.targetName = targetName;
+        }
+    }
+
+    private static final class MemberPath {
+        final String owner;
+        final String name;
+
+        MemberPath(String owner, String name) {
+            this.owner = owner;
+            this.name = name;
+        }
+    }
+
+    private static final class SrgMember {
+        final boolean method;
+        final MemberPath source;
+        final String sourceDescriptor;
+        final MemberPath target;
+        final String targetDescriptor;
+
+        private SrgMember(
+            boolean method,
+            MemberPath source,
+            String sourceDescriptor,
+            MemberPath target,
+            String targetDescriptor) {
+            this.method = method;
+            this.source = source;
+            this.sourceDescriptor = sourceDescriptor;
+            this.target = target;
+            this.targetDescriptor = targetDescriptor;
+        }
+
+        static SrgMember field(MemberPath source, MemberPath target) {
+            return new SrgMember(false, source, "", target, "");
+        }
+
+        static SrgMember method(
+            MemberPath source,
+            String sourceDescriptor,
+            MemberPath target,
+            String targetDescriptor) {
+            return new SrgMember(true, source, sourceDescriptor, target, targetDescriptor);
         }
     }
 
