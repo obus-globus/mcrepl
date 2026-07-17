@@ -125,7 +125,7 @@ public final class Control implements DynamicMBean {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("ok", Boolean.TRUE);
         result.put("version", Bootstrap.VERSION);
-        result.put("protocol", Integer.valueOf(1));
+        result.put("protocol", Integer.valueOf(Bootstrap.PROTOCOL));
         result.put("pid", ProcessIds.current());
         result.put("rendezvous", rendezvous);
         result.put("activationModes", activationModes());

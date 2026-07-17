@@ -244,6 +244,14 @@ tasks.register<JavaExec>("verifyInjectorUiDiscovery") {
     mainClass.set("dev.mcrepl.universal.InjectorUiDiscoveryFixture")
 }
 
+tasks.register<JavaExec>("verifySourcePreparation") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.SourcePreparationFixture")
+    args(layout.projectDirectory.file("src/testSnippet/java/spike/RuntimeSourceSnippet.java").asFile.absolutePath)
+}
+
 tasks.register<JavaExec>("verifyExplicitDiscovery") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -262,6 +270,6 @@ tasks.register("prepareMcRepl") {
     dependsOn(universalJar, tasks.named("compileTestTargetJava"), tasks.named("compileTestSnippetJava"),
         verifyUniversalJar, tasks.named("verifyGateDTransform"), tasks.named("verifyHookCatalog"),
         tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyExplicitDiscovery"),
-        tasks.named("verifyAttachBackends"))
+        tasks.named("verifyAttachBackends"), tasks.named("verifySourcePreparation"))
     group = "verification"
 }

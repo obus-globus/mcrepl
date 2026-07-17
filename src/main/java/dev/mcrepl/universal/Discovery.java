@@ -58,7 +58,7 @@ final class Discovery {
         values.setProperty("host", "127.0.0.1");
         values.setProperty("port", Integer.toString(port));
         values.setProperty("token", token);
-        values.setProperty("protocol", "1");
+        values.setProperty("protocol", Integer.toString(Bootstrap.PROTOCOL));
         values.setProperty("version", Bootstrap.VERSION);
         values.setProperty("modes", join(control.activationModes()));
 

@@ -60,6 +60,7 @@ $script:jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $targetClasses = Join-Path $projectRoot 'build\classes\java\testTarget'
 $snippetClass = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\HelloSnippet.class'
 $blockingSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\BlockingSnippet.class'
+$sourceSnippet = Join-Path $projectRoot 'src\testSnippet\java\spike\RuntimeSourceSnippet.java'
 New-Item -ItemType Directory -Force -Path $results | Out-Null
 
 $dynamic = $null
@@ -85,6 +86,30 @@ try {
         'spike.HelloSnippet')) | ConvertFrom-Json
     if (-not $exec.ok -or $exec.result -notlike 'hello-from-submitted-bytecode*') {
         throw "Unexpected dynamic execution result: $($exec | ConvertTo-Json -Compress)"
+    }
+    $sourceOutput = Invoke-Cli @('run', [string]$dynamic.Id, $sourceSnippet,
+        '--source-namespace=runtime')
+    $sourceExec = (($sourceOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
+    if (-not $sourceExec.ok -or
+        $sourceExec.result -ne 'runtime-source+sibling+nested;mode=async' -or
+        [int]$sourceExec.classCount -ne 3) {
+        throw "Unexpected source execution result: $sourceOutput"
+    }
+    $preparedArchive = Join-Path $results 'runtime-source-prepared.jar'
+    Remove-Item -LiteralPath $preparedArchive -Force -ErrorAction SilentlyContinue
+    $prepareOutput = Invoke-Cli @('prepare', [string]$dynamic.Id, $sourceSnippet,
+        '--source-namespace=runtime', "--out=$preparedArchive")
+    $prepared = (($prepareOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
+    if (-not $prepared.ok -or [int]$prepared.classCount -ne 3 -or
+        -not (Test-Path -LiteralPath $preparedArchive -PathType Leaf)) {
+        throw "Unexpected prepare result: $prepareOutput"
+    }
+    $preparedExec = (Invoke-Cli @('exec', [string]$dynamic.Id, $preparedArchive,
+        'spike.RuntimeSourceSnippet')) | ConvertFrom-Json
+    if (-not $preparedExec.ok -or
+        $preparedExec.result -ne 'runtime-source+sibling+nested;mode=async' -or
+        [int]$preparedExec.classCount -ne 3) {
+        throw "Prepared archive execution failed: $($preparedExec | ConvertTo-Json -Compress)"
     }
     foreach ($index in 1..2) {
         $blockingOut = Join-Path $results "blocking-$index.out.log"

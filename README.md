@@ -31,6 +31,20 @@ java -jar mcrepl.jar exec-server <pid> <class-file> <binary-name> [method]
 java -jar mcrepl.jar stop <pid>
 ```
 
+The promoted CLI can also compile and submit a Java source file, including its sibling and nested
+classes:
+
+```text
+java -jar mcrepl.jar run <pid> Example.java --source-namespace=runtime --mode=server-main
+java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out=example-classes.jar
+```
+
+This first preparation tranche is deliberately explicit: source must use the target's runtime
+namespace and game/mod dependencies must be supplied with `--classpath=<paths>`. Source compilation
+requires a JDK or `--javac=<path>`; attachment and raw-class execution remain JRE-capable. Automatic
+version identity, Mojmap/Yarn/MCP resolution, and friendly-to-runtime remapping follow the reviewed
+[`MAPPED_SOURCE_CLI_SPEC.md`](MAPPED_SOURCE_CLI_SPEC.md).
+
 The injector does not require a JDK. It uses the JDK Attach API reflectively when available and
 appropriate, otherwise it extracts the current platform's bundled, checksum-pinned jattach 2.2
 binary. This supports plain JRE launchers and cross-Java attachment without relaunching through the

@@ -54,19 +54,23 @@ public final class Main {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
             String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method);
-            System.out.println(request(arguments[1], "POST", path, classBytes));
+            System.out.println(executionRequest(arguments[1], path, classBytes));
         } else if ("exec-server".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
             String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method)
                 + "&mode=server-main";
-            System.out.println(request(arguments[1], "POST", path, classBytes));
+            System.out.println(executionRequest(arguments[1], path, classBytes));
         } else if ("exec-client".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
             String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method)
                 + "&mode=client-main";
-            System.out.println(request(arguments[1], "POST", path, classBytes));
+            System.out.println(executionRequest(arguments[1], path, classBytes));
+        } else if ("run".equals(command) && arguments.length >= 3) {
+            SourceCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), true);
+        } else if ("prepare".equals(command) && arguments.length >= 3) {
+            SourceCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), false);
         } else if ("stop".equals(command) && arguments.length == 2) {
             System.out.println(request(arguments[1], "POST", "/stop", new byte[0]));
         } else {
@@ -130,7 +134,16 @@ public final class Main {
         return info;
     }
 
-    private static String request(String pid, String method, String path, byte[] body) throws Exception {
+    static String request(String pid, String method, String path, byte[] body) throws Exception {
+        return request(pid, method, path, body, "application/octet-stream");
+    }
+
+    static String request(
+        String pid,
+        String method,
+        String path,
+        byte[] body,
+        String contentType) throws Exception {
         Properties discovery = awaitDiscovery(pid, 2_000L);
         int queryAt = path.indexOf('?');
         String requestPath = queryAt < 0 ? path : path.substring(0, queryAt);
@@ -150,6 +163,7 @@ public final class Main {
         connection.setRequestProperty("X-MCRepl-Token", discovery.getProperty("token"));
         if (body != null) {
             connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", contentType);
             connection.setFixedLengthStreamingMode(body.length);
             connection.getOutputStream().write(body);
         }
@@ -158,6 +172,17 @@ public final class Main {
         String response = new String(readAll(input), StandardCharsets.UTF_8);
         if (status >= 400) throw new IOException("HTTP " + status + ": " + response);
         return response;
+    }
+
+    private static String executionRequest(String pid, String path, byte[] bytes) throws Exception {
+        boolean archive = bytes.length >= 4
+            && bytes[0] == 0x50 && bytes[1] == 0x4b && bytes[2] == 0x03 && bytes[3] == 0x04;
+        return request(
+            pid,
+            "POST",
+            path,
+            bytes,
+            archive ? SubmissionArchive.CONTENT_TYPE : "application/octet-stream");
     }
 
     private static Properties awaitDiscovery(String pid, long timeoutMillis) throws Exception {
@@ -216,7 +241,7 @@ public final class Main {
         return output.toByteArray();
     }
 
-    private static String encode(String value) throws Exception {
+    static String encode(String value) throws Exception {
         return URLEncoder.encode(value, "UTF-8");
     }
 
@@ -235,9 +260,11 @@ public final class Main {
         System.out.println("  java -jar mcrepl.jar inspect");
         System.out.println("  java -jar mcrepl.jar attach <pid>");
         System.out.println("  java -jar mcrepl.jar info <pid>");
-        System.out.println("  java -jar mcrepl.jar exec <pid> <class-file> <binary-name> [method]");
-        System.out.println("  java -jar mcrepl.jar exec-server <pid> <class-file> <binary-name> [method]");
-        System.out.println("  java -jar mcrepl.jar exec-client <pid> <class-file> <binary-name> [method]");
+        System.out.println("  java -jar mcrepl.jar exec <pid> <class-or-archive> <binary-name> [method]");
+        System.out.println("  java -jar mcrepl.jar exec-server <pid> <class-or-archive> <binary-name> [method]");
+        System.out.println("  java -jar mcrepl.jar exec-client <pid> <class-or-archive> <binary-name> [method]");
+        System.out.println("  java -jar mcrepl.jar run <pid> <source.java> [--source-namespace=runtime] [options]");
+        System.out.println("  java -jar mcrepl.jar prepare <pid> <source.java> --out=<classes.jar> [options]");
         System.out.println("  java -jar mcrepl.jar stop <pid>");
     }
 }

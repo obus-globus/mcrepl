@@ -22,6 +22,7 @@ $script:jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $gameSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\GameVisibilitySnippet.class'
 $helloSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\HelloSnippet.class'
 $serverThreadSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\ServerThreadSnippet.class'
+$sourceSnippet = Join-Path $projectRoot 'src\testSnippet\java\spike\RuntimeSourceSnippet.java'
 
 if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
 if (-not (Test-Path -LiteralPath $Java -PathType Leaf)) { throw "Java executable not found: $Java" }
@@ -207,12 +208,21 @@ try {
     }
 
     $serverMain = $null
+    $sourceExecution = $null
     if ($isVanilla -or $ExpectServerMain) {
         $serverMain = (Invoke-Cli @('exec-server', [string]$process.Id, $serverThreadSnippet,
             'spike.ServerThreadSnippet')) | ConvertFrom-Json
         if (-not $serverMain.ok -or $serverMain.executionMode -ne 'server-main' -or
             $serverMain.result -notlike 'server-main;current=*;expected=*;same=true;mode=server-main') {
             throw "Server-main execution failed: $($serverMain | ConvertTo-Json -Compress)"
+        }
+        $sourceOutput = Invoke-Cli @('run', [string]$process.Id, $sourceSnippet,
+            '--source-namespace=runtime', '--mode=server-main')
+        $sourceExecution = (($sourceOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
+        if (-not $sourceExecution.ok -or
+            $sourceExecution.result -ne 'runtime-source+sibling+nested;mode=server-main' -or
+            [int]$sourceExecution.classCount -ne 3) {
+            throw "Source execution failed: $sourceOutput"
         }
     }
 
@@ -230,11 +240,13 @@ try {
         afterAttach = $after
         helloExecution = $hello
         serverMainExecution = $serverMain
+        sourceExecution = $sourceExecution
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $logs "last-$Activation.json") -Encoding UTF8
     Write-Host "PASS: $Profile activation=$Activation pid=$($process.Id)"
     Write-Host "game=$($game.result)"
     Write-Host "modes=$(@($after.activationModes) -join ',') instrumentation=$($after.instrumentation)"
     if ($null -ne $serverMain) { Write-Host "serverMain=$($serverMain.result)" }
+    if ($null -ne $sourceExecution) { Write-Host "source=$($sourceExecution.result)" }
     Write-Host "SHA-256: $sourceHash"
 
     $stopResult = (Invoke-Cli @('stop', [string]$process.Id)) | ConvertFrom-Json

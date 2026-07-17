@@ -27,8 +27,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 final class HttpExecutionService {
-    private static final int MAX_CLASS_BYTES = 2 * 1024 * 1024;
-
     private final Control control;
     private final AgentOptions options;
     private String token;
@@ -187,7 +185,22 @@ final class HttpExecutionService {
                     send(exchange, 400, map("ok", Boolean.FALSE, "error", "unsupported execution mode: " + executionMode));
                     return;
                 }
-                byte[] bytes = readBounded(exchange.getRequestBody(), MAX_CLASS_BYTES);
+                String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+                boolean archive = contentType != null
+                    && contentType.toLowerCase(java.util.Locale.ROOT)
+                        .startsWith(SubmissionArchive.CONTENT_TYPE);
+                int maximumRequest = archive
+                    ? SubmissionArchive.MAX_ARCHIVE_BYTES : SubmissionArchive.MAX_CLASS_BYTES;
+                byte[] bytes = readBounded(exchange.getRequestBody(), maximumRequest);
+                SubmissionArchive.Decoded submission = archive
+                    ? SubmissionArchive.decode(bytes, RuntimeDetector.javaFeature())
+                    : SubmissionArchive.single(className, bytes, RuntimeDetector.javaFeature());
+                if (!submission.classes.containsKey(className)) {
+                    send(exchange, 400, map(
+                        "ok", Boolean.FALSE,
+                        "error", "entry class is absent from submission: " + className));
+                    return;
+                }
                 ExecutorService currentExecution = executionExecutor;
                 if (currentExecution == null) {
                     send(exchange, 503, map("ok", Boolean.FALSE, "error", "execution service is stopping"));
@@ -196,7 +209,7 @@ final class HttpExecutionService {
                 Future<Map<String, Object>> submitted;
                 try {
                     submitted = currentExecution.submit(new ExecuteRequest(
-                        bytes, className, methodName, executionMode));
+                        submission, className, methodName, executionMode));
                 } catch (RejectedExecutionException saturated) {
                     send(exchange, 503, map("ok", Boolean.FALSE,
                         "error", "execution queue is full; existing snippets may be nonterminating"));
@@ -255,16 +268,16 @@ final class HttpExecutionService {
     }
 
     @SuppressWarnings("deprecation")
-    private Map<String, Object> execute(byte[] bytes, String className, String methodName, final String executionMode) {
+    private Map<String, Object> execute(
+        SubmissionArchive.Decoded submission,
+        String className,
+        String methodName,
+        final String executionMode) {
         long start = System.nanoTime();
         try {
-            int major = classMajor(bytes);
-            int maximum = RuntimeDetector.javaFeature() + 44;
-            if (major > maximum) {
-                throw new IllegalArgumentException("class major " + major + " exceeds this runtime maximum " + maximum);
-            }
-            SubmissionClassLoader loader = new SubmissionClassLoader(control.gameClassLoader());
-            final Class<?> snippet = loader.define(className, bytes);
+            SubmissionClassLoader loader = new SubmissionClassLoader(
+                control.gameClassLoader(), submission.classes);
+            final Class<?> snippet = loader.loadSubmitted(className);
             Method selectedMethod;
             boolean selectedMapMethod;
             try {
@@ -305,7 +318,8 @@ final class HttpExecutionService {
                 outcome = invocation.call();
             }
             Map<String, Object> response = map("ok", Boolean.TRUE, "result", String.valueOf(outcome.result));
-            response.put("classMajor", Integer.valueOf(major));
+            response.put("classMajor", Integer.valueOf(submission.maximumClassMajor));
+            response.put("classCount", Integer.valueOf(submission.classes.size()));
             response.put("executionMode", executionMode);
             response.put("threadName", outcome.threadName);
             response.put("threadId", Long.valueOf(outcome.threadId));
@@ -350,13 +364,17 @@ final class HttpExecutionService {
     }
 
     private final class ExecuteRequest implements Callable<Map<String, Object>> {
-        private final byte[] bytes;
+        private final SubmissionArchive.Decoded submission;
         private final String className;
         private final String methodName;
         private final String executionMode;
 
-        ExecuteRequest(byte[] bytes, String className, String methodName, String executionMode) {
-            this.bytes = bytes;
+        ExecuteRequest(
+            SubmissionArchive.Decoded submission,
+            String className,
+            String methodName,
+            String executionMode) {
+            this.submission = submission;
             this.className = className;
             this.methodName = methodName;
             this.executionMode = executionMode;
@@ -364,16 +382,8 @@ final class HttpExecutionService {
 
         @Override
         public Map<String, Object> call() {
-            return execute(bytes, className, methodName, executionMode);
+            return execute(submission, className, methodName, executionMode);
         }
-    }
-
-    private static int classMajor(byte[] bytes) {
-        if (bytes.length < 8 || bytes[0] != (byte) 0xca || bytes[1] != (byte) 0xfe
-            || bytes[2] != (byte) 0xba || bytes[3] != (byte) 0xbe) {
-            throw new IllegalArgumentException("request body is not a JVM class file");
-        }
-        return ((bytes[6] & 0xff) << 8) | (bytes[7] & 0xff);
     }
 
     private static byte[] readBounded(InputStream input, int maximum) throws IOException {
@@ -437,11 +447,35 @@ final class HttpExecutionService {
     }
 
     private static final class SubmissionClassLoader extends ClassLoader {
-        SubmissionClassLoader(ClassLoader parent) {
+        private final Map<String, byte[]> definitions;
+
+        SubmissionClassLoader(ClassLoader parent, Map<String, byte[]> definitions) {
             super(parent);
+            this.definitions = definitions;
         }
 
-        Class<?> define(String name, byte[] bytes) {
+        Class<?> loadSubmitted(String name) throws ClassNotFoundException {
+            if (!definitions.containsKey(name)) {
+                throw new ClassNotFoundException("entry class is absent from submission: " + name);
+            }
+            return loadClass(name);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null && definitions.containsKey(name)) loaded = findClass(name);
+                if (loaded == null) loaded = super.loadClass(name, false);
+                if (resolve) resolveClass(loaded);
+                return loaded;
+            }
+        }
+
+        @Override
+        protected Class<?> findClass(String name) throws ClassNotFoundException {
+            byte[] bytes = definitions.get(name);
+            if (bytes == null) throw new ClassNotFoundException(name);
             return defineClass(name, bytes, 0, bytes.length);
         }
     }
