@@ -96,14 +96,13 @@ val universalJar by tasks.registering(Jar::class) {
     manifest.from(tasks.jar.get().manifest)
     from(tasks.shadowJar.flatMap { it.archiveFile }.map { zipTree(it) }) {
         exclude("META-INF/MANIFEST.MF")
+        exclude("META-INF/mcrepl/licenses/**")
+        exclude("META-INF/mcrepl/jattach/LICENSE.txt")
+        exclude("META-INF/mcrepl/jattach/NOTICE.txt")
     }
     from(hookBridgeJar.flatMap { it.archiveFile }) {
         into("META-INF/mcrepl")
         rename { "hook-bridge.jar" }
-    }
-    from(layout.projectDirectory.file("../LICENSE")) {
-        into("META-INF/mcrepl/licenses")
-        rename { "MCREPL-LICENSE.txt" }
     }
 }
 
@@ -129,20 +128,16 @@ val verifyUniversalJar by tasks.registering {
                     .joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 check(digest == expected) { "$name SHA-256 is $digest, expected $expected" }
             }
-            check(zip.getEntry("META-INF/mcrepl/jattach/LICENSE.txt") != null) {
-                "jattach license is missing"
-            }
             check(zip.getEntry("META-INF/mcrepl/jattach/PROVENANCE.md") != null) {
                 "jattach provenance is missing"
             }
-            check(zip.getEntry("META-INF/mcrepl/jattach/NOTICE.txt") != null) {
-                "jattach notice is missing"
-            }
-            check(zip.getEntry("META-INF/mcrepl/licenses/MCREPL-LICENSE.txt") != null) {
-                "mcREPL license is missing"
-            }
-            check(zip.getEntry("META-INF/mcrepl/licenses/ASM-LICENSE.txt") != null) {
-                "ASM license is missing"
+            listOf(
+                "META-INF/mcrepl/jattach/LICENSE.txt",
+                "META-INF/mcrepl/jattach/NOTICE.txt",
+                "META-INF/mcrepl/licenses/MCREPL-LICENSE.txt",
+                "META-INF/mcrepl/licenses/ASM-LICENSE.txt"
+            ).forEach { name ->
+                check(zip.getEntry(name) == null) { "external license material leaked into JAR: $name" }
             }
             val forbidden = listOf(
                 "net/fabricmc/api/ModInitializer.class",
