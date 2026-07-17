@@ -135,6 +135,13 @@ try {
         -not $info.mainThread.serverMainAvailable) {
         throw "Unexpected client state: $($info | ConvertTo-Json -Depth 8 -Compress)"
     }
+    if ($info.target.minecraftVersion -ne '26.2' -or
+        $info.target.minecraftVersionConfidence -ne 'authoritative' -or
+        $info.target.loader -ne 'vanilla' -or $info.target.runtimeNamespace -ne 'mojmap' -or
+        $info.target.distributionSide -ne 'client' -or -not $info.target.integratedServerRunning -or
+        -not $info.target.clientMainAvailable -or -not $info.target.serverMainAvailable) {
+        throw "Unexpected target identity/lane state: $($info.target | ConvertTo-Json -Depth 6 -Compress)"
+    }
 
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $jar).Hash
     [ordered]@{

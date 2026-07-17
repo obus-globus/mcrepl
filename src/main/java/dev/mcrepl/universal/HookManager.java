@@ -190,6 +190,7 @@ final class HookManager {
         result.put("detail", transformFailure == null ? detail
             : transformFailure.getClass().getName() + ": " + String.valueOf(transformFailure.getMessage()));
         result.put("available", Boolean.valueOf(isAvailable()));
+        if (installedPlan != null) result.put("plan", installedPlan.id);
         result.put("ledger", ledger.snapshot());
         return result;
     }

@@ -1,0 +1,58 @@
+package dev.mcrepl.universal;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Plain-JVM regression for hook-profile identity and dynamic client/integrated state. */
+public final class TargetIdentityFixture {
+    private TargetIdentityFixture() {}
+
+    public static void main(String[] arguments) {
+        Map<String, Object> legacy = target("dedicated-server");
+        Map<String, Object> serverHook = new LinkedHashMap<String, Object>();
+        serverHook.put("plan", "server-vanilla-obfuscated-1.7.10-run-to-u-v1");
+        TargetIdentity.addRuntimeState(
+            legacy, serverHook, new LinkedHashMap<String, Object>(), true, false, false, false);
+        if (!"1.7.10".equals(legacy.get("minecraftVersion"))
+            || !"hook-profile".equals(legacy.get("minecraftVersionConfidence"))
+            || !"mojang-obf:1.7.10:dedicated-server".equals(legacy.get("runtimeNamespace"))
+            || !Boolean.TRUE.equals(legacy.get("serverMainAvailable"))) {
+            throw new AssertionError("legacy hook refinement failed: " + legacy);
+        }
+
+        Map<String, Object> client = target("client");
+        client.put("minecraftVersion", "26.2");
+        client.put("minecraftVersionConfidence", "authoritative");
+        client.put("runtimeNamespace", "mojmap");
+        TargetIdentity.addRuntimeState(
+            client,
+            new LinkedHashMap<String, Object>(),
+            new LinkedHashMap<String, Object>(),
+            false,
+            false,
+            true,
+            true);
+        if (!Boolean.TRUE.equals(client.get("integratedServerRunning"))
+            || !Boolean.TRUE.equals(client.get("serverMainAvailable"))
+            || !Boolean.TRUE.equals(client.get("clientMainAvailable"))
+            || !"client".equals(client.get("distributionSide"))) {
+            throw new AssertionError("dynamic integrated state failed: " + client);
+        }
+        System.out.println("PASS: target identity hook profile and dynamic lanes");
+    }
+
+    private static Map<String, Object> target(String distributionSide) {
+        Map<String, Object> target = new LinkedHashMap<String, Object>();
+        target.put("minecraftVersion", null);
+        target.put("minecraftVersionConfidence", "unknown");
+        target.put("minecraftVersionEvidence", new ArrayList<String>());
+        target.put("runtimeNamespace", null);
+        target.put("runtimeNamespaceEvidence", new ArrayList<String>());
+        target.put("distributionSide", distributionSide);
+        target.put("integratedServerRunning", Boolean.FALSE);
+        target.put("serverMainAvailable", Boolean.FALSE);
+        target.put("clientMainAvailable", Boolean.FALSE);
+        return target;
+    }
+}

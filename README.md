@@ -41,9 +41,11 @@ java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out
 
 This first preparation tranche is deliberately explicit: source must use the target's runtime
 namespace and game/mod dependencies must be supplied with `--classpath=<paths>`. Source compilation
-requires a JDK or `--javac=<path>`; attachment and raw-class execution remain JRE-capable. Automatic
-version identity, Mojmap/Yarn/MCP resolution, and friendly-to-runtime remapping follow the reviewed
-[`MAPPED_SOURCE_CLI_SPEC.md`](MAPPED_SOURCE_CLI_SPEC.md).
+requires a JDK or `--javac=<path>`; attachment and raw-class execution remain JRE-capable. Exact
+target identity and typed artifact-origin reporting are implemented. Mojmap/Yarn/MCP resolution and
+friendly-to-runtime remapping follow the reviewed
+[`MAPPED_SOURCE_CLI_SPEC.md`](MAPPED_SOURCE_CLI_SPEC.md); current evidence is recorded in
+[`MAPPED_SOURCE_CLI_RESULTS.md`](MAPPED_SOURCE_CLI_RESULTS.md).
 
 The injector does not require a JDK. It uses the JDK Attach API reflectively when available and
 appropriate, otherwise it extracts the current platform's bundled, checksum-pinned jattach 2.2
@@ -71,6 +73,15 @@ Run the fast plain-JVM late-attach, premain, transformer, catalog, and UI regres
 
 ```powershell
 .\scripts\run-local-agent-test.ps1
+```
+
+Run the focused exact-version/loader/namespace boundary matrix, which also compiles and executes a
+multi-class source submission in every real game:
+
+```powershell
+.\scripts\run-target-identity-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
 Run the focused plain-JRE and cross-Java native attach matrix:

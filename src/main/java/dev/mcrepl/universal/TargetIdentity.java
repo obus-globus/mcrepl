@@ -1,0 +1,520 @@
+package dev.mcrepl.universal;
+
+import java.io.File;
+import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.net.URI;
+import java.net.URL;
+import java.security.CodeSource;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Fail-closed target identity and typed artifact-origin evidence. */
+final class TargetIdentity {
+    private static final int MAX_ORIGINS = 256;
+    private static final Pattern MINECRAFT_VERSION = Pattern.compile(
+        "(?<![A-Za-z0-9])((?:1\\.)?\\d+(?:\\.\\d+){1,2})(?![A-Za-z0-9])");
+
+    private TargetIdentity() {}
+
+    static Map<String, Object> detect(
+        Instrumentation instrumentation,
+        ClassLoader gameLoader,
+        String detectedLoader,
+        String detectedSide,
+        boolean minecraftDetected) {
+        Probe probe = new Probe(detectedLoader, detectedSide, minecraftDetected);
+        if ("fabric".equals(detectedLoader)) probeFabric(gameLoader, probe);
+        if ("forge".equals(detectedLoader)) probeForge(gameLoader, probe);
+        probeMinecraftVersion(gameLoader, probe);
+        probeRuntimeSymbols(instrumentation, gameLoader, probe);
+        probeOrigins(instrumentation, probe);
+        probe.classifyLegacyFabric();
+        return probe.toMap();
+    }
+
+    @SuppressWarnings("unchecked")
+    static void addRuntimeState(
+        Map<String, Object> target,
+        Map<String, Object> serverHook,
+        Map<String, Object> clientHook,
+        boolean serverAvailable,
+        boolean clientAvailable,
+        boolean observedServerDrain,
+        boolean observedClientDrain) {
+        target.put("serverMainAvailable", Boolean.valueOf(serverAvailable || observedServerDrain));
+        target.put("clientMainAvailable", Boolean.valueOf(clientAvailable || observedClientDrain));
+        target.put("integratedServerRunning", Boolean.valueOf(
+            "client".equals(target.get("distributionSide")) && observedServerDrain));
+
+        List<String> namespaceEvidence = (List<String>) target.get("runtimeNamespaceEvidence");
+        String serverPlan = string(serverHook.get("plan"));
+        String clientPlan = string(clientHook.get("plan"));
+        if (serverPlan != null) refineFromPlan(target, namespaceEvidence, serverPlan, "server hook");
+        if (clientPlan != null) refineFromPlan(target, namespaceEvidence, clientPlan, "client hook");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void refineFromPlan(
+        Map<String, Object> target,
+        List<String> namespaceEvidence,
+        String plan,
+        String source) {
+        String version = string(target.get("minecraftVersion"));
+        if (version == null) {
+            String[] versions = {"1.7.10", "1.8.9", "1.12.2", "1.13.2", "1.17.1", "1.21.4"};
+            for (String candidate : versions) {
+                if (plan.contains(candidate)) {
+                    target.put("minecraftVersion", candidate);
+                    target.put("minecraftVersionConfidence", "hook-profile");
+                    ((List<String>) target.get("minecraftVersionEvidence"))
+                        .add(source + " selected exact plan " + plan);
+                    version = candidate;
+                    break;
+                }
+            }
+        }
+        if (target.get("runtimeNamespace") != null) return;
+        String namespace = null;
+        if (plan.contains("fabric-intermediary") || plan.contains("legacy-fabric-intermediary")) {
+            namespace = "intermediary";
+        } else if (plan.contains("forge-official-srg")) {
+            namespace = "forge-official-srg:" + unknown(version);
+        } else if (plan.contains("forge-srg")) {
+            namespace = "forge-srg:" + unknown(version);
+        } else if (plan.contains("mojmap")) {
+            namespace = "mojmap";
+        } else if (plan.contains("vanilla-obfuscated") && version != null) {
+            namespace = "mojang-obf:" + version + ":" + target.get("distributionSide");
+        }
+        if (namespace != null) {
+            target.put("runtimeNamespace", namespace);
+            namespaceEvidence.add(source + " selected exact symbol plan " + plan);
+        }
+    }
+
+    private static void probeFabric(ClassLoader loader, Probe probe) {
+        try {
+            Class<?> api = named("net.fabricmc.loader.api.FabricLoader", loader);
+            Object instance = invokeStatic(api, "getInstance");
+            String gameVersion = fabricModVersion(api, instance, "minecraft");
+            if (gameVersion != null) {
+                probe.setVersion(gameVersion, "authoritative", "Fabric minecraft mod metadata");
+            }
+            probe.loaderVersion = fabricModVersion(api, instance, "fabricloader");
+            if (probe.loaderVersion != null) probe.loaderEvidence.add("Fabric loader mod metadata");
+            Object resolver = invoke(instance, "getMappingResolver");
+            String namespace = string(invoke(resolver, "getCurrentRuntimeNamespace"));
+            if (namespace != null && !namespace.isEmpty()) {
+                probe.runtimeNamespaceRaw = namespace;
+                if ("intermediary".equals(namespace)) probe.runtimeNamespace = "intermediary";
+                else probe.runtimeNamespace = "fabric-runtime:" + unknown(gameVersion) + ":" + namespace;
+                probe.runtimeNamespaceEvidence.add(
+                    "Fabric MappingResolver.getCurrentRuntimeNamespace()=" + namespace);
+            }
+        } catch (Throwable failure) {
+            probe.warnings.add("Fabric identity API unavailable: " + concise(failure));
+        }
+    }
+
+    private static String fabricModVersion(Class<?> api, Object instance, String id) throws Exception {
+        Object optional = api.getMethod("getModContainer", String.class).invoke(instance, id);
+        Object present = invoke(optional, "isPresent");
+        if (!Boolean.TRUE.equals(present)) return null;
+        Object container = invoke(optional, "get");
+        Object metadata = invoke(container, "getMetadata");
+        Object version = invoke(metadata, "getVersion");
+        Object friendly = invoke(version, "getFriendlyString");
+        return string(friendly == null ? version : friendly);
+    }
+
+    private static void probeForge(ClassLoader loader, Probe probe) {
+        boolean modern = false;
+        try {
+            Class<?> fmlLoader = named("net.minecraftforge.fml.loading.FMLLoader", loader);
+            Object versionInfo = invokeStatic(fmlLoader, "versionInfo");
+            String minecraft = firstString(versionInfo, "mcVersion", "minecraftVersion");
+            String forge = firstString(versionInfo, "forgeVersion", "version");
+            if (minecraft != null) {
+                probe.setVersion(minecraft, "authoritative", "Forge FMLLoader.versionInfo().mcVersion()");
+                modern = true;
+            }
+            if (forge != null) {
+                probe.loaderVersion = forge;
+                probe.loaderEvidence.add("Forge FMLLoader.versionInfo().forgeVersion()");
+            }
+        } catch (Throwable ignored) {}
+
+        if (!modern) {
+            String[] loaderNames = {"cpw.mods.fml.common.Loader", "net.minecraftforge.fml.common.Loader"};
+            for (String loaderName : loaderNames) {
+                try {
+                    Class<?> fml = named(loaderName, loader);
+                    String minecraft = staticStringField(fml, "MC_VERSION");
+                    if (minecraft == null) {
+                        Object instance = invokeStatic(fml, "instance");
+                        minecraft = normalizeVersion(firstString(instance,
+                            "getMCVersionString", "getMinecraftVersionString"));
+                    }
+                    if (minecraft != null) {
+                        probe.setVersion(minecraft, "authoritative", loaderName + " Minecraft version");
+                        break;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        if (probe.loaderVersion == null) {
+            String[] forgeVersions = {
+                "net.minecraftforge.common.ForgeVersion",
+                "net.minecraftforge.versions.forge.ForgeVersion"
+            };
+            for (String name : forgeVersions) {
+                try {
+                    Class<?> version = named(name, loader);
+                    probe.loaderVersion = firstString(version, "getVersion");
+                    if (probe.loaderVersion == null) probe.loaderVersion = staticStringField(version, "VERSION");
+                    if (probe.loaderVersion != null) {
+                        probe.loaderEvidence.add(name);
+                        break;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static void probeMinecraftVersion(ClassLoader loader, Probe probe) {
+        if (probe.minecraftVersion != null) return;
+        try {
+            Class<?> shared = named("net.minecraft.SharedConstants", loader);
+            Object current = invokeStatic(shared, "getCurrentVersion");
+            String version = firstString(current, "getName", "name", "getId", "id");
+            if (version != null) {
+                probe.setVersion(version, "authoritative", "Minecraft SharedConstants current version");
+                return;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> server = named("net.minecraft.server.MinecraftServer", loader);
+            String version = firstString(server, "getServerVersion", "getMinecraftVersion");
+            if (version != null) {
+                probe.setVersion(normalizeVersion(version), "authoritative", "MinecraftServer version API");
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void probeRuntimeSymbols(
+        Instrumentation instrumentation,
+        ClassLoader loader,
+        Probe probe) {
+        Class<?> server = loaded(instrumentation, "net.minecraft.server.MinecraftServer", loader);
+        if (server == null) return;
+        Set<String> methods = new LinkedHashSet<String>();
+        try {
+            for (Method method : server.getDeclaredMethods()) methods.add(method.getName());
+        } catch (Throwable failure) {
+            probe.warnings.add("cannot inspect MinecraftServer runtime symbols: " + concise(failure));
+            return;
+        }
+        String version = probe.minecraftVersion;
+        if (methods.contains("method_3813") || methods.contains("method_3044")) {
+            probe.setRuntimeNamespace("intermediary", "MinecraftServer intermediary method symbols");
+        } else if (methods.contains("m_5703_")) {
+            probe.setRuntimeNamespace(
+                "forge-official-srg:" + unknown(version), "MinecraftServer m_ method symbols");
+        } else if (methods.contains("func_71217_p")) {
+            probe.setRuntimeNamespace("forge-srg:" + unknown(version), "MinecraftServer func_ method symbols");
+        } else if (methods.contains("tickServer")) {
+            probe.setRuntimeNamespace("mojmap", "MinecraftServer Mojmap method symbols");
+        } else if ("none".equals(probe.loader) && version != null) {
+            probe.setRuntimeNamespace(
+                "mojang-obf:" + version + ":" + probe.distributionSide,
+                "Vanilla MinecraftServer lacks named/loader runtime symbols");
+        }
+    }
+
+    private static void probeOrigins(Instrumentation instrumentation, Probe probe) {
+        LinkedHashMap<String, Map<String, Object>> compile = new LinkedHashMap<String, Map<String, Object>>();
+        LinkedHashMap<String, Map<String, Object>> game = new LinkedHashMap<String, Map<String, Object>>();
+        String classpath = System.getProperty("java.class.path", "");
+        if (!classpath.isEmpty()) {
+            for (String value : classpath.split(Pattern.quote(File.pathSeparator), -1)) {
+                if (!value.isEmpty()) addOrigin(compile, fromFile(new File(value), "java.class.path"));
+            }
+        }
+        if (instrumentation != null) {
+            Set<String> seenCodeSources = new LinkedHashSet<String>();
+            for (Class<?> type : instrumentation.getAllLoadedClasses()) {
+                String name = type.getName();
+                if (jdkOrMcrepl(name)) continue;
+                CodeSource codeSource = codeSource(type);
+                boolean gameClass = "net.minecraft.server.MinecraftServer".equals(name)
+                    || "net.minecraft.client.Minecraft".equals(name);
+                if (codeSource == null) {
+                    if (gameClass) addOrigin(game, unavailable("class:" + name,
+                        "game class has no CodeSource in " + String.valueOf(type.getClassLoader())));
+                    continue;
+                }
+                if (gameClass) addOrigin(game, fromUrl(codeSource.getLocation(), "game class " + name));
+                String codeSourceKey = normalizedIdentifier(codeSource.getLocation().toExternalForm());
+                if (!seenCodeSources.add(codeSourceKey)) continue;
+                Map<String, Object> origin = fromUrl(codeSource.getLocation(), "loaded class " + name);
+                if (origin == null) continue;
+                addOrigin(compile, origin);
+                if (compile.size() >= MAX_ORIGINS) {
+                    if (!probe.warnings.contains("compile origins truncated at " + MAX_ORIGINS)) {
+                        probe.warnings.add("compile origins truncated at " + MAX_ORIGINS);
+                    }
+                }
+            }
+        }
+        probe.compileOrigins.addAll(compile.values());
+        probe.gameArtifacts.addAll(game.values());
+    }
+
+    private static CodeSource codeSource(Class<?> type) {
+        try {
+            if (type.getProtectionDomain() == null) return null;
+            CodeSource codeSource = type.getProtectionDomain().getCodeSource();
+            if (codeSource == null || codeSource.getLocation() == null) return null;
+            return codeSource;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Map<String, Object> fromUrl(URL url, String evidence) {
+        if ("jrt".equalsIgnoreCase(url.getProtocol())) return null;
+        if ("file".equalsIgnoreCase(url.getProtocol())) {
+            try {
+                return fromFile(new File(url.toURI()), evidence);
+            } catch (Exception ignored) {}
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        String identifier = normalizedIdentifier(url.toExternalForm());
+        String protocol = url.getProtocol() == null ? "" : url.getProtocol().toLowerCase(Locale.ROOT);
+        String kind = "jar".equals(protocol) || identifier.contains("!/") ? "nested-jar"
+            : "union".equals(protocol) ? "virtual" : "loader-container";
+        result.put("kind", kind);
+        result.put("identifier", identifier);
+        result.put("evidence", evidence);
+        result.put("materialized", Boolean.FALSE);
+        return result;
+    }
+
+    private static String normalizedIdentifier(String identifier) {
+        int nestedEntry = identifier.indexOf("!/");
+        return nestedEntry < 0 ? identifier : identifier.substring(0, nestedEntry + 2);
+    }
+
+    private static Map<String, Object> fromFile(File supplied, String evidence) {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        File file;
+        try {
+            file = supplied.getCanonicalFile();
+        } catch (Exception ignored) {
+            file = supplied.getAbsoluteFile();
+        }
+        String kind = file.isDirectory() ? "directory" : file.isFile() ? "file" : "unavailable";
+        result.put("kind", kind);
+        result.put("identifier", file.getPath());
+        result.put("path", file.getPath());
+        result.put("evidence", evidence);
+        result.put("materialized", Boolean.valueOf(file.exists()));
+        if (file.isFile()) result.put("size", Long.valueOf(file.length()));
+        return result;
+    }
+
+    private static Map<String, Object> unavailable(String identifier, String evidence) {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("kind", "unavailable");
+        result.put("identifier", identifier);
+        result.put("evidence", evidence);
+        result.put("materialized", Boolean.FALSE);
+        return result;
+    }
+
+    private static void addOrigin(
+        LinkedHashMap<String, Map<String, Object>> origins,
+        Map<String, Object> origin) {
+        if (origin == null) return;
+        String key = String.valueOf(origin.get("kind")) + ':' + origin.get("identifier");
+        if (!origins.containsKey(key) && origins.size() < MAX_ORIGINS) origins.put(key, origin);
+    }
+
+    private static boolean jdkOrMcrepl(String name) {
+        return name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("jdk.")
+            || name.startsWith("sun.") || name.startsWith("com.sun.") || name.startsWith("dev.mcrepl.");
+    }
+
+    private static Class<?> loaded(Instrumentation instrumentation, String name, ClassLoader fallback) {
+        if (instrumentation != null) {
+            for (Class<?> type : instrumentation.getAllLoadedClasses()) {
+                if (name.equals(type.getName())) return type;
+            }
+        }
+        try {
+            return Class.forName(name, false, fallback);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Class<?> named(String name, ClassLoader loader) throws ClassNotFoundException {
+        return Class.forName(name, false, loader);
+    }
+
+    private static Object invokeStatic(Class<?> type, String method) throws Exception {
+        return invoke(type, method);
+    }
+
+    private static Object invoke(Object target, String method) throws Exception {
+        Class<?> type = target instanceof Class ? (Class<?>) target : target.getClass();
+        Method selected = type.getMethod(method);
+        try {
+            selected.setAccessible(true);
+        } catch (RuntimeException ignored) {}
+        return selected.invoke(target instanceof Class ? null : target);
+    }
+
+    private static String firstString(Object target, String... methods) {
+        for (String method : methods) {
+            try {
+                String value = string(invoke(target, method));
+                if (value != null && !value.isEmpty()) return value;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static String staticStringField(Class<?> type, String name) {
+        try {
+            Field field = type.getField(name);
+            Object value = field.get(null);
+            return string(value);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String normalizeVersion(String value) {
+        if (value == null) return null;
+        Matcher matcher = MINECRAFT_VERSION.matcher(value);
+        return matcher.find() ? matcher.group(1) : value.trim();
+    }
+
+    private static String string(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static String unknown(String value) {
+        return value == null || value.isEmpty() ? "unknown" : value;
+    }
+
+    private static String concise(Throwable failure) {
+        Throwable current = failure;
+        while (current.getCause() != null && current.getCause() != current) current = current.getCause();
+        return current.getClass().getSimpleName() + ": " + String.valueOf(current.getMessage());
+    }
+
+    private static final class Probe {
+        String loader;
+        String loaderVersion;
+        final List<String> loaderEvidence = new ArrayList<String>();
+        final String detectedSide;
+        final boolean minecraftDetected;
+        String distributionSide;
+        String minecraftVersion;
+        String minecraftVersionConfidence = "unknown";
+        final List<String> minecraftVersionEvidence = new ArrayList<String>();
+        String runtimeNamespace;
+        String runtimeNamespaceRaw;
+        final List<String> runtimeNamespaceEvidence = new ArrayList<String>();
+        final List<Map<String, Object>> gameArtifacts = new ArrayList<Map<String, Object>>();
+        final List<Map<String, Object>> compileOrigins = new ArrayList<Map<String, Object>>();
+        final List<String> warnings = new ArrayList<String>();
+
+        Probe(String detectedLoader, String detectedSide, boolean minecraftDetected) {
+            this.loader = detectedLoader;
+            this.detectedSide = detectedSide;
+            this.minecraftDetected = minecraftDetected;
+            this.distributionSide = "client".equals(detectedSide) ? "client"
+                : "server".equals(detectedSide) ? "dedicated-server" : "unknown";
+        }
+
+        void setVersion(String version, String confidence, String evidence) {
+            String clean = normalizeVersion(version);
+            if (clean == null || clean.isEmpty()) return;
+            if (minecraftVersion == null || "authoritative".equals(confidence)) {
+                minecraftVersion = clean;
+                minecraftVersionConfidence = confidence;
+            }
+            minecraftVersionEvidence.add(evidence + "=" + clean);
+        }
+
+        void setRuntimeNamespace(String namespace, String evidence) {
+            if (runtimeNamespace == null) runtimeNamespace = namespace;
+            runtimeNamespaceEvidence.add(evidence + "=" + namespace);
+        }
+
+        void classifyLegacyFabric() {
+            if (!"fabric".equals(loader)) return;
+            String classpath = System.getProperty("java.class.path", "").replace('\\', '/');
+            boolean marker = classpath.contains("/net/legacyfabric/intermediary/");
+            boolean legacyVersion = minecraftVersion != null && minecraftVersion.startsWith("1.")
+                && legacyMinor(minecraftVersion) <= 12;
+            if (marker || legacyVersion) {
+                loader = "legacy-fabric";
+                loaderEvidence.add(marker
+                    ? "net.legacyfabric intermediary artifact on target classpath"
+                    : "Fabric game metadata identifies a pre-1.13 Legacy Fabric target");
+            }
+        }
+
+        Map<String, Object> toMap() {
+            Map<String, Object> result = new LinkedHashMap<String, Object>();
+            result.put("minecraftVersion", minecraftVersion);
+            result.put("minecraftVersionConfidence", minecraftVersionConfidence);
+            result.put("minecraftVersionEvidence", minecraftVersionEvidence);
+            result.put("loader", "none".equals(loader) ? "vanilla" : loader);
+            result.put("loaderVersion", loaderVersion);
+            result.put("loaderEvidence", loaderEvidence);
+            result.put("runtimeNamespace", runtimeNamespace);
+            if (runtimeNamespaceRaw != null) result.put("runtimeNamespaceRaw", runtimeNamespaceRaw);
+            result.put("runtimeNamespaceEvidence", runtimeNamespaceEvidence);
+            result.put("distributionSide", distributionSide);
+            result.put("integratedServerRunning", Boolean.FALSE);
+            result.put("clientMainAvailable", Boolean.FALSE);
+            result.put("serverMainAvailable", Boolean.FALSE);
+            result.put("javaFeature", Integer.valueOf(RuntimeDetector.javaFeature()));
+            result.put("gameArtifacts", gameArtifacts);
+            result.put("compileOrigins", compileOrigins);
+            if (!warnings.isEmpty()) result.put("warnings", warnings);
+            return result;
+        }
+
+        private static int legacyMinor(String version) {
+            String[] parts = version.split("\\.");
+            if (parts.length < 2) return Integer.MAX_VALUE;
+            try {
+                return Integer.parseInt(parts[1]);
+            } catch (NumberFormatException ignored) {
+                return Integer.MAX_VALUE;
+            }
+        }
+    }
+}

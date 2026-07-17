@@ -153,6 +153,18 @@ public final class Control implements DynamicMBean {
             clientHook.put("available", Boolean.TRUE);
             mainThread.put("clientMainAvailable", Boolean.TRUE);
         }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> target = (Map<String, Object>) result.get("target");
+        TargetIdentity.addRuntimeState(
+            target,
+            serverHook,
+            clientHook,
+            Boolean.TRUE.equals(mainThread.get("serverMainAvailable")),
+            Boolean.TRUE.equals(mainThread.get("clientMainAvailable")),
+            mainThreadDispatcher.hasObservedServerDrain(),
+            mainThreadDispatcher.hasObservedClientDrain());
+        result.put("minecraftVersion", target.get("minecraftVersion"));
+        result.put("runtimeNamespace", target.get("runtimeNamespace"));
         result.put("mainThread", mainThread);
         HttpExecutionService current = service;
         if (current != null) {

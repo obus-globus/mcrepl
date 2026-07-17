@@ -25,6 +25,8 @@ final class RuntimeDetector {
             reportedLoader = Thread.currentThread().getContextClassLoader();
             if (reportedLoader == null) reportedLoader = ClassLoader.getSystemClassLoader();
         }
+        Map<String, Object> target = TargetIdentity.detect(
+            instrumentation, reportedLoader, detection.loader, detection.side, detection.minecraft);
         result.put("minecraft", Boolean.valueOf(detection.minecraft));
         result.put("loader", detection.loader);
         result.put("side", detection.side);
@@ -32,6 +34,9 @@ final class RuntimeDetector {
         result.put("gameClassLoader", loaderName(reportedLoader));
         result.put("loadedClassCount", Integer.valueOf(detection.loadedClassCount));
         result.put("ambiguousGameClassLoaders", Boolean.valueOf(detection.ambiguousGameLoaders));
+        result.put("minecraftVersion", target.get("minecraftVersion"));
+        result.put("runtimeNamespace", target.get("runtimeNamespace"));
+        result.put("target", target);
         return result;
     }
 
