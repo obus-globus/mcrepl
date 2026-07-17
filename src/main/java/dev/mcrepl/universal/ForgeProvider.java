@@ -56,7 +56,8 @@ final class ForgeProvider {
                 "Forge " + version + " profile requires Loader " + profile.loaderVersion
                     + "; target reports " + loaderVersion);
         }
-        String expectedRuntime = profile.runtimeNamespace + ':' + version;
+        String expectedRuntime = "mojmap".equals(profile.runtimeNamespace)
+            ? "mojmap" : profile.runtimeNamespace + ':' + version;
         String runtimeNamespace = string(target.get("runtimeNamespace"));
         String unversionedRuntime = profile.runtimeNamespace + ":unknown";
         boolean loaderBoundRuntime = unversionedRuntime.equals(runtimeNamespace)
@@ -96,8 +97,9 @@ final class ForgeProvider {
             profile, forgeArtifact,
             mojmap == null ? null : mojmap.mappings.invertedClassNames(),
             cache, offline, refresh);
-        if (mappings.officialToSrg.classCount() == 0
-            || mappings.officialToSrg.methodCount() == 0
+        boolean identityMappings = "identity".equals(profile.mappingFormat);
+        if ((!identityMappings && (mappings.officialToSrg.classCount() == 0
+            || mappings.officialToSrg.methodCount() == 0))
             || ("mcp".equals(profile.sourceNamespace)
                 && (mappings.srgToMcp == null || mappings.srgToMcp.methodCount() == 0))) {
             throw new IOException("Forge " + version + " mappings are empty or incomplete");
@@ -110,10 +112,15 @@ final class ForgeProvider {
         if (mojmap != null) {
             compileJar = mojmap.namedGameJar;
             compileClasspath.addAll(mojmap.compileClasspath);
-            stages.add(new MappedSourceProvider.Stage(
-                "mojmap-to-official", mojmap.namedGameJar, mojmap.mappings));
-            stages.add(new MappedSourceProvider.Stage(
-                "official-to-forge-srg", official.gameJar, mappings.officialToSrg));
+            if (identityMappings) {
+                stages.add(new MappedSourceProvider.Stage(
+                    "mojmap-identity", mojmap.namedGameJar, NameMappings.identity()));
+            } else {
+                stages.add(new MappedSourceProvider.Stage(
+                    "mojmap-to-official", mojmap.namedGameJar, mojmap.mappings));
+                stages.add(new MappedSourceProvider.Stage(
+                    "official-to-forge-srg", official.gameJar, mappings.officialToSrg));
+            }
         } else {
             String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
                 + profile.mappingVersion + '\n' + gameSha256 + '\n' + mappings.inputKey;
@@ -155,8 +162,8 @@ final class ForgeProvider {
         report.put("loaderVersion", loaderVersion);
         report.put("runtimeNamespace", runtimeNamespace);
         report.put("identityProof", authoritativeVersion
-            && !loaderBoundRuntime ? "authoritative-forge-version-loader-and-srg-runtime"
-            : "exact-forge-loader-profile-and-srg-runtime");
+            && !loaderBoundRuntime ? "authoritative-forge-version-loader-and-runtime"
+            : "exact-forge-loader-profile-and-runtime");
         report.put("minecraftVersionConfidence", versionConfidence);
         report.put("mappingPipeline", profile.sourceNamespace + "->" + profile.runtimeNamespace);
         report.put("mappingFormat", profile.mappingFormat);
@@ -194,7 +201,9 @@ final class ForgeProvider {
         ArtifactCache.Resolved namesArtifact = null;
         ArtifactCache.Resolved configArtifact = null;
         Map<String, Object> report = new LinkedHashMap<String, Object>();
-        if ("classic-srg".equals(profile.mappingFormat)) {
+        if ("identity".equals(profile.mappingFormat)) {
+            srgText = null;
+        } else if ("classic-srg".equals(profile.mappingFormat)) {
             srgText = MappingArtifacts.readText(
                 forgeArtifact.file, "conf/packaged.srg", "Forge " + profile.version + " userdev");
         } else if ("lzma-srg".equals(profile.mappingFormat)) {
@@ -224,7 +233,9 @@ final class ForgeProvider {
         }
 
         NameMappings officialToSrg;
-        if ("tsrg-v1".equals(profile.mappingFormat)) {
+        if ("identity".equals(profile.mappingFormat)) {
+            officialToSrg = NameMappings.identity();
+        } else if ("tsrg-v1".equals(profile.mappingFormat)) {
             officialToSrg = NameMappings.parseTsrg(srgText);
         } else if ("tsrg-v2-official".equals(profile.mappingFormat)) {
             if (targetClassOverrides == null || targetClassOverrides.isEmpty()) {
@@ -345,6 +356,12 @@ final class ForgeProvider {
             null, null, null,
             "de.oceanlabs.mcp:mcp_config:1.20.1-20230612.114412@zip",
             "c7d29380ddb38becad7c0819b5b325e43bca23f0"));
+        add(profiles, new Profile(
+            "26.2", "65.0.4", "mojmap", "mojmap",
+            "identity", "identity",
+            "26.2-65.0.4", "userdev",
+            "54fdd829318bde99f31dc060939ae783accd19b9",
+            null, null, null, null, null));
         return profiles;
     }
 

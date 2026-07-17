@@ -25,6 +25,8 @@ public final class ForgeProviderFixture {
         verifyProfile(cache, "1.20.1", "47.4.2", "mojmap", "forge-official-srg",
             "official+20230612.114412", "tsrg-v2-official", 2,
             "net/minecraft/util/Mth.class");
+        verifyProfile(cache, "26.2", "65.0.4", "mojmap", "mojmap",
+            "identity", "identity", 1, "net/minecraft/util/Mth.class");
 
         Map<String, Object> target = target("1.7.10", "10.13.4.1614", "forge-srg:1.7.10");
         rejects(cache, target, "mojmap", null,
@@ -40,7 +42,7 @@ public final class ForgeProviderFixture {
         MappedSourceProvider.Resolution loaderBound = MappedSourceProvider.resolve(
             target(null, "25.0.223", "forge-srg:unknown", "unknown"),
             "mcp", "1.13.2", cache, true, false, false);
-        check("exact-forge-loader-profile-and-srg-runtime".equals(
+        check("exact-forge-loader-profile-and-runtime".equals(
             loaderBound.report.get("identityProof")), "loader-bound explicit version");
         System.out.println("Forge provider fixtures passed");
     }
@@ -55,7 +57,9 @@ public final class ForgeProviderFixture {
         String mappingFormat,
         int stageCount,
         String expectedClass) throws Exception {
-        Map<String, Object> target = target(version, loaderVersion, runtimeNamespace + ':' + version);
+        String targetRuntime = "mojmap".equals(runtimeNamespace)
+            ? runtimeNamespace : runtimeNamespace + ':' + version;
+        Map<String, Object> target = target(version, loaderVersion, targetRuntime);
         MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(
             target, sourceNamespace, null, cache, false, false, false);
         check(online.stages.size() == stageCount, "submission stage count");
@@ -65,7 +69,11 @@ public final class ForgeProviderFixture {
         check(mappingFormat.equals(online.report.get("mappingFormat")), "mapping format");
         check((sourceNamespace + "->" + runtimeNamespace).equals(
             online.report.get("mappingPipeline")), "pipeline");
-        check(((Number) online.report.get("srgClasses")).intValue() > 1_500, "SRG classes");
+        if ("identity".equals(mappingFormat)) {
+            check(((Number) online.report.get("srgClasses")).intValue() == 0, "identity classes");
+        } else {
+            check(((Number) online.report.get("srgClasses")).intValue() > 1_500, "SRG classes");
+        }
         if ("mcp".equals(sourceNamespace)) {
             check(((Number) online.report.get("mcpMethods")).intValue() > 5_000, "MCP methods");
         }

@@ -32,6 +32,10 @@ $matrix = @(
     [ordered]@{
         Profile = 'forge-1.20.1'; Version = '1.20.1'; Java = $Java17; Namespace = 'mojmap'
         Source = 'MojmapForge1201ServerSnippet.java'; Result = 'mojmap;floor=3;mode=server-main'
+    },
+    [ordered]@{
+        Profile = 'forge-26.2'; Version = '26.2'; Java = $Java25; Namespace = 'mojmap'
+        Source = 'MojmapForge262ServerSnippet.java'; Result = 'mojmap;floor=3;mode=server-main'
     }
 )
 
