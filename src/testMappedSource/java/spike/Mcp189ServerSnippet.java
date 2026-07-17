@@ -3,7 +3,7 @@ package spike;
 import java.util.Map;
 import net.minecraft.util.MathHelper;
 
-/** Compiled against MCP stable-22 and remapped into the Forge 1.8.9 SRG runtime. */
+/** Compiled against MCP stable-22 and remapped through SRG into the target runtime. */
 public final class Mcp189ServerSnippet {
     private Mcp189ServerSnippet() {}
 

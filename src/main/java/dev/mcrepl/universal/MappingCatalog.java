@@ -26,9 +26,10 @@ final class MappingCatalog {
         List<Map<String, Object>> dynamicProviders = new ArrayList<Map<String, Object>>();
 
         if (loader == null || "vanilla".equals(loader)) {
+            addMatching(profiles, VanillaMcpProvider.catalogProfiles(), minecraftVersion);
             if (minecraftVersion == null) {
                 dynamicProviders.add(MojangProvider.catalogSummary());
-            } else {
+            } else if (!VanillaMcpProvider.supportsVersion(minecraftVersion)) {
                 profiles.add(MojangProvider.inspectVersion(
                     minecraftVersion, cache, offline, refresh));
             }

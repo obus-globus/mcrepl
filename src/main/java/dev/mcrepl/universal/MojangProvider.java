@@ -418,7 +418,7 @@ final class MojangProvider {
     }
 
     @SuppressWarnings("unchecked")
-    private static String verifyTargetArtifact(
+    static String verifyTargetArtifact(
         Map<String, Object> target,
         String version,
         String side,
@@ -451,7 +451,7 @@ final class MojangProvider {
                 + inspected + ')');
     }
 
-    private static String runtimeNamespace(String version, String side) {
+    static String runtimeNamespace(String version, String side) {
         if (isNamedRelease(version)) return "mojmap";
         return "mojang-obf:" + version + ':' + side;
     }

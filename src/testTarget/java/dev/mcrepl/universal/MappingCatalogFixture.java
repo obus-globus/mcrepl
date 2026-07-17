@@ -23,7 +23,7 @@ public final class MappingCatalogFixture {
             List<Map<String, Object>> profiles = (List<Map<String, Object>>) all.get("profiles");
             List<Map<String, Object>> dynamic =
                 (List<Map<String, Object>>) all.get("dynamicProviders");
-            check(profiles.size() == 11, "static profile count");
+            check(profiles.size() == 15, "static profile count");
             check(dynamic.size() == 1, "dynamic provider count");
 
             Map<String, Object> forge = MappingCatalog.status(
@@ -33,6 +33,16 @@ public final class MappingCatalogFixture {
             check(forgeProfiles.size() == 1, "Forge exact filter");
             check("stable-39".equals(forgeProfiles.get(0).get("mappingVersion")),
                 "Forge mapping default");
+
+            Map<String, Object> vanilla = MappingCatalog.status(
+                "1.12.2", "vanilla", cache, true, false);
+            List<Map<String, Object>> vanillaProfiles =
+                (List<Map<String, Object>>) vanilla.get("profiles");
+            check(vanillaProfiles.size() == 1, "old Vanilla exact filter");
+            check("vanilla-mcp".equals(vanillaProfiles.get(0).get("provider")),
+                "old Vanilla provider");
+            check("stable-39".equals(vanillaProfiles.get(0).get("mappingVersion")),
+                "old Vanilla mapping default");
 
             Map<String, Object> absent = MappingCatalog.status(
                 "1.20.1", "legacy-fabric", cache, true, false);

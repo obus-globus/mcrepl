@@ -26,13 +26,18 @@ final class MappedSourceProvider {
         Map<String, Object> target = (Map<String, Object>) rawTarget;
         String loader = string(target.get("loader"));
         if ("vanilla".equals(loader)) {
-            if (!"mojmap".equals(sourceNamespace)) {
-                throw new IllegalArgumentException(
-                    "source namespace " + sourceNamespace + " is not implemented for Vanilla");
+            if ("mcp".equals(sourceNamespace)) {
+                return VanillaMcpProvider.resolve(
+                    targetInfo, requestedVersion, cache, offline, refresh, verbose);
             }
-            MojangProvider.Resolution mojang = MojangProvider.resolve(
-                targetInfo, requestedVersion, cache, offline, refresh, verbose);
-            return fromMojang(mojang);
+            if ("mojmap".equals(sourceNamespace)) {
+                MojangProvider.Resolution mojang = MojangProvider.resolve(
+                    targetInfo, requestedVersion, cache, offline, refresh, verbose);
+                return fromMojang(mojang);
+            }
+            throw new IllegalArgumentException(
+                "source namespace " + sourceNamespace
+                    + " is not implemented for Vanilla; use mcp or mojmap");
         }
         if ("fabric".equals(loader)) {
             return FabricProvider.resolve(

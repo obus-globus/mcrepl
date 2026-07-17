@@ -38,18 +38,20 @@ classes:
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=runtime --mode=server-main
 java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out=example-classes.jar
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraft=1.20.1 --mode=server-main
+java -jar mcrepl.jar run <vanilla-1.12.2-pid> Example.java --source-namespace=mcp --minecraft=1.12.2 --mode=server-main
 java -jar mcrepl.jar run <fabric-pid> Example.java --source-namespace=mojmap --mode=server-main
 java -jar mcrepl.jar run <fabric-1.21.4-pid> Example.java --source-namespace=yarn --mode=server-main
 java -jar mcrepl.jar run <legacy-fabric-pid> Example.java --source-namespace=yarn --mode=server-main
 java -jar mcrepl.jar run <forge-1.7.10-pid> Example.java --source-namespace=mcp --mode=server-main
 java -jar mcrepl.jar mappings status
-java -jar mcrepl.jar mappings status --minecraft=1.12.2 --loader=forge
+java -jar mcrepl.jar mappings status --minecraft=1.12.2 --loader=vanilla
 ```
 
 `mappings status` is read-only. Without filters it prints the provider-owned pinned catalog and the
-dynamic Vanilla policy as JSON. An exact Vanilla filter resolves only the official manifest/version
-metadata, reports client/server availability and live-certification state, and does not download the
-game JAR. It accepts `--cache`, `--offline`, and `--refresh`.
+dynamic Vanilla policy as JSON. The four old-Vanilla MCP anchors are local pinned catalog entries;
+other exact Vanilla filters resolve only official manifest/version metadata, report client/server
+availability and live-certification state, and do not download the game JAR. It accepts `--cache`,
+`--offline`, and `--refresh`.
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
 `--classpath=<paths>`. The first friendly-name provider accepts any exact Vanilla version in the
@@ -60,9 +62,12 @@ and ProGuard mappings, verifies upstream SHA-1 plus local SHA-256, selects the s
 artifact and libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
-execution independently selects the client or server lane. Pre-Mojmap Vanilla versions and
-uncatalogued loader/version combinations remain staged work; unsupported combinations fail instead
-of selecting a nearby mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first modern Fabric anchors:
+execution independently selects the client or server lane. Vanilla 1.7.10, 1.8.9, 1.12.2, and
+1.13.2 use exact pinned MCP profiles: the provider generates side-correct MCP and SRG intermediates,
+then remaps submissions MCP→SRG→the verified Mojang-obfuscated runtime. All four dedicated-server
+anchors pass late attach and offline replay; the 1.7.10 client preparation path also validates the
+official library overlay. Uncatalogued intermediate versions fail instead of selecting a nearby
+mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first modern Fabric anchors:
 the provider validates authoritative loader/runtime evidence, maps Mojmap through the checksum-pinned
 official-to-Intermediary Tiny v1 artifact for 1.21.4, and uses the loader-reported official/Mojmap
 identity path for 26.2. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct
@@ -132,6 +137,13 @@ Run the six-version Vanilla server mapped-source matrix:
 .\scripts\run-mojmap-server-test.ps1 `
   -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
   -Java25 C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
+```
+
+Run the four old-Vanilla MCP mapped-source anchors:
+
+```powershell
+.\scripts\run-vanilla-mcp-server-anchors.ps1 `
+  -Java8 C:\path\to\jdk8 -Java25 C:\path\to\current-jdk
 ```
 
 Run the corresponding obfuscated client plus dynamically loaded integrated-server proof:

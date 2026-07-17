@@ -36,6 +36,39 @@ final class ForgeProvider {
         return result;
     }
 
+    /** Resolves the pinned MCP/SRG inputs without imposing a Forge runtime target. */
+    static McpProfile resolveMcpProfile(
+        String version,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh) throws Exception {
+        Profile profile = PROFILES.get(version);
+        if (profile == null || !"mcp".equals(profile.sourceNamespace)) {
+            throw new IllegalArgumentException("no pinned MCP profile exists for Minecraft " + version);
+        }
+        ArtifactCache.Resolved forgeArtifact = fetchForgeArtifact(
+            profile, cache, offline, refresh);
+        MappingSet mappings = mappings(
+            profile, forgeArtifact, null, cache, offline, refresh);
+        if (mappings.officialToSrg.classCount() == 0
+            || mappings.officialToSrg.methodCount() == 0
+            || mappings.srgToMcp == null
+            || mappings.srgToMcp.methodCount() == 0) {
+            throw new IOException("MCP " + version + " mappings are empty or incomplete");
+        }
+        return new McpProfile(
+            profile.version,
+            profile.mappingVersion,
+            profile.mappingFormat,
+            profile.forgeCoordinate,
+            profile.forgeClassifier,
+            forgeArtifact.sha256,
+            mappings.officialToSrg,
+            mappings.srgToMcp,
+            mappings.inputKey,
+            mappings.report);
+    }
+
     static MappedSourceProvider.Resolution resolve(
         Map<String, Object> targetInfo,
         String sourceNamespace,
@@ -102,16 +135,8 @@ final class ForgeProvider {
             version, side, cache, offline, refresh);
         final MojangProvider.Resolution mojmap = "mojmap".equals(profile.sourceNamespace)
             ? MojangProvider.resolveOfficial(version, side, cache, offline, refresh, verbose) : null;
-        ArtifactCache.Resolved forgeArtifact = cache.fetch(
-            "forge",
-            profile.forgeClassifier + "/" + profile.forgeCoordinate,
-            new URL(MAVEN + "net/minecraftforge/forge/" + profile.forgeCoordinate
-                + "/forge-" + profile.forgeCoordinate + '-' + profile.forgeClassifier + ".jar"),
-            "SHA-1",
-            profile.forgeSha1,
-            ArtifactCache.MAX_ARTIFACT_BYTES,
-            offline,
-            refresh);
+        ArtifactCache.Resolved forgeArtifact = fetchForgeArtifact(
+            profile, cache, offline, refresh);
         final MappingSet mappings = mappings(
             profile, forgeArtifact,
             mojmap == null ? null : mojmap.mappings.invertedClassNames(),
@@ -207,6 +232,23 @@ final class ForgeProvider {
         report.put("compileJarSha256", ArtifactCache.sha256(compileJar));
         report.put("libraryCount", Integer.valueOf(official.libraries.size()));
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
+    }
+
+    private static ArtifactCache.Resolved fetchForgeArtifact(
+        Profile profile,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh) throws Exception {
+        return cache.fetch(
+            "forge",
+            profile.forgeClassifier + "/" + profile.forgeCoordinate,
+            new URL(MAVEN + "net/minecraftforge/forge/" + profile.forgeCoordinate
+                + "/forge-" + profile.forgeCoordinate + '-' + profile.forgeClassifier + ".jar"),
+            "SHA-1",
+            profile.forgeSha1,
+            ArtifactCache.MAX_ARTIFACT_BYTES,
+            offline,
+            refresh);
     }
 
     private static MappingSet mappings(
@@ -464,6 +506,42 @@ final class ForgeProvider {
             this.srgToMcp = srgToMcp;
             this.inputKey = inputKey;
             this.report = report;
+        }
+    }
+
+    static final class McpProfile {
+        final String version;
+        final String mappingVersion;
+        final String mappingFormat;
+        final String forgeCoordinate;
+        final String forgeClassifier;
+        final String forgeArtifactSha256;
+        final NameMappings officialToSrg;
+        final NameMappings srgToMcp;
+        final String inputKey;
+        final Map<String, Object> report;
+
+        McpProfile(
+            String version,
+            String mappingVersion,
+            String mappingFormat,
+            String forgeCoordinate,
+            String forgeClassifier,
+            String forgeArtifactSha256,
+            NameMappings officialToSrg,
+            NameMappings srgToMcp,
+            String inputKey,
+            Map<String, Object> report) {
+            this.version = version;
+            this.mappingVersion = mappingVersion;
+            this.mappingFormat = mappingFormat;
+            this.forgeCoordinate = forgeCoordinate;
+            this.forgeClassifier = forgeClassifier;
+            this.forgeArtifactSha256 = forgeArtifactSha256;
+            this.officialToSrg = officialToSrg;
+            this.srgToMcp = srgToMcp;
+            this.inputKey = inputKey;
+            this.report = new LinkedHashMap<String, Object>(report);
         }
     }
 
