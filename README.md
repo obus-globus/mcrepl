@@ -53,10 +53,10 @@ Every command supports command-specific help through `help <command>` or `<comma
 also works). `help mappings status` documents the mapping catalog filters.
 
 `mappings status` is read-only. Without filters it prints the provider-owned pinned catalog and the
-dynamic Vanilla policy as JSON. The four old-Vanilla MCP anchors are local pinned catalog entries;
-other exact Vanilla filters resolve only official manifest/version metadata, report client/server
-availability and live-certification state, and do not download the game JAR. It accepts `--cache`,
-`--offline`, and `--refresh`.
+dynamic Vanilla policy as JSON. Twenty-one pre-Mojmap Vanilla releases have local exact MCP catalog
+entries; other exact Vanilla filters resolve only official manifest/version metadata, report
+client/server availability and live-certification state, and do not download the game JAR. It
+accepts `--cache`, `--offline`, and `--refresh`.
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
 `--classpath=<paths>`. The first friendly-name provider accepts any exact Vanilla version in the
@@ -67,12 +67,14 @@ and ProGuard mappings, verifies upstream SHA-1 plus local SHA-256, selects the s
 artifact and libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
-execution independently selects the client or server lane. Vanilla 1.7.10, 1.8.9, 1.12.2, and
-1.13.2 use exact pinned MCP profiles: the provider generates side-correct MCP and SRG intermediates,
-then remaps submissions MCP→SRG→the verified Mojang-obfuscated runtime. All four dedicated-server
-anchors pass late attach and offline replay; the 1.7.10 client preparation path also validates the
-official library overlay. Uncatalogued intermediate versions fail instead of selecting a nearby
-mapping profile. Every one of the 47 Fabric combinations in the generated target inventory has an
+execution independently selects the client or server lane. Twenty-one of the 32 stable releases
+before Mojmap availability have exact pinned MCP profiles: 15 reuse authenticated Forge/MCP mapping
+bundles without introducing Forge runtime code, while six use loader-neutral MCP/MCPConfig SRG
+archives. The provider generates side-correct MCP and SRG intermediates, then remaps submissions
+MCP→SRG→the verified Mojang-obfuscated runtime. Four dedicated-server releases currently pass live
+late attach and offline replay; all 21 provider profiles materialize and replay offline. The 1.7.10
+client path also validates the official library overlay. The remaining 11 old releases fail closed
+instead of selecting a neighboring mapping. Every one of the 47 Fabric combinations in the generated target inventory has an
 exact Mojmap profile: 1.14 through 1.21.11 use checksum-pinned official-to-Intermediary Tiny v1
 artifacts, while named 26.1+ distributions use the loader-reported official/Mojmap identity path.
 Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct Yarn compile JAR
@@ -84,19 +86,20 @@ the generated release inventory, from 1.7.10 through 1.13.2, has an exact checks
 Yarn/Intermediary profile. The provider generates named compile JARs from each authenticated target
 Intermediary artifact and remaps submissions directly back to Intermediary.
 
-Seven exact Forge profiles are pinned from 1.7.10 through 26.2. The provider handles classic SRG,
-the 1.8.9 compressed SRG table, TSRG1 with stable/snapshot MCP names, and official TSRG2. The first
-five profiles compile MCP source and remap it into production SRG. Forge 1.20.1 compiles Mojmap and
-uses a side-correct Mojmap→official→Forge-SRG plan. Every userdev-declared MCPConfig and name overlay
-is checksum-pinned. Forge 26.2 uses a pinned, explicit Mojmap identity profile. This covers the core
-Minecraft ABI; compile inputs are explicitly reported as unpatched, so Forge-added Minecraft
-members are not yet claimed.
+Every one of the 54 Forge combinations in the generated target inventory has an exact profile for
+its selected Loader build. The 15 historical releases through 1.14.3 compile MCP source and cover
+classic SRG, compressed SRG, and TSRG1 with checksum-pinned stable MCP names. Versions 1.14.4 through
+1.16.5 compile Mojmap through TSRG1, 1.17.1 through 1.21.11 use official TSRG2, and named 26.1+
+distributions use an explicit Mojmap identity plan. Every Forge artifact, userdev-declared
+MCPConfig, and name overlay is checksum-pinned. This covers the core Minecraft ABI; compile inputs
+are explicitly reported as unpatched, so Forge-added Minecraft members are not yet claimed.
 
 NeoForge has its own javafml entrypoint and metadata, runtime/side/version detection, and mod-only
 tick adapters for the original 1.20.2-1.20.4 event layout and the current split server/client tick
-events. Mojmap source is available when the authenticated NeoForge runtime reports official names;
-other NeoForge runtime namespaces fail closed. Live server execution passes the historical
-Forge-namespace 1.20.1 release, the original 1.20.2 event layout, and the modern 1.21.4 layout.
+events. All 13 generated NeoForge targets have exact Loader profiles. Mojmap source uses identity on
+the 12 named-runtime releases and an authenticated Mojmap→official→TSRG2 plan on the historical
+Forge-namespace 1.20.1 release. Live server execution passes that 1.20.1 release, the original
+1.20.2 event layout, and the modern 1.21.4 layout.
 Historical 1.20.1 is identified as NeoForge through its platform-owned compatibility resource while
 continuing to use the event API it actually exposes.
 
@@ -153,10 +156,11 @@ Run the six-version Vanilla server mapped-source matrix:
   -Java25 C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
 ```
 
-Run the four old-Vanilla MCP mapped-source anchors:
+Run mapped MCP source against all 21 exact old-Vanilla profiles (use `-MinecraftVersion` for a
+focused subset):
 
 ```powershell
-.\scripts\run-vanilla-mcp-server-anchors.ps1 `
+.\scripts\run-vanilla-mcp-server-matrix.ps1 `
   -Java8 C:\path\to\jdk8 -Java25 C:\path\to\current-jdk
 ```
 
@@ -204,21 +208,31 @@ focused subset):
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
+Run Mojmap source against every generated NeoForge release:
+
+```powershell
+.\scripts\run-neoforge-mapped-server-matrix.ps1 `
+  -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
 Cross-check pinned mapping profiles against the authoritative loader target inventory:
 
 ```powershell
 .\scripts\verify-mapping-target-coverage.ps1 -Java C:\path\to\current-jdk
 ```
 
-Fabric and Legacy Fabric are required complete by default. The report also makes the remaining
-static-profile gaps for Vanilla, Forge, and NeoForge explicit instead of treating transition
-witnesses as full coverage.
+Fabric, Legacy Fabric, Forge, and NeoForge are required complete by default. The report also makes
+Vanilla's remaining static-profile gaps explicit instead of treating transition witnesses as full
+coverage; Vanilla additionally has a metadata-driven Mojmap provider for mapped releases.
 
-Run all seven Forge mapped-source anchors in one matrix:
+Run mapped source against every exact generated Forge target (use `-MinecraftVersion` for a focused
+subset). The report lists any catalog row that lacks an exact current-Loader profile rather than
+silently omitting it:
 
 ```powershell
-.\scripts\run-forge-mcp-server-anchor.ps1 `
-  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 -Java25 C:\path\to\jdk25
+.\scripts\run-forge-mapped-server-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
 Run synchronized execution once on every provisioned server runtime:
@@ -239,8 +253,9 @@ Run mod-only synchronized execution without Instrumentation on every Fabric/Forg
 
 The compatibility anchors are transition witnesses, not a support allowlist. Vanilla dedicated-server
 hook discovery is checked against every official stable release from 1.7.10 onward. Loader discovery
-is driven by the generated target inventory; mapped-source coverage is complete for the generated
-Legacy Fabric set and is still expanding for Fabric, Forge, and NeoForge. The focused Legacy Fabric
+is driven by the generated target inventory; static mapped-source coverage is complete for the
+generated Fabric, Legacy Fabric, Forge, and NeoForge sets and is still expanding for old Vanilla.
+The focused Legacy Fabric
 all-activation matrix is:
 
 ```powershell

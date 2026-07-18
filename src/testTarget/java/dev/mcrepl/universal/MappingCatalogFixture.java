@@ -23,16 +23,27 @@ public final class MappingCatalogFixture {
             List<Map<String, Object>> profiles = (List<Map<String, Object>>) all.get("profiles");
             List<Map<String, Object>> dynamic =
                 (List<Map<String, Object>>) all.get("dynamicProviders");
-            check(profiles.size() == 74, "static profile count");
+            check(profiles.size() == 151, "static profile count");
             check(dynamic.size() == 2, "dynamic provider count");
 
             Map<String, Object> neoForge = MappingCatalog.status(
                 null, "neoforge", cache, true, false);
             List<Map<String, Object>> neoForgeDynamic =
                 (List<Map<String, Object>>) neoForge.get("dynamicProviders");
+            List<Map<String, Object>> neoForgeProfiles =
+                (List<Map<String, Object>>) neoForge.get("profiles");
+            check(neoForgeProfiles.size() == 13, "NeoForge exact profile count");
             check(neoForgeDynamic.size() == 1, "NeoForge dynamic provider filter");
             check("neoforge-mojmap".equals(neoForgeDynamic.get(0).get("provider")),
                 "NeoForge provider");
+            Map<String, Object> legacyNeoForge = MappingCatalog.status(
+                "1.20.1", "neoforge", cache, true, false);
+            List<Map<String, Object>> legacyNeoForgeProfiles =
+                (List<Map<String, Object>>) legacyNeoForge.get("profiles");
+            check(legacyNeoForgeProfiles.size() == 1, "NeoForge 1.20.1 exact filter");
+            check("tsrg-v2-official".equals(
+                legacyNeoForgeProfiles.get(0).get("mappingFormat")),
+                "NeoForge 1.20.1 mapping format");
 
             Map<String, Object> forge = MappingCatalog.status(
                 "1.12.2", "forge", cache, true, false);

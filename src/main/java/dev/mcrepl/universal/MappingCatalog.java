@@ -45,6 +45,7 @@ final class MappingCatalog {
             addMatching(profiles, ForgeProvider.catalogProfiles(), minecraftVersion);
         }
         if (loader == null || "neoforge".equals(loader)) {
+            addMatching(profiles, NeoForgeProvider.catalogProfiles(), minecraftVersion);
             dynamicProviders.add(NeoForgeProvider.catalogSummary());
         }
 

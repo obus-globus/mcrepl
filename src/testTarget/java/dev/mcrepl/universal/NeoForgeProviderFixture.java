@@ -11,6 +11,24 @@ public final class NeoForgeProviderFixture {
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 1) throw new IllegalArgumentException("expected cache directory");
         ArtifactCache cache = new ArtifactCache(new File(arguments[0]));
+        if (NeoForgeProvider.catalogProfiles().size() != 13) {
+            throw new AssertionError("failed: exact NeoForge profile count");
+        }
+
+        Map<String, Object> legacy = target(
+            "neoforge", "1.20.1", "authoritative", "forge-official-srg:1.20.1");
+        MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(
+            legacy, "mojmap", null, cache, false, false, false);
+        if (online.stages.size() != 2
+            || !"tsrg-v2-official".equals(online.report.get("mappingFormat"))
+            || ((Number) online.report.get("srgMethods")).intValue() < 40_000) {
+            throw new AssertionError("failed: NeoForge 1.20.1 TSRG2 profile");
+        }
+        MappedSourceProvider.Resolution offline = MappedSourceProvider.resolve(
+            legacy, "mojmap", null, cache, true, false, false);
+        if (!online.report.get("mcpConfigSha256").equals(offline.report.get("mcpConfigSha256"))) {
+            throw new AssertionError("failed: NeoForge 1.20.1 offline mapping profile");
+        }
 
         rejectsDirect(cache, target("forge", "1.21.4", "authoritative", "mojmap"),
             "requires a NeoForge target", "wrong loader");
@@ -19,7 +37,7 @@ public final class NeoForgeProviderFixture {
         rejects(cache, target("neoforge", "1.21.4", "hook-profile", "mojmap"),
             "mojmap", null, "authoritative target Minecraft version", "weak identity");
         rejects(cache, target("neoforge", "1.21.4", "authoritative", "forge-official-srg:1.21.4"),
-            "mojmap", null, "requires a Mojmap runtime", "non-Mojmap runtime");
+            "mojmap", null, "requires runtime namespace mojmap", "non-Mojmap runtime");
         rejects(cache, target("neoforge", "1.21.4", "authoritative", "mojmap"),
             "mojmap", "1.21.3", "target reports 1.21.4", "version mismatch");
         System.out.println("PASS: NeoForge provider validation boundaries");
@@ -65,7 +83,14 @@ public final class NeoForgeProviderFixture {
         target.put("minecraftVersion", version);
         target.put("minecraftVersionConfidence", confidence);
         target.put("loader", loader);
-        target.put("loaderVersion", "test");
+        String loaderVersion = "test";
+        for (Map<String, Object> profile : NeoForgeProvider.catalogProfiles()) {
+            if (version.equals(profile.get("minecraftVersion"))) {
+                loaderVersion = String.valueOf(profile.get("loaderVersion"));
+                break;
+            }
+        }
+        target.put("loaderVersion", loaderVersion);
         target.put("runtimeNamespace", namespace);
         target.put("distributionSide", "dedicated-server");
         Map<String, Object> info = new LinkedHashMap<String, Object>();

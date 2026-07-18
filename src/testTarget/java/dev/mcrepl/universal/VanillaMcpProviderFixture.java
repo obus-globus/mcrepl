@@ -14,6 +14,7 @@ public final class VanillaMcpProviderFixture {
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 1) throw new IllegalArgumentException("expected cache directory");
         ArtifactCache cache = new ArtifactCache(new File(arguments[0]));
+        verifyAllProfiles(cache);
         verifyProfile(cache, "1.7.10", "stable-12", "classic-srg",
             "net/minecraft/util/MathHelper.class");
         verifyLegacyClientOverlay(cache);
@@ -33,11 +34,39 @@ public final class VanillaMcpProviderFixture {
             null, "expected runtime namespace", "wrong runtime namespace");
         rejects(cache, target("1.16.5", "dedicated-server",
                 "mojang-obf:1.16.5:dedicated-server", "authoritative"),
-            null, "supports exact profiles", "unsupported MCP version");
+            null, "no exact profile", "unsupported MCP version");
         rejects(cache, target("1.8.9", "dedicated-server",
                 "mojang-obf:1.8.9:dedicated-server", "unknown"),
             null, "target has no exact version or game artifact evidence", "weak target identity");
         System.out.println("Vanilla MCP provider fixtures passed");
+    }
+
+    private static void verifyAllProfiles(ArtifactCache cache) throws Exception {
+        int count = 0;
+        for (Map<String, Object> row : VanillaMcpProvider.catalogProfiles()) {
+            String version = String.valueOf(row.get("minecraftVersion"));
+            Map<String, Object> target = target(version, "dedicated-server",
+                "mojang-obf:" + version + ":dedicated-server", "authoritative");
+            MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(
+                target, "mcp", null, cache, false, false, false);
+            check(online.stages.size() == 2, version + " submission stages");
+            File compileJar = new File(String.valueOf(online.report.get("compileJar")));
+            ZipFile zip = new ZipFile(compileJar);
+            try {
+                boolean hasMathHelper = zip.getEntry("net/minecraft/util/MathHelper.class") != null
+                    || zip.getEntry("net/minecraft/util/math/MathHelper.class") != null;
+                check(hasMathHelper, version + " MCP MathHelper class");
+            } finally {
+                zip.close();
+            }
+            MappedSourceProvider.Resolution offline = MappedSourceProvider.resolve(
+                target, "mcp", null, cache, true, false, false);
+            check(online.report.get("compileJarSha256").equals(
+                offline.report.get("compileJarSha256")), version + " offline compile JAR");
+            count++;
+        }
+        check(count == 21, "complete Vanilla MCP profile count");
+        System.out.println("Vanilla MCP exact profiles passed: " + count);
     }
 
     private static void verifyProfile(

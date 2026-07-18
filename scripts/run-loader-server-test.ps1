@@ -120,28 +120,8 @@ elseif ($isVanilla) {
 elseif ($isFabric) {
     @('-Xms512m', '-Xmx2g', '-jar', 'fabric-server-launch.jar', 'nogui')
 }
-elseif ($Profile -eq 'forge-26.2') {
-    @('-Xms512m', '-Xmx2g', '@user_jvm_args.txt',
-        '@libraries/net/minecraftforge/forge/26.2-65.0.4/win_args.txt', 'nogui')
-}
-elseif ($Profile -eq 'forge-1.20.1') {
-    @('-Xms512m', '-Xmx2g', '@user_jvm_args.txt',
-        '@libraries/net/minecraftforge/forge/1.20.1-47.4.2/win_args.txt', 'nogui')
-}
-elseif ($Profile -eq 'forge-1.16.5') {
-    @('-Xms512m', '-Xmx2g', '-jar', 'forge-1.16.5-36.2.42.jar', 'nogui')
-}
-elseif ($Profile -eq 'forge-1.13.2') {
-    @('-Xms512m', '-Xmx2g', '-jar', 'forge-1.13.2-25.0.223.jar', 'nogui')
-}
-elseif ($Profile -eq 'forge-1.12.2') {
-    @('-Xms512m', '-Xmx2g', '-jar', 'forge-1.12.2-14.23.5.2859.jar', 'nogui')
-}
-elseif ($Profile -eq 'forge-1.8.9') {
-    @('-Xms512m', '-Xmx2g', '-jar', 'forge-1.8.9-11.15.1.2318-1.8.9-universal.jar', 'nogui')
-}
 else {
-    @('-Xms512m', '-Xmx2g', '-jar', 'forge-1.7.10-10.13.4.1614-1.7.10-universal.jar', 'nogui')
+    throw "Missing generated launch metadata for $Profile. Re-run setup-loader-servers.ps1."
 }
 if ($usesPremain) {
     $agentJar = if ($usesMod) { $installedJar } else { $script:jar }

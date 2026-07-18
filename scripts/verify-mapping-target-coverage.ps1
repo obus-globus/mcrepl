@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)] [string] $Java,
-    [string[]] $RequireCompleteLoader = @('fabric', 'legacy-fabric')
+    [string[]] $RequireCompleteLoader = @('fabric', 'legacy-fabric', 'forge', 'neoforge')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,17 +21,27 @@ if ($LASTEXITCODE -ne 0) { throw "mappings status failed with exit code $LASTEXI
 $catalog = ($catalogText -join "`n") | ConvertFrom-Json
 $profileKeys = @{}
 foreach ($profile in $catalog.profiles) {
-    $profileKeys["$($profile.loader)|$($profile.minecraftVersion)"] = $true
+    $loaderVersion = if ([string]::IsNullOrWhiteSpace([string]$profile.loaderVersion)) {
+        '*'
+    } else { [string]$profile.loaderVersion }
+    $profileKeys["$($profile.loader)|$($profile.minecraftVersion)|$loaderVersion"] = $true
 }
 
 $rows = foreach ($loader in @('vanilla', 'fabric', 'legacy-fabric', 'forge', 'neoforge')) {
     $targets = @($matrix.combinations | Where-Object loader -eq $loader)
     $covered = @($targets | Where-Object {
-        $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)")
+        $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|$($_.loaderVersion)") -or
+            $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|*")
     })
     $missing = @($targets | Where-Object {
-        -not $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)")
-    } | ForEach-Object minecraftVersion)
+        -not $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|$($_.loaderVersion)") -and
+            -not $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|*")
+    } | ForEach-Object {
+        [ordered]@{
+            minecraftVersion = [string]$_.minecraftVersion
+            loaderVersion = if ($null -eq $_.loaderVersion) { $null } else { [string]$_.loaderVersion }
+        }
+    })
     [pscustomobject][ordered]@{
         loader = $loader
         generatedTargets = $targets.Count
