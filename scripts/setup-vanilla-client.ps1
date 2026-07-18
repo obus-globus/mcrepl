@@ -114,7 +114,7 @@ $assetIndexFile = Join-Path (Join-Path $assets 'indexes') "$($metadata.assetInde
 Download-Verified $metadata.assetIndex.url $assetIndexFile $metadata.assetIndex.sha1
 if ($IncludeAssets) {
     $assetIndex = Get-Content -LiteralPath $assetIndexFile -Raw | ConvertFrom-Json
-    $assetDownloads = foreach ($property in $assetIndex.objects.PSObject.Properties) {
+    $assetDownloads = @(foreach ($property in $assetIndex.objects.PSObject.Properties) {
         $hash = [string]$property.Value.hash
         $prefix = $hash.Substring(0, 2)
         [pscustomobject]@{
@@ -122,8 +122,11 @@ if ($IncludeAssets) {
             Uri = "https://resources.download.minecraft.net/$prefix/$hash"
             Destination = Join-Path (Join-Path (Join-Path $assets 'objects') $prefix) $hash
         }
-    }
+    }) | Sort-Object Hash -Unique
     Write-Host "Downloading/verifying $($assetDownloads.Count) asset objects with 24 workers"
+    $assetDownloads | ForEach-Object {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $_.Destination) | Out-Null
+    }
     $assetDownloads | ForEach-Object -Parallel {
         $ErrorActionPreference = 'Stop'
         $expected = $_.Hash.ToUpperInvariant()
@@ -132,7 +135,6 @@ if ($IncludeAssets) {
             if ((Get-FileHash -Algorithm SHA1 -LiteralPath $destination).Hash -eq $expected) { return }
             Remove-Item -LiteralPath $destination -Force
         }
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
         $partial = "$destination.$PID.part"
         try {
             Invoke-WebRequest -Uri $_.Uri -OutFile $partial
@@ -145,6 +147,8 @@ if ($IncludeAssets) {
             Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
         }
     } -ThrottleLimit 24
+    Set-Content -LiteralPath (Join-Path $assets ".complete-$Version") `
+        -Value ([DateTime]::UtcNow.ToString('o')) -Encoding ASCII
 }
 
 if ($null -ne $metadata.logging -and $null -ne $metadata.logging.client) {

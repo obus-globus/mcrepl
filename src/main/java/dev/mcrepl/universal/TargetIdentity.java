@@ -148,6 +148,24 @@ final class TargetIdentity {
         } catch (Throwable ignored) {}
 
         if (!modern) {
+            try {
+                Class<?> fmlLoader = named("net.minecraftforge.fml.loading.FMLLoader", loader);
+                String minecraft = staticStringField(fmlLoader, "mcVersion");
+                if (minecraft != null) {
+                    probe.setVersion(
+                        minecraft, "authoritative", "Forge FMLLoader.mcVersion field");
+                    modern = true;
+                }
+                if (probe.loaderVersion == null) {
+                    probe.loaderVersion = staticStringField(fmlLoader, "forgeVersion");
+                    if (probe.loaderVersion != null) {
+                        probe.loaderEvidence.add("Forge FMLLoader.forgeVersion field");
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        if (!modern) {
             String[] loaderNames = {"cpw.mods.fml.common.Loader", "net.minecraftforge.fml.common.Loader"};
             for (String loaderName : loaderNames) {
                 try {
@@ -427,9 +445,17 @@ final class TargetIdentity {
         return null;
     }
 
-    private static String staticStringField(Class<?> type, String name) {
+    static String staticStringField(Class<?> type, String name) {
         try {
-            Field field = type.getField(name);
+            Field field;
+            try {
+                field = type.getField(name);
+            } catch (NoSuchFieldException notPublic) {
+                field = type.getDeclaredField(name);
+                try {
+                    field.setAccessible(true);
+                } catch (RuntimeException ignored) {}
+            }
             Object value = field.get(null);
             return string(value);
         } catch (Throwable ignored) {

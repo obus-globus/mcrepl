@@ -12,11 +12,13 @@ param(
     [string[]] $Activation = @(
         'agent-only', 'premain-only', 'mod-only', 'mod-then-agent', 'premain-plus-mod'),
     [switch] $SkipSetup,
+    [switch] $Resume,
     [switch] $PlanOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
 $report = Join-Path $projectRoot "build\test-results\${Loader}-client-release-matrix.json"
 if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
@@ -66,6 +68,60 @@ function Select-Java([string] $Version) {
     return $Java8
 }
 
+if (-not (Test-Path -LiteralPath $jar -PathType Leaf)) { throw "Build mcREPL first: $jar" }
+$jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
+$resolvedCliJava = if (Test-Path -LiteralPath $CliJava -PathType Container) {
+    Join-Path $CliJava 'bin\java.exe'
+} else { $CliJava }
+if (-not (Test-Path -LiteralPath $resolvedCliJava -PathType Leaf)) {
+    throw "CLI Java executable not found: $resolvedCliJava"
+}
+$catalogText = & $resolvedCliJava -jar $jar mappings status "--loader=$Loader" --offline
+if ($LASTEXITCODE -ne 0) { throw "Could not read the offline $Loader mapping catalog." }
+$catalog = ($catalogText -join "`n") | ConvertFrom-Json
+$mappingProfiles = @{}
+foreach ($mappingProfile in @($catalog.profiles)) {
+    $mappingProfiles["$($mappingProfile.minecraftVersion)|$($mappingProfile.certifiedLoaderVersion)"] =
+        $mappingProfile
+}
+function Resolve-MappedSnippet($Target) {
+    $version = [string]$Target.minecraftVersion
+    $mappingProfile = $mappingProfiles["$version|$($Target.loaderVersion)"]
+    if ($null -eq $mappingProfile) {
+        throw "No exact $Loader client mapping profile for Minecraft $version / Loader $($Target.loaderVersion)."
+    }
+    $namespace = if ($null -ne $mappingProfile.sourceNamespaces) {
+        [string]@($mappingProfile.sourceNamespaces)[0]
+    } else { [string]$mappingProfile.sourceNamespace }
+    if ($namespace -eq 'mojmap') {
+        return [pscustomobject]@{
+            Namespace = 'mojmap'
+            Source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapClientClassSnippet.java'
+            Expected = 'mojmap-client=class-present;mode=client-main'
+        }
+    }
+    if ($namespace -ne 'yarn') { throw "Unsupported $Loader client source namespace: $namespace" }
+    $file = if ($Loader -eq 'legacy-fabric') {
+        'LegacyYarnServerSnippet.java'
+    } else { 'YarnMathServerSnippet.java' }
+    $expected = if ($Loader -eq 'legacy-fabric') {
+        'legacy-yarn;floor=3;mode=client-main'
+    } else { 'yarn;floor=3;mode=client-main' }
+    return [pscustomobject]@{
+        Namespace = 'yarn'
+        Source = Join-Path $projectRoot "src\testMappedSource\java\spike\$file"
+        Expected = $expected
+    }
+}
+$resumePass = @{}
+if ($Resume -and (Test-Path -LiteralPath $report -PathType Leaf)) {
+    $previous = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+    if ([string]$previous.jarSha256 -eq $jarSha256) {
+        foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
+            $resumePass["$($result.profile)|$($result.activation)"] = $result
+        }
+    }
+}
 $results = @()
 function Write-MatrixReport([bool] $Complete) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $report) | Out-Null
@@ -73,6 +129,7 @@ function Write-MatrixReport([bool] $Complete) {
     [ordered]@{
         schema = 1
         complete = $Complete
+        jarSha256 = $jarSha256
         loader = $Loader
         generatedTargetCount = @(
             $matrix.combinations | Where-Object loader -eq $Loader).Count
@@ -86,8 +143,13 @@ function Write-MatrixReport([bool] $Complete) {
 
 foreach ($target in $targets) {
     $version = [string]$target.minecraftVersion
+    $profile = "${Loader}-client-$version"
+    $mapped = Resolve-MappedSnippet $target
     $provisionError = $null
-    if (-not $SkipSetup) {
+    $missingModes = @($Activation | Where-Object {
+        -not $resumePass.ContainsKey("$profile|$_")
+    })
+    if (-not $SkipSetup -and $missingModes.Count -ne 0) {
         try {
             & (Join-Path $PSScriptRoot 'setup-fabric-client.ps1') -Loader $Loader -Version $version `
                 -LoaderVersion ([string]$target.loaderVersion) -IncludeAssets
@@ -97,22 +159,32 @@ foreach ($target in $targets) {
         }
     }
     foreach ($mode in $Activation) {
+        $key = "$profile|$mode"
+        if ($resumePass.ContainsKey($key)) {
+            $results += $resumePass[$key]
+            Write-Host "RESUME PASS: $profile / $mode"
+            Write-MatrixReport $false
+            continue
+        }
         $started = [DateTime]::UtcNow
         $errorText = $provisionError
         if ($null -eq $errorText) {
             try {
                 & (Join-Path $PSScriptRoot 'run-vanilla-client-hook-test.ps1') `
                     -Loader $Loader -Version $version -Java (Select-Java $version) `
-                    -CliJava $CliJava -Activation $mode
+                    -CliJava $CliJava -Activation $mode -MappedSource $mapped.Source `
+                    -MappedSourceNamespace $mapped.Namespace `
+                    -MappedExpectedResult $mapped.Expected -MappedVerifyOffline
             } catch {
                 $errorText = $_.Exception.Message
                 Write-Error -ErrorAction Continue "${Loader}-client-$version / $mode failed: $errorText"
             }
         }
         $results += [pscustomobject][ordered]@{
-            profile = "${Loader}-client-$version"
+            profile = $profile
             minecraftVersion = $version
             loaderVersion = [string]$target.loaderVersion
+            sourceNamespace = $mapped.Namespace
             activation = $mode
             status = if ($null -eq $errorText) { 'PASS' } else { 'FAIL' }
             durationSeconds = [Math]::Round(([DateTime]::UtcNow - $started).TotalSeconds, 1)

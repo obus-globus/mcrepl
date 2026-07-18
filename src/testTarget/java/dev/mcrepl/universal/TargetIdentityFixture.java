@@ -61,6 +61,12 @@ public final class TargetIdentityFixture {
         } catch (Exception failure) {
             throw new AssertionError("NeoForge version API boundary failed", failure);
         }
+        if (!"1.16.5".equals(TargetIdentity.staticStringField(
+                LegacyForgeFields.class, "mcVersion"))
+            || !"36.2.34".equals(TargetIdentity.staticStringField(
+                LegacyForgeFields.class, "forgeVersion"))) {
+            throw new AssertionError("package-private legacy Forge version fields were not readable");
+        }
         System.out.println("PASS: target identity hook profile and dynamic lanes");
     }
 
@@ -73,6 +79,11 @@ public final class TargetIdentityFixture {
     public static final class InstanceNeoLoader {
         public static InstanceNeoLoader getCurrent() { return new InstanceNeoLoader(); }
         public FakeNeoVersionInfo getVersionInfo() { return new FakeNeoVersionInfo(); }
+    }
+
+    private static final class LegacyForgeFields {
+        static String mcVersion = "1.16.5";
+        static String forgeVersion = "36.2.34";
     }
 
     private static Map<String, Object> target(String distributionSide) {

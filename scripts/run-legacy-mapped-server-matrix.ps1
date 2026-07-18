@@ -2,12 +2,15 @@
 param(
     [Parameter(Mandatory = $true)] [string] $Java8,
     [Parameter(Mandatory = $true)] [string] $Java25,
+    [string] $CliJava = $Java25,
     [string[]] $MinecraftVersion,
-    [switch] $SkipSetup
+    [switch] $SkipSetup,
+    [switch] $Resume
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $serverTest = Join-Path $PSScriptRoot 'run-loader-server-test.ps1'
 $source = Join-Path $projectRoot 'src\testMappedSource\java\spike\LegacyYarnServerSnippet.java'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
@@ -22,11 +25,23 @@ $targets = @($matrix.combinations | Where-Object {
 })
 if ($targets.Count -eq 0) { throw 'No generated Legacy Fabric targets match the requested versions.' }
 $output = Join-Path $projectRoot 'build\test-results\legacy-fabric-mapped-server-matrix.json'
+if (-not (Test-Path -LiteralPath $jar -PathType Leaf)) { throw "Build mcREPL first: $jar" }
+$jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
+$resumePass = @{}
+if ($Resume -and (Test-Path -LiteralPath $output -PathType Leaf)) {
+    $previous = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+    if ([string]$previous.jarSha256 -eq $jarSha256) {
+        foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
+            $resumePass[[string]$result.profile] = $result
+        }
+    }
+}
 
 $provisionErrors = @{}
 if (-not $SkipSetup) {
     foreach ($target in $targets) {
         $profile = "legacy-fabric-$($target.minecraftVersion)"
+        if ($resumePass.ContainsKey($profile)) { continue }
         try {
             & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') `
                 -Profile $profile -Java8 $Java8
@@ -44,6 +59,7 @@ function Write-MatrixReport([bool] $Complete) {
     [ordered]@{
         schema = 1
         complete = $Complete
+        jarSha256 = $jarSha256
         generatedLegacyFabricTargetCount = @(
             $matrix.combinations | Where-Object loader -eq 'legacy-fabric').Count
         selectedTargetCount = $targets.Count
@@ -55,13 +71,19 @@ function Write-MatrixReport([bool] $Complete) {
 foreach ($target in $targets) {
     $version = [string]$target.minecraftVersion
     $profileName = "legacy-fabric-$version"
+    if ($resumePass.ContainsKey($profileName)) {
+        $results += $resumePass[$profileName]
+        Write-Host "RESUME PASS: $profileName"
+        Write-MatrixReport $false
+        continue
+    }
     $started = [DateTime]::UtcNow
     Write-Host "=== $profileName / pinned Legacy Yarn ==="
     if ($provisionErrors.ContainsKey($profileName)) {
         $status = 'FAIL'
         $errorText = "provisioning failed: $($provisionErrors[$profileName])"
     } else { try {
-        & $serverTest -Profile $profileName -Activation agent-only -Java $Java8 -CliJava $Java25 `
+        & $serverTest -Profile $profileName -Activation agent-only -Java $Java8 -CliJava $CliJava `
             -ExpectServerMain -MappedSource $source -MappedSourceNamespace yarn `
             -MappedMinecraftVersion $version `
             -MappedExpectedResult 'legacy-yarn;floor=3;mode=server-main' -MappedVerifyOffline

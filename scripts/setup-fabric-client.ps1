@@ -33,8 +33,9 @@ if ([string]::IsNullOrWhiteSpace($LoaderVersion)) {
 }
 
 $baseSetup = Join-Path $PSScriptRoot 'setup-vanilla-client.ps1'
+$assetCompletion = Join-Path $clientsRoot "assets\.complete-$Version"
 if (-not (Test-Path -LiteralPath (Join-Path $baseClient 'classpath.txt') -PathType Leaf) -or
-    ($IncludeAssets -and -not (Test-Path -LiteralPath (Join-Path $baseClient 'assets\objects') -PathType Container))) {
+    ($IncludeAssets -and -not (Test-Path -LiteralPath $assetCompletion -PathType Leaf))) {
     & $baseSetup -Version $Version -IncludeAssets:$IncludeAssets
 }
 

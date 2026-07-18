@@ -242,6 +242,19 @@ silently omitting it:
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
+Run all five generated mapped-server catalogs in one checkpointed invocation:
+
+```powershell
+.\scripts\run-all-mapped-server-matrices.ps1 `
+  -Java8 C:\path\to\jdk8 -ForgeJava8 C:\path\to\legacy-forge-java8 `
+  -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
+  -Java25 C:\path\to\jdk25 -Resume
+```
+
+This is a 205-release acceptance run, not an anchor suite. Each row executes mapped source online,
+then repeats it from the CLI mapping cache with network access disabled. The aggregate report checks
+the child reports' JAR hash, completion flag, exact result count, and PASS status.
+
 Run synchronized execution once on every provisioned server runtime:
 
 ```powershell
@@ -334,6 +347,19 @@ metadata for Fabric, Legacy Fabric, legacy/plain/modern Forge, and both NeoForge
 `-PlanOnly -SkipTargetRefresh` emits the complete 650-row plan without provisioning or launching.
 The complete live run is available through this driver but has not yet been recorded.
 
+The single server-activation acceptance entry point combines those 650 loader cases with late-agent
+and startup-agent execution on all 75 Vanilla releases:
+
+```powershell
+.\scripts\run-all-server-release-matrices.ps1 `
+  -Java8 C:\path\to\jdk8 -ForgeJava8 C:\path\to\legacy-forge-java8 `
+  -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
+  -Java25 C:\path\to\jdk25 -Resume
+```
+
+Its generated contract is 800 cases. `-Resume` reuses only PASS rows carrying the same distribution
+JAR hash; the aggregate refuses incomplete, stale, short, or non-PASS child reports.
+
 Provision and execute client-main synchronization across all 47 generated Fabric releases and all
 five activation combinations:
 
@@ -359,6 +385,49 @@ metadata and checksum-pinned libraries:
 
 Its generated contract contains 16 releases × five activations = 80 client cases and is likewise
 awaiting live certification.
+
+Forge and NeoForge clients are provisioned into project-owned launcher roots from their exact
+generated loader coordinates. The Forge/NeoForge installer output is normalized into the same client
+hook runner, including legacy launch arguments, modern module/JVM arguments, assets, and the
+version-named client JAR expected by ModLauncher:
+
+```powershell
+.\scripts\run-forge-client-release-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -ForgeJava8 C:\path\to\legacy-forge-java8 `
+  -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+.\scripts\run-neoforge-client-release-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
+Every client row also compiles and runs a namespace-appropriate Minecraft source snippet online and
+offline on `client-main`; a successful raw hook alone is not enough. Run the complete generated
+client contract through one driver:
+
+```powershell
+.\scripts\run-all-client-release-matrices.ps1 `
+  -Java8 C:\path\to\jdk8 -ForgeJava8 C:\path\to\legacy-forge-java8 `
+  -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
+  -Java25 C:\path\to\jdk25 -Resume
+```
+
+`-PlanOnly` currently emits and verifies exactly 800 cases: 150 Vanilla, 235 Fabric, 80 Legacy
+Fabric, 270 Forge, and 65 NeoForge. As with the server aggregate, green lane wrappers cannot hide
+missing or stale child rows.
+
+Run the entire generated release acceptance surface with one command and one resumable aggregate:
+
+```powershell
+.\scripts\run-full-release-acceptance.ps1 `
+  -Java8 C:\path\to\jdk8 -ForgeJava8 C:\path\to\legacy-forge-java8 `
+  -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
+  -Java25 C:\path\to\jdk25 -Resume
+```
+
+The client lane runs concurrently with the server work; mapped-server execution finishes before the
+server activation lane reuses those owned server roots. The aggregate verifies 1,805 concrete cases:
+205 mapped-server releases, 800 server activation cases, and 800 client activation cases.
+`-PlanOnly` verifies the same counts without launching a game.
 
 For the owned Vanilla client and integrated server:
 

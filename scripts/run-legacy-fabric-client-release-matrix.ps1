@@ -10,6 +10,7 @@ param(
     [string[]] $Activation = @(
         'agent-only', 'premain-only', 'mod-only', 'mod-then-agent', 'premain-plus-mod'),
     [switch] $SkipSetup,
+    [switch] $Resume,
     [switch] $PlanOnly
 )
 

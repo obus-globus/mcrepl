@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory = $true)] [string] $Java25,
     [string] $CliJava = $Java25,
     [string[]] $MinecraftVersion,
-    [switch] $SkipSetup
+    [switch] $SkipSetup,
+    [switch] $Resume
 )
 
 $ErrorActionPreference = 'Stop'
@@ -105,11 +106,22 @@ if ($selected.Count -eq 0) {
     throw 'None of the requested generated Forge targets has an exact mapping profile.'
 }
 $output = Join-Path $projectRoot 'build\test-results\forge-mapped-server-matrix.json'
+$jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
+$resumePass = @{}
+if ($Resume -and (Test-Path -LiteralPath $output -PathType Leaf)) {
+    $previous = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+    if ([string]$previous.jarSha256 -eq $jarSha256) {
+        foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
+            $resumePass[[string]$result.profile] = $result
+        }
+    }
+}
 
 $provisionErrors = @{}
 if (-not $SkipSetup) {
     foreach ($target in $selected) {
         $profileName = "forge-$($target.minecraftVersion)"
+        if ($resumePass.ContainsKey($profileName)) { continue }
         try {
             & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profileName `
                 -Java8 $resolvedJava8 -Java17 $resolvedJava17 `
@@ -128,6 +140,7 @@ function Write-MatrixReport([bool] $Complete) {
     [ordered]@{
         schema = 1
         complete = $Complete
+        jarSha256 = $jarSha256
         generatedForgeTargetCount = $allTargets.Count
         requestedTargetCount = $requestedTargets.Count
         exactMappedTargetCount = $selected.Count
@@ -147,6 +160,12 @@ foreach ($target in $selected) {
     $mappingProfile = $profilesByTarget["$version|$($target.loaderVersion)"]
     $snippet = Resolve-MappedSnippet $mappingProfile
     $profileName = "forge-$version"
+    if ($resumePass.ContainsKey($profileName)) {
+        $results += $resumePass[$profileName]
+        Write-Host "RESUME PASS: $profileName"
+        Write-MatrixReport $false
+        continue
+    }
     $started = [DateTime]::UtcNow
     Write-Host "=== $profileName / Forge $($target.loaderVersion) / $($mappingProfile.sourceNamespace) ==="
     if ($provisionErrors.ContainsKey($profileName)) {

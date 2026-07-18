@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory = $true)] [string] $Java25,
     [string] $CliJava = $Java25,
     [string[]] $MinecraftVersion,
-    [switch] $SkipSetup
+    [switch] $SkipSetup,
+    [switch] $Resume
 )
 
 $ErrorActionPreference = 'Stop'
@@ -90,6 +91,16 @@ $targets = @($matrix.combinations | Where-Object {
 })
 if ($targets.Count -eq 0) { throw 'No generated Vanilla targets match the requested versions.' }
 $output = Join-Path $projectRoot 'build\test-results\vanilla-mapped-server-matrix.json'
+$jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
+$resumePass = @{}
+if ($Resume -and (Test-Path -LiteralPath $output -PathType Leaf)) {
+    $previous = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+    if ([string]$previous.jarSha256 -eq $jarSha256) {
+        foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
+            $resumePass[[string]$result.profile] = $result
+        }
+    }
+}
 
 $catalogText = & $resolvedCliJava -jar $jar mappings status --loader=vanilla --offline
 if ($LASTEXITCODE -ne 0) { throw "mappings status failed with exit code $LASTEXITCODE" }
@@ -105,6 +116,7 @@ $provisionErrors = @{}
 if (-not $SkipSetup) {
     foreach ($target in $targets) {
         $profileName = "vanilla-$($target.minecraftVersion)"
+        if ($resumePass.ContainsKey($profileName)) { continue }
         try {
             & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profileName `
                 -Java8 $resolvedJava8 -Java17 $resolvedJava17 `
@@ -123,6 +135,7 @@ function Write-MatrixReport([bool] $Complete) {
     [ordered]@{
         schema = 1
         complete = $Complete
+        jarSha256 = $jarSha256
         generatedVanillaTargetCount = @(
             $matrix.combinations | Where-Object loader -eq 'vanilla').Count
         selectedTargetCount = $targets.Count
@@ -136,6 +149,12 @@ function Write-MatrixReport([bool] $Complete) {
 foreach ($target in $targets) {
     $version = [string]$target.minecraftVersion
     $profileName = "vanilla-$version"
+    if ($resumePass.ContainsKey($profileName)) {
+        $results += $resumePass[$profileName]
+        Write-Host "RESUME PASS: $profileName"
+        Write-MatrixReport $false
+        continue
+    }
     $mappingProfile = $profilesByVersion[$version]
     $sourceNamespace = if ($null -eq $mappingProfile) { 'mojmap' } else {
         [string]$mappingProfile.sourceNamespace

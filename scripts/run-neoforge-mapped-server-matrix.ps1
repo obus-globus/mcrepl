@@ -5,11 +5,13 @@ param(
     [Parameter(Mandatory = $true)] [string] $Java25,
     [string] $CliJava = $Java25,
     [string[]] $MinecraftVersion,
-    [switch] $SkipSetup
+    [switch] $SkipSetup,
+    [switch] $Resume
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $serverTest = Join-Path $PSScriptRoot 'run-loader-server-test.ps1'
 $source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapServerSnippet.java'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
@@ -24,6 +26,17 @@ $targets = @($matrix.combinations | Where-Object {
 })
 if ($targets.Count -eq 0) { throw 'No generated NeoForge targets match the requested versions.' }
 $output = Join-Path $projectRoot 'build\test-results\neoforge-mapped-server-matrix.json'
+if (-not (Test-Path -LiteralPath $jar -PathType Leaf)) { throw "Build mcREPL first: $jar" }
+$jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
+$resumePass = @{}
+if ($Resume -and (Test-Path -LiteralPath $output -PathType Leaf)) {
+    $previous = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+    if ([string]$previous.jarSha256 -eq $jarSha256) {
+        foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
+            $resumePass[[string]$result.profile] = $result
+        }
+    }
+}
 
 function Resolve-MinecraftJava([string] $Version) {
     if ($Version -match '^26\.') { return $Java25 }
@@ -38,6 +51,7 @@ $provisionErrors = @{}
 if (-not $SkipSetup) {
     foreach ($target in $targets) {
         $profile = "neoforge-$($target.minecraftVersion)"
+        if ($resumePass.ContainsKey($profile)) { continue }
         try {
             & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profile `
                 -Java17 $Java17 -Java21 $Java21 -Java25 $Java25
@@ -55,6 +69,7 @@ function Write-MatrixReport([bool] $Complete) {
     [ordered]@{
         schema = 1
         complete = $Complete
+        jarSha256 = $jarSha256
         generatedNeoForgeTargetCount = @(
             $matrix.combinations | Where-Object loader -eq 'neoforge').Count
         selectedTargetCount = $targets.Count
@@ -66,6 +81,12 @@ function Write-MatrixReport([bool] $Complete) {
 foreach ($target in $targets) {
     $version = [string]$target.minecraftVersion
     $profile = "neoforge-$version"
+    if ($resumePass.ContainsKey($profile)) {
+        $results += $resumePass[$profile]
+        Write-Host "RESUME PASS: $profile"
+        Write-MatrixReport $false
+        continue
+    }
     $started = [DateTime]::UtcNow
     Write-Host "=== $profile / NeoForge $($target.loaderVersion) / Mojmap ==="
     if ($provisionErrors.ContainsKey($profile)) {

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)] [string] $Java8,
+    [string] $ForgeJava8 = $Java8,
     [Parameter(Mandatory = $true)] [string] $Java17,
     [Parameter(Mandatory = $true)] [string] $Java21,
     [Parameter(Mandatory = $true)] [string] $Java25,
@@ -15,6 +16,7 @@ param(
     [switch] $SkipTargetRefresh,
     [switch] $PlanOnly,
     [switch] $RetryFailures,
+    [switch] $Resume,
     [switch] $StopOnFailure
 )
 
@@ -22,12 +24,13 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
 $outputFile = Join-Path $projectRoot 'build\test-results\loader-release-matrix.json'
+$jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 if (-not $SkipTargetRefresh -or -not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
     & (Join-Path $PSScriptRoot 'resolve-target-matrix.ps1') -Output $matrixFile
 }
 $targetMatrix = Get-Content -LiteralPath $matrixFile -Raw | ConvertFrom-Json
 
-function Resolve-MinecraftJava([string] $Version) {
+function Resolve-MinecraftJava([string] $Version, [string] $TargetLoader) {
     if ($Version -match '^26\.') { return $Java25 }
     $parts = $Version.Split('.')
     if ($parts.Length -lt 2 -or $parts[0] -ne '1') {
@@ -37,6 +40,7 @@ function Resolve-MinecraftJava([string] $Version) {
     $patch = if ($parts.Length -ge 3) { [int]$parts[2] } else { 0 }
     if ($minor -ge 21 -or ($minor -eq 20 -and $patch -ge 5)) { return $Java21 }
     if ($minor -ge 17) { return $Java17 }
+    if ($TargetLoader -eq 'forge') { return $ForgeJava8 }
     return $Java8
 }
 
@@ -55,9 +59,14 @@ $cases = foreach ($target in $targets) {
             minecraftVersion = [string]$target.minecraftVersion
             loaderVersion = [string]$target.loaderVersion
             activation = $mode
-            java = Resolve-MinecraftJava ([string]$target.minecraftVersion)
+            java = Resolve-MinecraftJava ([string]$target.minecraftVersion) ([string]$target.loader)
         }
     }
+}
+$allCases = @($cases)
+$requestedCaseKeys = @{}
+foreach ($case in $allCases) {
+    $requestedCaseKeys["$($case.profile)|$($case.activation)"] = $true
 }
 
 if ($PlanOnly) {
@@ -74,18 +83,43 @@ if ($PlanOnly) {
     return
 }
 
+if (-not (Test-Path -LiteralPath $jar -PathType Leaf)) { throw "Build mcREPL first: $jar" }
+$jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
+if ($RetryFailures -and $Resume) { throw 'Use either -RetryFailures or -Resume, not both.' }
 $prior = @()
-if ($RetryFailures) {
+$reusePrior = $false
+if ($RetryFailures -or $Resume) {
     if (-not (Test-Path -LiteralPath $outputFile -PathType Leaf)) {
-        throw "No prior loader matrix exists to retry: $outputFile"
+        if ($RetryFailures) { throw "No prior loader matrix exists to retry: $outputFile" }
+        Write-Host 'RESUME: no prior loader matrix exists; running every requested case.'
+    } else {
+        $priorDocument = Get-Content -LiteralPath $outputFile -Raw | ConvertFrom-Json
+        if ($RetryFailures -or [string]$priorDocument.jarSha256 -eq $jarSha256) {
+            $reusePrior = $true
+            $prior = @($priorDocument.results | Where-Object {
+                $requestedCaseKeys.ContainsKey("$($_.profile)|$($_.activation)")
+            })
+        } else {
+            Write-Host 'RESUME: prior loader rows belong to another JAR; running every requested case.'
+        }
     }
-    $priorDocument = Get-Content -LiteralPath $outputFile -Raw | ConvertFrom-Json
-    $prior = @($priorDocument.results)
-    $failedKeys = @($prior | Where-Object status -eq 'FAIL' |
-        ForEach-Object { "$($_.profile)|$($_.activation)" })
-    $cases = @($cases | Where-Object { $failedKeys -contains "$($_.profile)|$($_.activation)" })
+}
+if ($reusePrior) {
+    $selectedKeys = if ($RetryFailures) {
+        @($prior | Where-Object status -eq 'FAIL' |
+            ForEach-Object { "$($_.profile)|$($_.activation)" })
+    } else {
+        $passedKeys = @($prior | Where-Object status -eq 'PASS' |
+            ForEach-Object { "$($_.profile)|$($_.activation)" })
+        @($cases | Where-Object {
+            $passedKeys -notcontains "$($_.profile)|$($_.activation)"
+        } | ForEach-Object { "$($_.profile)|$($_.activation)" })
+    }
+    $cases = @($cases | Where-Object {
+        $selectedKeys -contains "$($_.profile)|$($_.activation)"
+    })
     if ($cases.Count -eq 0) {
-        Write-Host 'PASS: prior loader release matrix has no requested failures to retry'
+        Write-Host 'PASS: prior loader release matrix already satisfies the requested cases'
         return
     }
 }
@@ -94,7 +128,7 @@ $results = @()
 $provisionErrors = @{}
 
 function Merge-PriorResults([object[]] $Current) {
-    if (-not $RetryFailures) { return @($Current) }
+    if (-not $reusePrior) { return @($Current) }
     $keys = @($Current | ForEach-Object { "$($_.profile)|$($_.activation)" })
     return @($prior | Where-Object {
         $keys -notcontains "$($_.profile)|$($_.activation)"
@@ -108,9 +142,10 @@ function Write-MatrixReport([object[]] $Current, [bool] $Complete) {
     [ordered]@{
         schema = 1
         complete = $Complete
+        jarSha256 = $jarSha256
         generatedCombinationCount = [int]$targetMatrix.combinationCount
         selectedLoaderTargetCount = $targets.Count
-        plannedCaseCount = @($cases).Count
+        plannedCaseCount = $allCases.Count
         activations = @($Activation)
         results = $documentResults
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temporary -Encoding UTF8
@@ -161,10 +196,10 @@ foreach ($case in $cases) {
     if ($status -eq 'FAIL' -and $StopOnFailure) { break }
 }
 
-$completedAllCases = @($results).Count -eq @($cases).Count
-$results = @(Merge-PriorResults $results)
+$finalResults = @(Merge-PriorResults $results)
+$completedAllCases = $finalResults.Count -eq $allCases.Count
 Write-MatrixReport $results $completedAllCases
 
-$failures = @($results | Where-Object status -eq 'FAIL')
-Write-Host "LOADER MATRIX: pass=$(@($results | Where-Object status -eq 'PASS').Count) fail=$($failures.Count) report=$outputFile"
+$failures = @($finalResults | Where-Object status -eq 'FAIL')
+Write-Host "LOADER MATRIX: pass=$(@($finalResults | Where-Object status -eq 'PASS').Count) fail=$($failures.Count) report=$outputFile"
 if ($failures.Count -ne 0) { throw "$($failures.Count) loader release matrix case(s) failed." }

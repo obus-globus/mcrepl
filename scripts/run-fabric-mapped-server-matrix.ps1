@@ -6,11 +6,13 @@ param(
     [Parameter(Mandatory = $true)] [string] $Java25,
     [string] $CliJava = $Java25,
     [string[]] $MinecraftVersion,
-    [switch] $SkipSetup
+    [switch] $SkipSetup,
+    [switch] $Resume
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $serverTest = Join-Path $PSScriptRoot 'run-loader-server-test.ps1'
 $mojmapSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapServerSnippet.java'
 $yarnSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\YarnMathServerSnippet.java'
@@ -26,6 +28,17 @@ $targets = @($matrix.combinations | Where-Object {
 })
 if ($targets.Count -eq 0) { throw 'No generated Fabric targets match the requested versions.' }
 $output = Join-Path $projectRoot 'build\test-results\fabric-mapped-server-matrix.json'
+if (-not (Test-Path -LiteralPath $jar -PathType Leaf)) { throw "Build mcREPL first: $jar" }
+$jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
+$resumePass = @{}
+if ($Resume -and (Test-Path -LiteralPath $output -PathType Leaf)) {
+    $previous = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+    if ([string]$previous.jarSha256 -eq $jarSha256) {
+        foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
+            $resumePass[[string]$result.profile] = $result
+        }
+    }
+}
 
 function Resolve-MinecraftJava([string] $Version) {
     if ($Version -match '^26\.') { return $Java25 }
@@ -41,6 +54,7 @@ $provisionErrors = @{}
 if (-not $SkipSetup) {
     foreach ($target in $targets) {
         $profile = "fabric-$($target.minecraftVersion)"
+        if ($resumePass.ContainsKey($profile)) { continue }
         try {
             & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profile `
                 -Java8 $Java8 -Java17 $Java17 -Java21 $Java21 -Java25 $Java25
@@ -58,6 +72,7 @@ function Write-MatrixReport([bool] $Complete) {
     [ordered]@{
         schema = 1
         complete = $Complete
+        jarSha256 = $jarSha256
         generatedFabricTargetCount = @(
             $matrix.combinations | Where-Object loader -eq 'fabric').Count
         selectedTargetCount = $targets.Count
@@ -69,6 +84,12 @@ function Write-MatrixReport([bool] $Complete) {
 foreach ($target in $targets) {
     $version = [string]$target.minecraftVersion
     $profile = "fabric-$version"
+    if ($resumePass.ContainsKey($profile)) {
+        $results += $resumePass[$profile]
+        Write-Host "RESUME PASS: $profile"
+        Write-MatrixReport $false
+        continue
+    }
     $sourceNamespace = if ($version -in @('1.14', '1.14.1', '1.14.2', '1.14.3')) {
         'yarn'
     } else { 'mojmap' }
