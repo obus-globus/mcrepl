@@ -1,5 +1,7 @@
 package dev.mcrepl.universal;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -66,6 +68,16 @@ public final class TargetIdentityFixture {
             || !"36.2.34".equals(TargetIdentity.staticStringField(
                 LegacyForgeFields.class, "forgeVersion"))) {
             throw new AssertionError("package-private legacy Forge version fields were not readable");
+        }
+        try {
+            String embedded = TargetIdentity.versionJson(new ByteArrayInputStream(
+                ("{\"id\":\"1.21.11\",\"name\":\"1.21.11\",\"stable\":true}")
+                    .getBytes(StandardCharsets.UTF_8)));
+            if (!"1.21.11".equals(embedded)) {
+                throw new AssertionError("embedded game version was not decoded: " + embedded);
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("embedded game version boundary failed", failure);
         }
         System.out.println("PASS: target identity hook profile and dynamic lanes");
     }

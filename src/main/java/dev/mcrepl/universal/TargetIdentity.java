@@ -1,12 +1,16 @@
 package dev.mcrepl.universal;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,6 +26,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
 /** Fail-closed target identity and typed artifact-origin evidence. */
 final class TargetIdentity {
@@ -253,8 +259,59 @@ final class TargetIdentity {
             String version = firstString(server, "getServerVersion", "getMinecraftVersion");
             if (version != null) {
                 probe.setVersion(normalizeVersion(version), "authoritative", "MinecraftServer version API");
+                return;
             }
         } catch (Throwable ignored) {}
+        try {
+            Class<?> server = named("net.minecraft.server.MinecraftServer", loader);
+            String version = embeddedGameVersion(server);
+            if (version != null) {
+                probe.setVersion(version, "authoritative", "Minecraft game artifact version.json");
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static String embeddedGameVersion(Class<?> gameType) throws Exception {
+        CodeSource source = codeSource(gameType);
+        if (source == null || source.getLocation() == null
+            || !"file".equalsIgnoreCase(source.getLocation().getProtocol())) return null;
+        File origin = new File(source.getLocation().toURI());
+        if (origin.isDirectory()) {
+            File version = new File(origin, "version.json");
+            if (!version.isFile()) return null;
+            InputStream input = new FileInputStream(version);
+            try { return versionJson(input); }
+            finally { input.close(); }
+        }
+        JarFile jar = new JarFile(origin);
+        try {
+            JarEntry entry = jar.getJarEntry("version.json");
+            if (entry == null || entry.getSize() > 65536L) return null;
+            InputStream input = jar.getInputStream(entry);
+            try { return versionJson(input); }
+            finally { input.close(); }
+        } finally {
+            jar.close();
+        }
+    }
+
+    static String versionJson(InputStream input) throws Exception {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int total = 0;
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            total += read;
+            if (total > 65536) throw new IllegalArgumentException("version.json exceeds 64 KiB");
+            output.write(buffer, 0, read);
+        }
+        Map<String, Object> document = Json.decodeObject(
+            new String(output.toByteArray(), StandardCharsets.UTF_8));
+        String id = string(document.get("id"));
+        if (id == null) id = string(document.get("name"));
+        if (id == null) return null;
+        Matcher matcher = MINECRAFT_VERSION.matcher(id.trim());
+        return matcher.matches() ? matcher.group(1) : null;
     }
 
     private static void probeRuntimeSymbols(
