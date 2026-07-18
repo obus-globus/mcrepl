@@ -147,6 +147,12 @@ val verifyUniversalJar by tasks.registering {
             check(zip.getEntry("dev/mcrepl/universal/internal/xz/LZMAInputStream.class") != null) {
                 "relocated XZ decoder is missing"
             }
+            check(zip.getEntry("META-INF/neoforge.mods.toml") != null) {
+                "NeoForge mod metadata is missing"
+            }
+            check(zip.getEntry("dev/mcrepl/universal/loader/NeoForgeEntrypoint.class") != null) {
+                "NeoForge javafml entrypoint is missing"
+            }
             val forbidden = listOf(
                 "net/fabricmc/api/ModInitializer.class",
                 "cpw/mods/fml/common/Mod.class",
@@ -157,6 +163,11 @@ val verifyUniversalJar by tasks.registering {
                 "net/minecraftforge/fml/common/gameevent/TickEvent.class",
                 "net/minecraftforge/eventbus/api/SubscribeEvent.class",
                 "net/minecraftforge/event/TickEvent.class",
+                "net/neoforged/fml/common/Mod.class",
+                "net/neoforged/bus/api/SubscribeEvent.class",
+                "net/neoforged/neoforge/event/TickEvent.class",
+                "net/neoforged/neoforge/event/tick/ServerTickEvent.class",
+                "net/neoforged/neoforge/client/event/ClientTickEvent.class",
                 "dev/mcrepl/universal/hook/HookBridge.class",
                 "org/tukaani/xz/LZMAInputStream.class",
                 "META-INF/versions/9/module-info.class",
@@ -270,6 +281,13 @@ tasks.register<JavaExec>("verifyTargetIdentity") {
     mainClass.set("dev.mcrepl.universal.TargetIdentityFixture")
 }
 
+tasks.register<JavaExec>("verifyRuntimeDetector") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.RuntimeDetectorFixture")
+}
+
 tasks.register<JavaExec>("verifyNameMappings") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -320,6 +338,15 @@ tasks.register<JavaExec>("verifyLegacyFabricProvider") {
     args(layout.buildDirectory.dir("test-legacy-fabric-validation-cache").get().asFile.absolutePath)
 }
 
+tasks.register<JavaExec>("verifyNeoForgeProvider") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Proves fail-closed NeoForge provider identity and namespace boundaries offline."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.NeoForgeProviderFixture")
+    args(layout.buildDirectory.dir("test-neoforge-validation-cache").get().asFile.absolutePath)
+}
+
 tasks.register<JavaExec>("verifyForgeProvider") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -366,8 +393,10 @@ tasks.register("prepareMcRepl") {
         verifyUniversalJar, tasks.named("verifyGateDTransform"), tasks.named("verifyHookCatalog"),
         tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyExplicitDiscovery"),
         tasks.named("verifyAttachBackends"), tasks.named("verifySourcePreparation"),
-        tasks.named("verifyTargetIdentity"), tasks.named("verifyNameMappings"),
+        tasks.named("verifyTargetIdentity"), tasks.named("verifyRuntimeDetector"),
+        tasks.named("verifyNameMappings"),
         tasks.named("verifyMappingCatalog"), tasks.named("verifyCliHelp"),
-        tasks.named("verifyArtifactCache"), tasks.named("verifyLegacyFabricProvider"))
+        tasks.named("verifyArtifactCache"), tasks.named("verifyLegacyFabricProvider"),
+        tasks.named("verifyNeoForgeProvider"))
     group = "verification"
 }

@@ -91,6 +91,12 @@ is checksum-pinned. Forge 26.2 uses a pinned, explicit Mojmap identity profile. 
 Minecraft ABI; compile inputs are explicitly reported as unpatched, so Forge-added Minecraft
 members are not yet claimed.
 
+NeoForge has its own javafml entrypoint and metadata, runtime/side/version detection, and mod-only
+tick adapters for the original 1.20.2-1.20.4 event layout and the current split server/client tick
+events. Mojmap source is available when the authenticated NeoForge runtime reports official names;
+other NeoForge runtime namespaces fail closed. NeoForge live loader certification and provisioning
+remain in progress.
+
 The artifact cache defaults to the platform user cache and can be changed with `--cache=<directory>`
 or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` refreshes provider
 references. Minecraft artifacts, mappings, and generated named JARs are cached locally and are not
@@ -208,10 +214,10 @@ Run mod-only synchronized execution without Instrumentation on every Fabric/Forg
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-The current owned anchors are Vanilla 1.7.10, 1.8.9, 1.12.2, 1.13.2, 1.14.4, 1.16.5, 1.17.1, 1.20.1,
-1.21.4, and 26.2; Legacy Fabric 1.7.10 and 1.12.2; Fabric 26.2 and 1.21.4; and Forge 26.2,
-1.20.1, 1.16.5, 1.13.2, 1.12.2, 1.8.9, and 1.7.10. The focused Legacy Fabric all-activation
-matrix is:
+The compatibility anchors are transition witnesses, not a support allowlist. Vanilla dedicated-server
+hook discovery is checked against every official stable release from 1.7.10 onward. Loader mod
+discovery and mapped-source providers are still expanding from the currently provisioned Legacy
+Fabric, Fabric, and Forge transition witnesses. The focused Legacy Fabric all-activation matrix is:
 
 ```powershell
 .\scripts\run-legacy-fabric-server-matrix.ps1 `
@@ -234,14 +240,33 @@ The complete activation regression remains:
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
+Run late-attach and premain server-main execution over every stable Vanilla release (or pass an
+explicit `-MinecraftVersion` subset while developing a new structural family):
+
+```powershell
+.\scripts\run-vanilla-release-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
 Audit official Vanilla server JARs against the exact hook catalog without launching them:
 
 ```powershell
 .\scripts\inventory-vanilla-hooks.ps1
 ```
 
-The default inventory spans nine boundary versions from 1.7.10 through 26.2, verifies Mojang
-checksums, handles modern nested server bundles, and writes `build/reports/hook-inventory.json`.
+The default inventory derives every stable release from Mojang's manifest down through 1.7.10,
+verifies Mojang checksums, handles modern nested server bundles, and fails unless every release
+matches exactly one hook plan. It writes `build/reports/hook-inventory.json`.
+
+Generate the complete target combination matrix from authoritative loader metadata:
+
+```powershell
+.\scripts\resolve-target-matrix.ps1
+```
+
+This records Vanilla for every stable release, Fabric or Legacy Fabric where its metadata publishes
+the game version, Forge where a promoted/Maven build exists, and NeoForge where its Maven line exists.
 
 For the owned Vanilla client and integrated server:
 

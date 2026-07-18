@@ -101,8 +101,16 @@ public final class HookCatalogFixture {
         MethodVisitor target = writer.visitMethod(Opcodes.ACC_PROTECTED, plan.methodName,
             plan.methodDescriptor, null, null);
         target.visitCode();
+        if (plan.requiredTargetCallName != null) {
+            int calls = plan.requiredTargetCallCount < 0 ? 1 : plan.requiredTargetCallCount;
+            for (int index = 0; index < calls; index++) {
+                target.visitVarInsn(Opcodes.ALOAD, 0);
+                target.visitMethodInsn(Opcodes.INVOKEVIRTUAL, plan.targetInternalName,
+                    plan.requiredTargetCallName, plan.requiredTargetCallDescriptor, false);
+            }
+        }
         target.visitInsn(Opcodes.RETURN);
-        target.visitMaxs(0, argumentSlots(plan.methodDescriptor) + 1);
+        target.visitMaxs(1, argumentSlots(plan.methodDescriptor) + 1);
         target.visitEnd();
     }
 

@@ -25,25 +25,42 @@ if (-not $SkipSetup) {
     & $setup -Java8 $Java8 -Java17 $Java17 -Java21 $Java21 -Java25 $Java25
 }
 
-$cases = @(
-    [pscustomobject]@{ Profile = 'vanilla-1.7.10'; Activation = 'agent-only';     Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.7.10'; Activation = 'premain-only';   Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.8.9'; Activation = 'agent-only';      Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.8.9'; Activation = 'premain-only';    Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.12.2'; Activation = 'agent-only';     Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.12.2'; Activation = 'premain-only';   Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.13.2'; Activation = 'agent-only';     Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.13.2'; Activation = 'premain-only';   Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.16.5'; Activation = 'agent-only';     Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.16.5'; Activation = 'premain-only';   Java = $Java8 },
-    [pscustomobject]@{ Profile = 'vanilla-1.17.1'; Activation = 'agent-only';     Java = $Java17 },
-    [pscustomobject]@{ Profile = 'vanilla-1.17.1'; Activation = 'premain-only';   Java = $Java17 },
-    [pscustomobject]@{ Profile = 'vanilla-1.20.1'; Activation = 'agent-only';     Java = $Java17 },
-    [pscustomobject]@{ Profile = 'vanilla-1.20.1'; Activation = 'premain-only';   Java = $Java17 },
-    [pscustomobject]@{ Profile = 'vanilla-1.21.4'; Activation = 'agent-only';     Java = $Java21 },
-    [pscustomobject]@{ Profile = 'vanilla-1.21.4'; Activation = 'premain-only';   Java = $Java21 },
-    [pscustomobject]@{ Profile = 'vanilla-26.2';   Activation = 'agent-only';     Java = $Java25 },
-    [pscustomobject]@{ Profile = 'vanilla-26.2';   Activation = 'premain-only';   Java = $Java25 },
+$manifest = Invoke-RestMethod -Uri 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
+$stableVersions = @()
+foreach ($entry in $manifest.versions) {
+    if ($entry.type -ne 'release') { continue }
+    $stableVersions += $entry.id
+    if ($entry.id -eq '1.7.10') { break }
+}
+if ($stableVersions.Count -eq 0 -or $stableVersions[-1] -ne '1.7.10') {
+    throw 'The official release manifest did not contain the 1.7.10 support floor.'
+}
+
+function Resolve-MinecraftJava([string] $Version) {
+    if ($Version -match '^26\.') { return $Java25 }
+    $parts = $Version.Split('.')
+    if ($parts.Length -lt 2 -or $parts[0] -ne '1') {
+        throw "Cannot select a Java runtime for Minecraft $Version"
+    }
+    $minor = [int]$parts[1]
+    $patch = if ($parts.Length -ge 3) { [int]$parts[2] } else { 0 }
+    if ($minor -ge 21 -or ($minor -eq 20 -and $patch -ge 5)) { return $Java21 }
+    if ($minor -ge 17) { return $Java17 }
+    return $Java8
+}
+
+$vanillaCases = @()
+foreach ($version in $stableVersions) {
+    $java = Resolve-MinecraftJava $version
+    $vanillaCases += [pscustomobject]@{
+        Profile = "vanilla-$version"; Activation = 'agent-only'; Java = $java
+    }
+    $vanillaCases += [pscustomobject]@{
+        Profile = "vanilla-$version"; Activation = 'premain-only'; Java = $java
+    }
+}
+
+$cases = $vanillaCases + @(
     [pscustomobject]@{ Profile = 'legacy-fabric-1.7.10'; Activation = 'mod-then-agent'; Java = $Java8 },
     [pscustomobject]@{ Profile = 'legacy-fabric-1.7.10'; Activation = 'agent-only'; Java = $Java8 },
     [pscustomobject]@{ Profile = 'legacy-fabric-1.7.10'; Activation = 'premain-only'; Java = $Java8 },

@@ -17,7 +17,8 @@ final class MappingCatalog {
         boolean offline,
         boolean refresh) throws Exception {
         if (loader != null && !"vanilla".equals(loader) && !"fabric".equals(loader)
-            && !"legacy-fabric".equals(loader) && !"forge".equals(loader)) {
+            && !"legacy-fabric".equals(loader) && !"forge".equals(loader)
+            && !"neoforge".equals(loader)) {
             throw new IllegalArgumentException("unsupported loader filter: " + loader);
         }
         ArtifactCache cache = new ArtifactCache(
@@ -42,6 +43,9 @@ final class MappingCatalog {
         }
         if (loader == null || "forge".equals(loader)) {
             addMatching(profiles, ForgeProvider.catalogProfiles(), minecraftVersion);
+        }
+        if (loader == null || "neoforge".equals(loader)) {
+            dynamicProviders.add(NeoForgeProvider.catalogSummary());
         }
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();

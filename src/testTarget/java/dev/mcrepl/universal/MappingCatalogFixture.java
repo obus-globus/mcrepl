@@ -24,7 +24,15 @@ public final class MappingCatalogFixture {
             List<Map<String, Object>> dynamic =
                 (List<Map<String, Object>>) all.get("dynamicProviders");
             check(profiles.size() == 15, "static profile count");
-            check(dynamic.size() == 1, "dynamic provider count");
+            check(dynamic.size() == 2, "dynamic provider count");
+
+            Map<String, Object> neoForge = MappingCatalog.status(
+                null, "neoforge", cache, true, false);
+            List<Map<String, Object>> neoForgeDynamic =
+                (List<Map<String, Object>>) neoForge.get("dynamicProviders");
+            check(neoForgeDynamic.size() == 1, "NeoForge dynamic provider filter");
+            check("neoforge-mojmap".equals(neoForgeDynamic.get(0).get("provider")),
+                "NeoForge provider");
 
             Map<String, Object> forge = MappingCatalog.status(
                 "1.12.2", "forge", cache, true, false);

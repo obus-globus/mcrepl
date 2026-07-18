@@ -51,9 +51,13 @@ final class MappedSourceProvider {
             return ForgeProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
         }
+        if ("neoforge".equals(loader)) {
+            return NeoForgeProvider.resolve(
+                targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
+        }
         throw new IllegalArgumentException(
             "mapped source is not implemented for loader=" + loader
-                + "; supported loaders: vanilla, fabric, legacy-fabric, forge");
+                + "; supported loaders: vanilla, fabric, legacy-fabric, forge, neoforge");
     }
 
     static Resolution fromMojang(MojangProvider.Resolution mojang) {

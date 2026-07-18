@@ -23,6 +23,9 @@ final class HookPlan {
     final String requiredCallerName;
     final String requiredCallerDescriptor;
     final int requiredCallCount;
+    final String requiredTargetCallName;
+    final String requiredTargetCallDescriptor;
+    final int requiredTargetCallCount;
 
     HookPlan(String id, String targetClassName, String methodName, String methodDescriptor) {
         this(id, targetClassName, methodName, methodDescriptor, "drainServer");
@@ -53,6 +56,23 @@ final class HookPlan {
         String requiredCallerName,
         String requiredCallerDescriptor,
         int requiredCallCount) {
+        this(id, targetClassName, methodName, methodDescriptor, bridgeMethod,
+            requiredCallerName, requiredCallerDescriptor, requiredCallCount,
+            null, null, -1);
+    }
+
+    HookPlan(
+        String id,
+        String targetClassName,
+        String methodName,
+        String methodDescriptor,
+        String bridgeMethod,
+        String requiredCallerName,
+        String requiredCallerDescriptor,
+        int requiredCallCount,
+        String requiredTargetCallName,
+        String requiredTargetCallDescriptor,
+        int requiredTargetCallCount) {
         this.id = id;
         this.targetClassName = targetClassName;
         this.targetInternalName = targetClassName.replace('.', '/');
@@ -62,6 +82,9 @@ final class HookPlan {
         this.requiredCallerName = requiredCallerName;
         this.requiredCallerDescriptor = requiredCallerDescriptor;
         this.requiredCallCount = requiredCallCount;
+        this.requiredTargetCallName = requiredTargetCallName;
+        this.requiredTargetCallDescriptor = requiredTargetCallDescriptor;
+        this.requiredTargetCallCount = requiredTargetCallCount;
     }
 
     static List<HookPlan> serverPlans() {
@@ -153,7 +176,61 @@ final class HookPlan {
                 "(Ljava/util/function/BooleanSupplier;)V",
                 "drainServer",
                 "y",
-                "()V")));
+                "()V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.21.9-C-to-a-v1",
+                "net.minecraft.server.MinecraftServer",
+                "a",
+                "(Ljava/util/function/BooleanSupplier;)V",
+                "drainServer",
+                "C",
+                "()V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.21.11-bZ-to-a-v1",
+                "net.minecraft.server.MinecraftServer",
+                "a",
+                "(Ljava/util/function/BooleanSupplier;)V",
+                "drainServer",
+                "b",
+                "(Z)V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-v-to-a-booleansupplier-v1",
+                "net.minecraft.server.MinecraftServer",
+                "a",
+                "(Ljava/util/function/BooleanSupplier;)V",
+                "drainServer",
+                "v",
+                "()V"),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.13-run-to-v-v1",
+                "net.minecraft.server.MinecraftServer",
+                "v",
+                "()V",
+                "drainServer",
+                "run",
+                "()V",
+                -1,
+                "w",
+                "()V",
+                1),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.8.1-run-to-z-v1",
+                "net.minecraft.server.MinecraftServer",
+                "z",
+                "()V",
+                "drainServer",
+                "run",
+                "()V",
+                2),
+            new HookPlan(
+                "server-vanilla-obfuscated-1.8-run-to-y-v1",
+                "net.minecraft.server.MinecraftServer",
+                "y",
+                "()V",
+                "drainServer",
+                "run",
+                "()V",
+                2)));
     }
 
     static List<HookPlan> clientPlans() {
@@ -203,6 +280,7 @@ final class HookPlan {
         final int[] targetMethods = new int[1];
         final int[] requiredCallers = new int[1];
         final int[] requiredCalls = new int[1];
+        final int[] requiredTargetCalls = new int[1];
         reader.accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public MethodVisitor visitMethod(
@@ -211,11 +289,13 @@ final class HookPlan {
                 String descriptor,
                 String signature,
                 String[] exceptions) {
-                if (methodName.equals(name) && methodDescriptor.equals(descriptor)) targetMethods[0]++;
-                if (requiredCallerName == null
-                    || !requiredCallerName.equals(name)
-                    || !requiredCallerDescriptor.equals(descriptor)) return null;
-                requiredCallers[0]++;
+                final boolean target = methodName.equals(name) && methodDescriptor.equals(descriptor);
+                final boolean caller = requiredCallerName != null
+                    && requiredCallerName.equals(name)
+                    && requiredCallerDescriptor.equals(descriptor);
+                if (target) targetMethods[0]++;
+                if (caller) requiredCallers[0]++;
+                if (!target && !caller) return null;
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public void visitMethodInsn(
@@ -224,16 +304,25 @@ final class HookPlan {
                         String calledName,
                         String calledDescriptor,
                         boolean isInterface) {
-                        if (targetInternalName.equals(owner)
+                        if (caller && targetInternalName.equals(owner)
                             && methodName.equals(calledName)
                             && methodDescriptor.equals(calledDescriptor)) requiredCalls[0]++;
+                        if (target && targetInternalName.equals(owner)
+                            && requiredTargetCallName != null
+                            && requiredTargetCallName.equals(calledName)
+                            && requiredTargetCallDescriptor.equals(calledDescriptor)) {
+                            requiredTargetCalls[0]++;
+                        }
                     }
                 };
             }
         }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         return targetMethods[0] == 1
             && (requiredCallerName == null || (requiredCallers[0] == 1
-                && (requiredCallCount < 0 ? requiredCalls[0] > 0 : requiredCalls[0] == requiredCallCount)));
+                && (requiredCallCount < 0 ? requiredCalls[0] > 0 : requiredCalls[0] == requiredCallCount)))
+            && (requiredTargetCallName == null || (requiredTargetCallCount < 0
+                ? requiredTargetCalls[0] > 0
+                : requiredTargetCalls[0] == requiredTargetCallCount));
     }
 
     byte[] prepare(byte[] baseline) {

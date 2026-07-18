@@ -1,9 +1,6 @@
 [CmdletBinding()]
 param(
-    [string[]] $MinecraftVersion = @(
-        '1.7.10', '1.8.9', '1.12.2', '1.13.2', '1.16.5',
-        '1.17.1', '1.20.1', '1.21.4', '26.2'
-    ),
+    [string[]] $MinecraftVersion,
     [switch] $PassThru
 )
 
@@ -12,6 +9,20 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $cache = Join-Path $projectRoot 'build\hook-inventory\jars'
 $manifest = Invoke-RestMethod -Uri 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
 New-Item -ItemType Directory -Force -Path $cache | Out-Null
+
+if ($null -eq $MinecraftVersion -or $MinecraftVersion.Count -eq 0) {
+    $MinecraftVersion = @()
+    foreach ($entry in $manifest.versions) {
+        if ($entry.type -ne 'release') { continue }
+        $MinecraftVersion += $entry.id
+        if ($entry.id -eq '1.7.10') { break }
+    }
+    if ($MinecraftVersion.Count -eq 0 -or $MinecraftVersion[-1] -ne '1.7.10') {
+        throw 'The official release manifest did not contain the 1.7.10 support floor.'
+    }
+}
+
+Write-Host "Inventorying $($MinecraftVersion.Count) stable Minecraft release(s): $($MinecraftVersion -join ', ')"
 
 function Resolve-ServerJar([string] $Version) {
     $entry = $manifest.versions | Where-Object id -eq $Version | Select-Object -First 1
@@ -53,4 +64,12 @@ if ($LASTEXITCODE -ne 0) { throw "Hook inventory Gradle task exited $LASTEXITCOD
 
 $report = Join-Path $projectRoot 'build\reports\hook-inventory.json'
 Write-Host "REPORT: $report"
-if ($PassThru) { Get-Content -LiteralPath $report -Raw }
+$reportText = Get-Content -LiteralPath $report -Raw
+$inventory = $reportText | ConvertFrom-Json
+if ([int]$inventory.supported -ne [int]$inventory.total) {
+    $failures = @($inventory.versions | Where-Object status -ne 'supported' |
+        ForEach-Object { "$($_.label)=$($_.status)" })
+    throw "Hook inventory supports $($inventory.supported)/$($inventory.total): $($failures -join ', ')"
+}
+Write-Host "PASS: all $($inventory.total) requested releases have exactly one hook plan"
+if ($PassThru) { $reportText }

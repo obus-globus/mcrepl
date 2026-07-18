@@ -40,6 +40,7 @@ final class TargetIdentity {
         Probe probe = new Probe(detectedLoader, detectedSide, minecraftDetected);
         if ("fabric".equals(detectedLoader)) probeFabric(gameLoader, probe);
         if ("forge".equals(detectedLoader)) probeForge(gameLoader, probe);
+        if ("neoforge".equals(detectedLoader)) probeNeoForge(gameLoader, probe);
         probeMinecraftVersion(gameLoader, probe);
         probeRuntimeSymbols(instrumentation, gameLoader, probe);
         probeOrigins(instrumentation, probe);
@@ -196,6 +197,26 @@ final class TargetIdentity {
                     }
                 } catch (Throwable ignored) {}
             }
+        }
+    }
+
+    private static void probeNeoForge(ClassLoader loader, Probe probe) {
+        try {
+            Class<?> fmlLoader = named("net.neoforged.fml.loading.FMLLoader", loader);
+            Object versionInfo = invokeStatic(fmlLoader, "versionInfo");
+            String minecraft = firstString(versionInfo, "mcVersion", "minecraftVersion");
+            String neoforge = firstString(
+                versionInfo, "neoForgeVersion", "neoforgeVersion", "forgeVersion", "version");
+            if (minecraft != null) {
+                probe.setVersion(
+                    minecraft, "authoritative", "NeoForge FMLLoader.versionInfo().mcVersion()");
+            }
+            if (neoforge != null) {
+                probe.loaderVersion = neoforge;
+                probe.loaderEvidence.add("NeoForge FMLLoader.versionInfo() loader version");
+            }
+        } catch (Throwable failure) {
+            probe.warnings.add("NeoForge identity API unavailable: " + concise(failure));
         }
     }
 

@@ -97,10 +97,7 @@ final class RuntimeDetector {
                 clientMainClasses.put(loaded.getClassLoader(), Boolean.TRUE);
             }
 
-            if (name.startsWith("net.fabricmc.loader.")) result.loader = "fabric";
-            if (name.startsWith("cpw.mods.fml.") || name.startsWith("net.minecraftforge.fml.")) {
-                if (!"fabric".equals(result.loader)) result.loader = "forge";
-            }
+            result.loader = observeLoaderClass(result.loader, name);
         }
         for (ClassLoader candidate : obfuscatedClientClasses.keySet()) {
             if (!clientMainClasses.containsKey(candidate)) continue;
@@ -137,6 +134,9 @@ final class RuntimeDetector {
         if (has(context, "net/fabricmc/loader/api/FabricLoader.class")
             || classExists(context, "net.fabricmc.loader.api.FabricLoader")) {
             result.loader = "fabric";
+        } else if (has(context, "net/neoforged/fml/loading/FMLLoader.class")
+            || classExists(context, "net.neoforged.fml.loading.FMLLoader")) {
+            result.loader = "neoforge";
         } else if (has(context, "cpw/mods/fml/common/Loader.class")
             || has(context, "net/minecraftforge/fml/common/Loader.class")
             || has(context, "net/minecraftforge/fml/ModList.class")
@@ -170,6 +170,11 @@ final class RuntimeDetector {
             return normalizeSide(side);
         } catch (Throwable ignored) {}
         try {
+            Class<?> environment = Class.forName("net.neoforged.fml.loading.FMLEnvironment", true, loader);
+            Object side = environment.getField("dist").get(null);
+            return normalizeSide(side);
+        } catch (Throwable ignored) {}
+        try {
             Class<?> fabricLoader = Class.forName("net.fabricmc.loader.api.FabricLoader", true, loader);
             Object instance = fabricLoader.getMethod("getInstance").invoke(null);
             Object side = fabricLoader.getMethod("getEnvironmentType").invoke(instance);
@@ -184,6 +189,16 @@ final class RuntimeDetector {
         if (text.contains("server")) return "server";
         if (text.contains("client")) return "client";
         return null;
+    }
+
+    static String observeLoaderClass(String current, String className) {
+        if ("fabric".equals(current)) return current;
+        if (className.startsWith("net.fabricmc.loader.")) return "fabric";
+        if (className.startsWith("net.neoforged.fml.")) return "neoforge";
+        if ((className.startsWith("cpw.mods.fml.")
+            || className.startsWith("net.minecraftforge.fml."))
+            && !"neoforge".equals(current)) return "forge";
+        return current;
     }
 
     private static boolean has(ClassLoader loader, String resource) {

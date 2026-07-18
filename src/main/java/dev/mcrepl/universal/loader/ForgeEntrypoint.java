@@ -3,7 +3,7 @@ package dev.mcrepl.universal.loader;
 import dev.mcrepl.universal.Bootstrap;
 
 /**
- * Experimental union shim. The net.minecraftforge annotation deliberately carries both the
+ * Union shim. The net.minecraftforge annotation deliberately carries both the
  * legacy modid member and the modern value member; incompatible members are expected to be
  * ignored by the target generation's scanner and are the central Gate A test.
  */

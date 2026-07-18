@@ -1,0 +1,9 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="MIT"
+
+[[mods]]
+modId="mcrepl"
+version="0.2.0"
+displayName="mcREPL"
+description='''Universal in-process REPL runtime for Minecraft.'''

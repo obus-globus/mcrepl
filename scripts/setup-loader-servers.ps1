@@ -1,15 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('vanilla-26.2', 'vanilla-1.21.4', 'vanilla-1.20.1', 'vanilla-1.17.1',
-        'vanilla-1.16.5', 'vanilla-1.14.4', 'vanilla-1.13.2', 'vanilla-1.12.2', 'vanilla-1.8.9',
-        'vanilla-1.7.10', 'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
-        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
-        'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10')]
-    [string[]] $Profile = @('vanilla-26.2', 'vanilla-1.21.4', 'vanilla-1.20.1',
-        'vanilla-1.17.1', 'vanilla-1.16.5', 'vanilla-1.14.4', 'vanilla-1.13.2', 'vanilla-1.12.2',
-        'vanilla-1.8.9', 'vanilla-1.7.10', 'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
-        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
-        'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10'),
+    [string[]] $Profile,
     [string] $Java8,
     [string] $Java17,
     [string] $Java21,
@@ -34,6 +25,30 @@ $forge112Version = '1.12.2-14.23.5.2859'
 $forge18Version = '1.8.9-11.15.1.2318-1.8.9'
 $forgeLegacyVersion = '1.7.10-10.13.4.1614-1.7.10'
 $versionManifest = $null
+
+function Get-StableMinecraftVersions {
+    if ($null -eq $script:versionManifest) {
+        $script:versionManifest = Invoke-RestMethod -Uri 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
+    }
+    $versions = @()
+    foreach ($entry in $script:versionManifest.versions) {
+        if ($entry.type -ne 'release') { continue }
+        $versions += $entry.id
+        if ($entry.id -eq '1.7.10') { break }
+    }
+    if ($versions.Count -eq 0 -or $versions[-1] -ne '1.7.10') {
+        throw 'The official release manifest did not contain the 1.7.10 support floor.'
+    }
+    return $versions
+}
+
+if ($null -eq $Profile -or $Profile.Count -eq 0) {
+    $Profile = @((Get-StableMinecraftVersions) | ForEach-Object { "vanilla-$_" }) + @(
+        'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
+        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
+        'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10'
+    )
+}
 
 function Resolve-Java([string] $Value, [string] $Label) {
     if ([string]::IsNullOrWhiteSpace($Value)) {
@@ -89,13 +104,35 @@ function Install-VanillaServer([string] $MinecraftVersion, [string] $ServerDirec
         throw "Minecraft $MinecraftVersion is absent from the official version manifest."
     }
     $version = Invoke-RestMethod -Uri $versionEntry.url
-    Download-VerifiedArtifact $version.downloads.server.url (Join-Path $ServerDirectory 'server.jar') `
-        $version.downloads.server.sha1
+    $serverJar = Join-Path $ServerDirectory 'server.jar'
+    $inventoryJar = Join-Path $projectRoot "build\hook-inventory\jars\minecraft-$MinecraftVersion-server.jar"
+    if ((Test-Path -LiteralPath $inventoryJar -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $inventoryJar -Algorithm SHA1).Hash -eq
+            $version.downloads.server.sha1.ToUpperInvariant()) {
+        Copy-Item -LiteralPath $inventoryJar -Destination $serverJar -Force
+    } else {
+        Download-VerifiedArtifact $version.downloads.server.url $serverJar $version.downloads.server.sha1
+    }
     if ($null -ne $version.downloads.server_mappings) {
         $mapping = Join-Path $downloads "minecraft-$MinecraftVersion-server-mappings.txt"
         Download-VerifiedArtifact $version.downloads.server_mappings.url $mapping `
             $version.downloads.server_mappings.sha1
     }
+}
+
+function Resolve-MinecraftJava([string] $MinecraftVersion) {
+    if ($MinecraftVersion -match '^26\.') { return Resolve-Java $Java25 'Java 25' }
+    $parts = $MinecraftVersion.Split('.')
+    if ($parts.Length -lt 2 -or $parts[0] -ne '1') {
+        throw "Cannot select a Java runtime for Minecraft $MinecraftVersion"
+    }
+    $minor = [int]$parts[1]
+    $patch = if ($parts.Length -ge 3) { [int]$parts[2] } else { 0 }
+    if ($minor -ge 21 -or ($minor -eq 20 -and $patch -ge 5)) {
+        return Resolve-Java $Java21 'Java 21'
+    }
+    if ($minor -ge 17) { return Resolve-Java $Java17 'Java 17' }
+    return Resolve-Java $Java8 'Java 8'
 }
 
 function Resolve-MavenArtifact([string] $Coordinate, [string] $Repository) {
@@ -210,15 +247,7 @@ foreach ($name in $Profile) {
 
     if ($name.StartsWith('vanilla-')) {
         $minecraftVersion = $name.Substring('vanilla-'.Length)
-        if ($name -eq 'vanilla-26.2') {
-            [void](Resolve-Java $Java25 'Java 25')
-        } elseif ($name -eq 'vanilla-1.21.4') {
-            [void](Resolve-Java $Java21 'Java 21')
-        } elseif ($name -eq 'vanilla-1.20.1' -or $name -eq 'vanilla-1.17.1') {
-            [void](Resolve-Java $Java17 'Java 17')
-        } else {
-            [void](Resolve-Java $Java8 'Java 8')
-        }
+        [void](Resolve-MinecraftJava $minecraftVersion)
         Install-VanillaServer $minecraftVersion $server
     }
     elseif ($name.StartsWith('legacy-fabric-')) {
