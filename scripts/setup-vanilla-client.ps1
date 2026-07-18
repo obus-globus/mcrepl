@@ -121,19 +121,30 @@ if ($IncludeAssets) {
             Hash = $hash
             Uri = "https://resources.download.minecraft.net/$prefix/$hash"
             Destination = Join-Path (Join-Path (Join-Path $assets 'objects') $prefix) $hash
+            Verified = Join-Path (Join-Path (Join-Path $assets 'verified-sha1') $prefix) $hash
         }
     }) | Sort-Object Hash -Unique
     Write-Host "Downloading/verifying $($assetDownloads.Count) asset objects with 24 workers"
     $assetDownloads | ForEach-Object {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $_.Destination) | Out-Null
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $_.Verified) | Out-Null
     }
     $assetDownloads | ForEach-Object -Parallel {
         $ErrorActionPreference = 'Stop'
         $expected = $_.Hash.ToUpperInvariant()
         $destination = $_.Destination
+        $verified = $_.Verified
         if (Test-Path -LiteralPath $destination -PathType Leaf) {
-            if ((Get-FileHash -Algorithm SHA1 -LiteralPath $destination).Hash -eq $expected) { return }
+            $file = Get-Item -LiteralPath $destination
+            $fingerprint = "$($file.Length) $($file.LastWriteTimeUtc.Ticks)"
+            if ((Test-Path -LiteralPath $verified -PathType Leaf) -and
+                ((Get-Content -LiteralPath $verified -Raw).Trim() -eq $fingerprint)) { return }
+            if ((Get-FileHash -Algorithm SHA1 -LiteralPath $destination).Hash -eq $expected) {
+                Set-Content -LiteralPath $verified -Value $fingerprint -Encoding ASCII
+                return
+            }
             Remove-Item -LiteralPath $destination -Force
+            Remove-Item -LiteralPath $verified -Force -ErrorAction SilentlyContinue
         }
         $partial = "$destination.$PID.part"
         try {
@@ -142,6 +153,9 @@ if ($IncludeAssets) {
                 throw "SHA-1 mismatch for $destination"
             }
             Move-Item -LiteralPath $partial -Destination $destination
+            $file = Get-Item -LiteralPath $destination
+            Set-Content -LiteralPath $verified `
+                -Value "$($file.Length) $($file.LastWriteTimeUtc.Ticks)" -Encoding ASCII
         }
         finally {
             Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
