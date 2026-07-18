@@ -105,7 +105,16 @@ function Wait-ForServerReady([System.Diagnostics.Process] $Process, [string] $Lo
     throw "Timed out waiting for the server-ready message in $Log"
 }
 
-$arguments = if ($isVanilla) {
+$launchFile = Join-Path $server 'mcrepl-launch.json'
+$arguments = if (Test-Path -LiteralPath $launchFile -PathType Leaf) {
+    $launch = Get-Content -LiteralPath $launchFile -Raw | ConvertFrom-Json
+    if ([int]$launch.schema -ne 1 -or $launch.loader -ne $expectedLoader -or
+        @($launch.arguments).Count -eq 0) {
+        throw "Invalid launch metadata: $($launch | ConvertTo-Json -Compress)"
+    }
+    @('-Xms512m', '-Xmx2g') + @($launch.arguments | ForEach-Object { [string]$_ })
+}
+elseif ($isVanilla) {
     @('-Xms512m', '-Xmx2g', '-jar', 'server.jar', 'nogui')
 }
 elseif ($isFabric) {

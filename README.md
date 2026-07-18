@@ -94,8 +94,10 @@ members are not yet claimed.
 NeoForge has its own javafml entrypoint and metadata, runtime/side/version detection, and mod-only
 tick adapters for the original 1.20.2-1.20.4 event layout and the current split server/client tick
 events. Mojmap source is available when the authenticated NeoForge runtime reports official names;
-other NeoForge runtime namespaces fail closed. NeoForge live loader certification and provisioning
-remain in progress.
+other NeoForge runtime namespaces fail closed. Live server execution passes the historical
+Forge-namespace 1.20.1 release, the original 1.20.2 event layout, and the modern 1.21.4 layout.
+Historical 1.20.1 is identified as NeoForge through its platform-owned compatibility resource while
+continuing to use the event API it actually exposes.
 
 The artifact cache defaults to the platform user cache and can be changed with `--cache=<directory>`
 or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` refreshes provider
@@ -266,7 +268,24 @@ Generate the complete target combination matrix from authoritative loader metada
 ```
 
 This records Vanilla for every stable release, Fabric or Legacy Fabric where its metadata publishes
-the game version, Forge where a promoted/Maven build exists, and NeoForge where its Maven line exists.
+the game version, Forge where a promoted/Maven build exists, and NeoForge where an exact Maven line
+exists. The current report contains 205 combinations: 75 Vanilla, 47 Fabric, 16 Legacy Fabric,
+54 Forge, and 13 NeoForge.
+
+Provision and execute the generated loader combinations rather than a hand-maintained anchor list:
+
+```powershell
+.\scripts\run-loader-release-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
+By default this runs mod-only, late-agent, and startup-agent execution for every one of the 130
+loader targets. `-Loader`, `-MinecraftVersion`, and `-Activation` select focused subsets. The shared
+provisioner resolves exact loader artifacts from the generated report and emits normalized launch
+metadata for Fabric, Legacy Fabric, legacy/plain/modern Forge, and both NeoForge coordinate eras.
+`-PlanOnly -SkipTargetRefresh` emits the complete 390-row plan without provisioning or launching.
+The complete live run is available through this driver but has not yet been recorded.
 
 For the owned Vanilla client and integrated server:
 

@@ -14,17 +14,8 @@ $downloads = Join-Path $serversRoot 'downloads'
 New-Item -ItemType Directory -Force -Path $downloads | Out-Null
 
 $fabricInstallerVersion = '1.1.0'
-$fabricLoaderVersion = '0.17.2'
-$fabricCurrentLoaderVersion = '0.19.3'
-$legacyFabricLoaderVersion = '0.19.3'
-$forgeModernVersion = '1.20.1-47.4.2'
-$forgeCurrentVersion = '26.2-65.0.4'
-$forge116Version = '1.16.5-36.2.42'
-$forge113Version = '1.13.2-25.0.223'
-$forge112Version = '1.12.2-14.23.5.2859'
-$forge18Version = '1.8.9-11.15.1.2318-1.8.9'
-$forgeLegacyVersion = '1.7.10-10.13.4.1614-1.7.10'
 $versionManifest = $null
+$targetMatrix = $null
 
 function Get-StableMinecraftVersions {
     if ($null -eq $script:versionManifest) {
@@ -45,9 +36,26 @@ function Get-StableMinecraftVersions {
 if ($null -eq $Profile -or $Profile.Count -eq 0) {
     $Profile = @((Get-StableMinecraftVersions) | ForEach-Object { "vanilla-$_" }) + @(
         'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
-        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'forge-1.20.1',
+        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'neoforge-1.21.4', 'forge-1.20.1',
         'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10'
     )
+}
+
+function Get-TargetCombination([string] $Loader, [string] $MinecraftVersion) {
+    if ($null -eq $script:targetMatrix) {
+        $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
+        if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
+            & (Join-Path $PSScriptRoot 'resolve-target-matrix.ps1') -Output $matrixFile
+        }
+        $script:targetMatrix = Get-Content -LiteralPath $matrixFile -Raw | ConvertFrom-Json
+    }
+    $matches = @($script:targetMatrix.combinations | Where-Object {
+        $_.loader -eq $Loader -and $_.minecraftVersion -eq $MinecraftVersion
+    })
+    if ($matches.Count -ne 1) {
+        throw "The target matrix contains $($matches.Count) $Loader combination(s) for Minecraft $MinecraftVersion."
+    }
+    return $matches[0]
 }
 
 function Resolve-Java([string] $Value, [string] $Label) {
@@ -198,10 +206,13 @@ function Write-FabricServerLauncher(
         -Encoding ASCII -Value 'serverJar=server.jar'
 }
 
-function Install-LegacyFabricServer([string] $MinecraftVersion, [string] $ServerDirectory) {
+function Install-LegacyFabricServer(
+    [string] $MinecraftVersion,
+    [string] $LoaderVersion,
+    [string] $ServerDirectory) {
     Install-VanillaServer $MinecraftVersion $ServerDirectory
     $profile = Invoke-RestMethod -Uri `
-        "https://meta.legacyfabric.net/v2/versions/loader/$MinecraftVersion/$legacyFabricLoaderVersion"
+        "https://meta.legacyfabric.net/v2/versions/loader/$MinecraftVersion/$LoaderVersion"
     $classPath = [Collections.Generic.List[string]]::new()
     foreach ($library in @($profile.launcherMeta.libraries.common)) {
         $artifact = Resolve-MavenArtifact $library.name $library.url
@@ -223,6 +234,88 @@ function Install-LegacyFabricServer([string] $MinecraftVersion, [string] $Server
         $classPath.Add(("libraries/" + $artifact.Relative))
     }
     Write-FabricServerLauncher $ServerDirectory $classPath $profile.launcherMeta.mainClass.server
+}
+
+function Write-LaunchMetadata(
+    [string] $Directory,
+    [string] $Loader,
+    [string] $MinecraftVersion,
+    [string] $LoaderVersion,
+    [string[]] $Arguments) {
+    [ordered]@{
+        schema = 1
+        loader = $Loader
+        minecraftVersion = $MinecraftVersion
+        loaderVersion = $LoaderVersion
+        arguments = @($Arguments)
+    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath `
+        (Join-Path $Directory 'mcrepl-launch.json') -Encoding UTF8
+}
+
+function Install-ForgeServer(
+    [string] $MinecraftVersion,
+    [string] $LoaderVersion,
+    [string] $ArtifactVersion,
+    [string] $ServerDirectory,
+    [string] $Java) {
+    $installer = Join-Path $downloads "forge-$ArtifactVersion-installer.jar"
+    $uri = "https://maven.minecraftforge.net/net/minecraftforge/forge/$ArtifactVersion/forge-$ArtifactVersion-installer.jar"
+    Download-Artifact $uri $installer
+
+    $relativeArgs = "libraries/net/minecraftforge/forge/$ArtifactVersion/win_args.txt"
+    $argsFile = Join-Path $ServerDirectory ($relativeArgs -replace '/', [IO.Path]::DirectorySeparatorChar)
+    $universalName = "forge-$ArtifactVersion-universal.jar"
+    $plainName = "forge-$ArtifactVersion.jar"
+    $universal = Join-Path $ServerDirectory $universalName
+    $plain = Join-Path $ServerDirectory $plainName
+    if (-not (Test-Path -LiteralPath $argsFile -PathType Leaf) -and
+        -not (Test-Path -LiteralPath $universal -PathType Leaf) -and
+        -not (Test-Path -LiteralPath $plain -PathType Leaf)) {
+        Push-Location $ServerDirectory
+        try { & $Java -jar $installer --installServer }
+        finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0) { throw "Forge $ArtifactVersion installer exited $LASTEXITCODE" }
+    }
+
+    if (Test-Path -LiteralPath $argsFile -PathType Leaf) {
+        Write-LaunchMetadata $ServerDirectory 'forge' $MinecraftVersion $LoaderVersion @(
+            '@user_jvm_args.txt', "@$relativeArgs", 'nogui')
+    } elseif (Test-Path -LiteralPath $universal -PathType Leaf) {
+        Write-LaunchMetadata $ServerDirectory 'forge' $MinecraftVersion $LoaderVersion @(
+            '-jar', $universalName, 'nogui')
+    } elseif (Test-Path -LiteralPath $plain -PathType Leaf) {
+        Write-LaunchMetadata $ServerDirectory 'forge' $MinecraftVersion $LoaderVersion @(
+            '-jar', $plainName, 'nogui')
+    } else {
+        throw "Forge $ArtifactVersion installer produced no supported Windows launch target."
+    }
+}
+
+function Install-NeoForgeServer(
+    [string] $MinecraftVersion,
+    [string] $ArtifactVersion,
+    [string] $ServerDirectory,
+    [string] $Java) {
+    $legacyCoordinate = $MinecraftVersion -eq '1.20.1'
+    $artifactName = if ($legacyCoordinate) { 'forge' } else { 'neoforge' }
+    $groupPath = if ($legacyCoordinate) { 'net/neoforged/forge' } else { 'net/neoforged/neoforge' }
+    $installer = Join-Path $downloads "$artifactName-$ArtifactVersion-installer.jar"
+    $uri = "https://maven.neoforged.net/releases/$groupPath/$ArtifactVersion/$artifactName-$ArtifactVersion-installer.jar"
+    Download-Artifact $uri $installer
+
+    $relativeArgs = "libraries/$groupPath/$ArtifactVersion/win_args.txt"
+    $argsFile = Join-Path $ServerDirectory ($relativeArgs -replace '/', [IO.Path]::DirectorySeparatorChar)
+    if (-not (Test-Path -LiteralPath $argsFile -PathType Leaf)) {
+        Push-Location $ServerDirectory
+        try { & $Java -jar $installer --installServer }
+        finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0) { throw "NeoForge $ArtifactVersion installer exited $LASTEXITCODE" }
+    }
+    if (-not (Test-Path -LiteralPath $argsFile -PathType Leaf)) {
+        throw "NeoForge $ArtifactVersion installer did not create $relativeArgs"
+    }
+    Write-LaunchMetadata $ServerDirectory 'neoforge' $MinecraftVersion $ArtifactVersion @(
+        '@user_jvm_args.txt', "@$relativeArgs", 'nogui')
 }
 
 function Write-ServerPolicy([string] $Directory) {
@@ -249,80 +342,51 @@ foreach ($name in $Profile) {
         $minecraftVersion = $name.Substring('vanilla-'.Length)
         [void](Resolve-MinecraftJava $minecraftVersion)
         Install-VanillaServer $minecraftVersion $server
+        Write-LaunchMetadata $server 'none' $minecraftVersion $null @('-jar', 'server.jar', 'nogui')
     }
     elseif ($name.StartsWith('legacy-fabric-')) {
         [void](Resolve-Java $Java8 'Java 8')
         $minecraftVersion = $name.Substring('legacy-fabric-'.Length)
-        Install-LegacyFabricServer $minecraftVersion $server
+        $target = Get-TargetCombination 'legacy-fabric' $minecraftVersion
+        Install-LegacyFabricServer $minecraftVersion ([string]$target.loaderVersion) $server
+        Write-LaunchMetadata $server 'fabric' $minecraftVersion ([string]$target.loaderVersion) `
+            @('-jar', 'fabric-server-launch.jar', 'nogui')
     }
-    elseif ($name -eq 'fabric-26.2' -or $name -eq 'fabric-1.21.4') {
-        $isCurrent = $name -eq 'fabric-26.2'
-        $java = if ($isCurrent) { Resolve-Java $Java25 'Java 25' } else { Resolve-Java $Java21 'Java 21' }
-        $minecraftVersion = if ($isCurrent) { '26.2' } else { '1.21.4' }
-        $loaderVersion = if ($isCurrent) { $fabricCurrentLoaderVersion } else { $fabricLoaderVersion }
+    elseif ($name.StartsWith('fabric-')) {
+        $minecraftVersion = $name.Substring('fabric-'.Length)
+        $java = Resolve-MinecraftJava $minecraftVersion
+        $target = Get-TargetCombination 'fabric' $minecraftVersion
+        $loaderVersion = [string]$target.loaderVersion
         $installer = Join-Path $downloads "fabric-installer-$fabricInstallerVersion.jar"
         $uri = "https://maven.fabricmc.net/net/fabricmc/fabric-installer/$fabricInstallerVersion/fabric-installer-$fabricInstallerVersion.jar"
         Download-Artifact $uri $installer
-        if (-not (Test-Path -LiteralPath (Join-Path $server 'fabric-server-launch.jar'))) {
+        $installedTarget = $null
+        $launchMetadata = Join-Path $server 'mcrepl-launch.json'
+        if (Test-Path -LiteralPath $launchMetadata -PathType Leaf) {
+            $installedTarget = Get-Content -LiteralPath $launchMetadata -Raw | ConvertFrom-Json
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $server 'fabric-server-launch.jar')) -or
+            $null -eq $installedTarget -or $installedTarget.loader -ne 'fabric' -or
+            $installedTarget.minecraftVersion -ne $minecraftVersion -or
+            $installedTarget.loaderVersion -ne $loaderVersion) {
             & $java -jar $installer server -mcversion $minecraftVersion -loader $loaderVersion -dir $server -downloadMinecraft
             if ($LASTEXITCODE -ne 0) { throw "Fabric installer exited $LASTEXITCODE" }
         }
+        Write-LaunchMetadata $server 'fabric' $minecraftVersion $loaderVersion `
+            @('-jar', 'fabric-server-launch.jar', 'nogui')
     }
-    elseif ($name -eq 'forge-26.2' -or $name -eq 'forge-1.20.1') {
-        $isCurrent = $name -eq 'forge-26.2'
-        $java = if ($isCurrent) { Resolve-Java $Java25 'Java 25' } else { Resolve-Java $Java17 'Java 17' }
-        $forgeVersion = if ($isCurrent) { $forgeCurrentVersion } else { $forgeModernVersion }
-        $installer = Join-Path $downloads "forge-$forgeVersion-installer.jar"
-        $uri = "https://maven.minecraftforge.net/net/minecraftforge/forge/$forgeVersion/forge-$forgeVersion-installer.jar"
-        Download-Artifact $uri $installer
-        $argsFile = Join-Path $server "libraries\net\minecraftforge\forge\$forgeVersion\win_args.txt"
-        if (-not (Test-Path -LiteralPath $argsFile)) {
-            Push-Location $server
-            try { & $java -jar $installer --installServer }
-            finally { Pop-Location }
-            if ($LASTEXITCODE -ne 0) { throw "Forge $forgeVersion installer exited $LASTEXITCODE" }
-        }
+    elseif ($name.StartsWith('neoforge-')) {
+        $minecraftVersion = $name.Substring('neoforge-'.Length)
+        $java = Resolve-MinecraftJava $minecraftVersion
+        $target = Get-TargetCombination 'neoforge' $minecraftVersion
+        Install-NeoForgeServer $minecraftVersion ([string]$target.artifactVersion) $server $java
     }
-    elseif ($name -eq 'forge-1.16.5' -or $name -eq 'forge-1.13.2' -or
-        $name -eq 'forge-1.12.2' -or $name -eq 'forge-1.8.9') {
-        $java = Resolve-Java $Java8 'Java 8'
-        $forgeVersion = switch ($name) {
-            'forge-1.16.5' { $forge116Version }
-            'forge-1.13.2' { $forge113Version }
-            'forge-1.12.2' { $forge112Version }
-            'forge-1.8.9' { $forge18Version }
-        }
-        $installer = Join-Path $downloads "forge-$forgeVersion-installer.jar"
-        $uri = "https://maven.minecraftforge.net/net/minecraftforge/forge/$forgeVersion/forge-$forgeVersion-installer.jar"
-        Download-Artifact $uri $installer
-        $launchJarName = if ($name -eq 'forge-1.8.9') {
-            "forge-$forgeVersion-universal.jar"
-        } else {
-            "forge-$forgeVersion.jar"
-        }
-        $launchJar = Join-Path $server $launchJarName
-        if (-not (Test-Path -LiteralPath $launchJar)) {
-            Push-Location $server
-            try { & $java -jar $installer --installServer }
-            finally { Pop-Location }
-            if ($LASTEXITCODE -ne 0) { throw "Forge $forgeVersion installer exited $LASTEXITCODE" }
-        }
-        if (-not (Test-Path -LiteralPath $launchJar -PathType Leaf)) {
-            throw "Forge $forgeVersion installer did not create expected launch JAR: $launchJarName"
-        }
-    }
-    elseif ($name -eq 'forge-1.7.10') {
-        $java = Resolve-Java $Java8 'Java 8'
-        $installer = Join-Path $downloads "forge-$forgeLegacyVersion-installer.jar"
-        $uri = "https://maven.minecraftforge.net/net/minecraftforge/forge/$forgeLegacyVersion/forge-$forgeLegacyVersion-installer.jar"
-        Download-Artifact $uri $installer
-        $universal = Join-Path $server "forge-$forgeLegacyVersion-universal.jar"
-        if (-not (Test-Path -LiteralPath $universal)) {
-            Push-Location $server
-            try { & $java -jar $installer --installServer }
-            finally { Pop-Location }
-            if ($LASTEXITCODE -ne 0) { throw "Forge $forgeLegacyVersion installer exited $LASTEXITCODE" }
-        }
+    elseif ($name.StartsWith('forge-')) {
+        $minecraftVersion = $name.Substring('forge-'.Length)
+        $java = Resolve-MinecraftJava $minecraftVersion
+        $target = Get-TargetCombination 'forge' $minecraftVersion
+        Install-ForgeServer $minecraftVersion ([string]$target.loaderVersion) `
+            ([string]$target.artifactVersion) $server $java
     }
     else {
         throw "Unhandled profile: $name"

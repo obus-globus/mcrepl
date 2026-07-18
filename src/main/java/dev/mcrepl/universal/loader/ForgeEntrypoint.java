@@ -15,7 +15,10 @@ import dev.mcrepl.universal.Bootstrap;
     version = "0.2.0")
 public final class ForgeEntrypoint {
     public ForgeEntrypoint() {
-        Bootstrap.activate("forge-mod", null, null);
+        ClassLoader loader = ForgeEntrypoint.class.getClassLoader();
+        String mode = loader.getResource("neoforged_logo.png") == null
+            ? "forge-mod" : "neoforge-mod";
+        Bootstrap.activate(mode, null, null);
         ForgeTickHooks.install();
     }
 }

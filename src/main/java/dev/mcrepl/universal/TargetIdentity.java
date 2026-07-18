@@ -217,6 +217,10 @@ final class TargetIdentity {
             }
         } catch (Throwable failure) {
             probe.warnings.add("NeoForge identity API unavailable: " + concise(failure));
+            probeForge(loader, probe);
+            if (probe.loaderVersion != null) {
+                probe.loaderEvidence.add("historical NeoForge compatibility namespace");
+            }
         }
     }
 

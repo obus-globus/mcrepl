@@ -132,7 +132,7 @@ foreach ($minecraft in $minecraftVersions) {
         $neoPrefix = if ($parts[0] -eq '1' -and $parts.Length -ge 2) {
             "$($parts[1]).$(if ($parts.Length -ge 3) { $parts[2] } else { '0' })."
         } elseif ($parts.Length -ge 2) {
-            "$($parts[0]).$($parts[1])."
+            "$minecraft$(if ($parts.Length -eq 2) { '.0' } else { '' })."
         } else { $null }
         if ($null -ne $neoPrefix) {
             $neoArtifact = $neoForgeVersions |

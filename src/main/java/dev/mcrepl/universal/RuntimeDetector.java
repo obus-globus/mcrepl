@@ -122,6 +122,9 @@ final class RuntimeDetector {
                 result.ambiguousGameLoaders = true;
             }
         }
+        if (has(result.gameLoader, "neoforged_logo.png")) {
+            result.loader = observeLoaderResource(result.loader, "neoforged_logo.png");
+        }
         String authoritativeSide = loaderSide(result.gameLoader);
         if (authoritativeSide != null) result.side = authoritativeSide;
         return result;
@@ -142,7 +145,8 @@ final class RuntimeDetector {
         if (has(context, "net/fabricmc/loader/api/FabricLoader.class")
             || classExists(context, "net.fabricmc.loader.api.FabricLoader")) {
             result.loader = "fabric";
-        } else if (has(context, "net/neoforged/fml/loading/FMLLoader.class")
+        } else if (has(context, "neoforged_logo.png")
+            || has(context, "net/neoforged/fml/loading/FMLLoader.class")
             || classExists(context, "net.neoforged.fml.loading.FMLLoader")) {
             result.loader = "neoforge";
         } else if (has(context, "cpw/mods/fml/common/Loader.class")
@@ -207,6 +211,10 @@ final class RuntimeDetector {
             || className.startsWith("net.minecraftforge.fml."))
             && !"neoforge".equals(current)) return "forge";
         return current;
+    }
+
+    static String observeLoaderResource(String current, String resourceName) {
+        return "neoforged_logo.png".equals(resourceName) ? "neoforge" : current;
     }
 
     private static boolean has(ClassLoader loader, String resource) {

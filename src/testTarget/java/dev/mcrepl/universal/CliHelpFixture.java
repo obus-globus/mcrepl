@@ -36,7 +36,7 @@ public final class CliHelpFixture {
         check(mappings.equals(capture("help", "mappings", "status")),
             "mappings help aliases");
         check(mappings.equals(capture("mappings", "--help")), "mappings short help form");
-        check(mappings.contains("vanilla|fabric|legacy-fabric|forge"), "loader values");
+        check(mappings.contains("vanilla|fabric|legacy-fabric|forge|neoforge"), "loader values");
         check(mappings.contains("--refresh"), "mapping refresh option");
         rejects(new String[] {"prepare", "0", "missing.java", "--mode=async"},
             "--mode applies to run", "prepare rejects run-only option");

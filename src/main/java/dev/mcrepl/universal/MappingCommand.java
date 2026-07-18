@@ -14,7 +14,7 @@ final class MappingCommand {
         System.out.println();
         System.out.println("Options:");
         System.out.println("  --minecraft=<version>  Filter or inspect one exact Minecraft version.");
-        System.out.println("  --loader=<loader>      vanilla|fabric|legacy-fabric|forge");
+        System.out.println("  --loader=<loader>      vanilla|fabric|legacy-fabric|forge|neoforge");
         System.out.println("  --cache=<directory>    Artifact cache directory.");
         System.out.println("  --offline              Forbid metadata downloads.");
         System.out.println("  --refresh              Refresh remote metadata; conflicts with --offline.");

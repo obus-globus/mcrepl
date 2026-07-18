@@ -13,6 +13,8 @@ public final class RuntimeDetectorFixture {
         check("neoforge".equals(loader), "Forge compatibility class cannot override NeoForge");
         loader = RuntimeDetector.observeLoaderClass(loader, "net.fabricmc.loader.api.FabricLoader");
         check("fabric".equals(loader), "Fabric precedence");
+        loader = RuntimeDetector.observeLoaderResource("forge", "neoforged_logo.png");
+        check("neoforge".equals(loader), "historical NeoForge compatibility resource");
         System.out.println("PASS: runtime loader detection precedence");
     }
 
