@@ -95,6 +95,7 @@ function Add-Result(
 $clientJob = $null
 $clientStarted = $null
 $clientLog = Join-Path $projectRoot 'build\test-results\full-client-release-matrices.log'
+Write-Aggregate $false
 try {
     if ($PlanOnly) {
         if ($Lane -contains 'client') {
