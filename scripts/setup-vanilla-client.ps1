@@ -21,12 +21,51 @@ New-Item -ItemType Directory -Force -Path $client, $downloads, $libraries, $nati
 
 function Download-Verified([string] $Uri, [string] $Destination, [string] $ExpectedSha1) {
     $expected = $ExpectedSha1.Trim().ToUpperInvariant()
+    $cacheDirectory = Join-Path (Join-Path $downloads 'sha1') $expected.Substring(0, 2).ToLowerInvariant()
+    $cached = Join-Path $cacheDirectory $expected.ToLowerInvariant()
+    $verified = "$cached.verified"
+
+    function Record-Verified([string] $Path, [string] $Marker) {
+        $file = Get-Item -LiteralPath $Path
+        Set-Content -LiteralPath $Marker `
+            -Value "$($file.Length) $($file.LastWriteTimeUtc.Ticks)" -Encoding ASCII
+    }
+
+    function Test-Verified([string] $Path, [string] $Marker, [string] $Expected) {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+        $file = Get-Item -LiteralPath $Path
+        $fingerprint = "$($file.Length) $($file.LastWriteTimeUtc.Ticks)"
+        if ((Test-Path -LiteralPath $Marker -PathType Leaf) -and
+            ((Get-Content -LiteralPath $Marker -Raw).Trim() -eq $fingerprint)) { return $true }
+        if ((Get-FileHash -Algorithm SHA1 -LiteralPath $Path).Hash -ne $Expected) { return $false }
+        Set-Content -LiteralPath $Marker -Value $fingerprint -Encoding ASCII
+        return $true
+    }
+
+    function Link-Or-Copy([string] $Source, [string] $Target) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Target) | Out-Null
+        try { New-Item -ItemType HardLink -Path $Target -Target $Source -ErrorAction Stop | Out-Null }
+        catch { Copy-Item -LiteralPath $Source -Destination $Target }
+    }
+
     if (Test-Path -LiteralPath $Destination -PathType Leaf) {
-        if ((Get-FileHash -Algorithm SHA1 -LiteralPath $Destination).Hash -eq $expected) { return }
+        if ((Get-FileHash -Algorithm SHA1 -LiteralPath $Destination).Hash -eq $expected) {
+            if (-not (Test-Path -LiteralPath $cached -PathType Leaf)) {
+                New-Item -ItemType Directory -Force -Path $cacheDirectory | Out-Null
+                Link-Or-Copy $Destination $cached
+                Record-Verified $cached $verified
+            }
+            return
+        }
         Remove-Item -LiteralPath $Destination -Force
     }
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
-    $partial = "$Destination.part"
+    New-Item -ItemType Directory -Force -Path $cacheDirectory | Out-Null
+    if (Test-Verified $cached $verified $expected) {
+        Link-Or-Copy $cached $Destination
+        return
+    }
+    Remove-Item -LiteralPath $cached, $verified -Force -ErrorAction SilentlyContinue
+    $partial = "$cached.$PID.part"
     Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
     Write-Host "Downloading $Uri"
     Invoke-WebRequest -Uri $Uri -OutFile $partial
@@ -34,7 +73,9 @@ function Download-Verified([string] $Uri, [string] $Destination, [string] $Expec
         Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
         throw "SHA-1 mismatch for $Destination"
     }
-    Move-Item -LiteralPath $partial -Destination $Destination
+    Move-Item -LiteralPath $partial -Destination $cached
+    Record-Verified $cached $verified
+    Link-Or-Copy $cached $Destination
 }
 
 function Test-WindowsRules($Rules) {
@@ -125,10 +166,13 @@ if ($IncludeAssets) {
         }
     }) | Sort-Object Hash -Unique
     Write-Host "Downloading/verifying $($assetDownloads.Count) asset objects with 24 workers"
-    $assetDownloads | ForEach-Object {
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $_.Destination) | Out-Null
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $_.Verified) | Out-Null
-    }
+    $objectDirectories = @($assetDownloads | ForEach-Object {
+        Split-Path -Parent $_.Destination
+    } | Sort-Object -Unique)
+    $verifiedDirectories = @($assetDownloads | ForEach-Object {
+        Split-Path -Parent $_.Verified
+    } | Sort-Object -Unique)
+    New-Item -ItemType Directory -Force -Path ($objectDirectories + $verifiedDirectories) | Out-Null
     $assetDownloads | ForEach-Object -Parallel {
         $ErrorActionPreference = 'Stop'
         $expected = $_.Hash.ToUpperInvariant()
