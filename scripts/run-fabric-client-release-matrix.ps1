@@ -81,14 +81,17 @@ if ($LASTEXITCODE -ne 0) { throw "Could not read the offline $Loader mapping cat
 $catalog = ($catalogText -join "`n") | ConvertFrom-Json
 $mappingProfiles = @{}
 foreach ($mappingProfile in @($catalog.profiles)) {
-    $mappingProfiles["$($mappingProfile.minecraftVersion)|$($mappingProfile.certifiedLoaderVersion)"] =
-        $mappingProfile
+    $version = [string]$mappingProfile.minecraftVersion
+    if ($mappingProfiles.ContainsKey($version)) {
+        throw "Mapping catalog contains multiple $Loader profiles for Minecraft $version."
+    }
+    $mappingProfiles[$version] = $mappingProfile
 }
 function Resolve-MappedSnippet($Target) {
     $version = [string]$Target.minecraftVersion
-    $mappingProfile = $mappingProfiles["$version|$($Target.loaderVersion)"]
+    $mappingProfile = $mappingProfiles[$version]
     if ($null -eq $mappingProfile) {
-        throw "No exact $Loader client mapping profile for Minecraft $version / Loader $($Target.loaderVersion)."
+        throw "No exact $Loader client mapping profile for Minecraft $version."
     }
     $namespace = if ($null -ne $mappingProfile.sourceNamespaces) {
         [string]@($mappingProfile.sourceNamespaces)[0]
