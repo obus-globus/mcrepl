@@ -138,6 +138,20 @@ public final class NameMappingsFixture {
         check("c".equals(tsrg.inverted().namedToObfuscated(null).mapMethodName(
             "net/minecraft/Example", "func_1", "(Lnet/minecraft/Example;)I")),
             "TSRG inverse descriptor");
+        NameMappings ambiguousTsrg = NameMappings.parseTsrg(
+            "a net/minecraft/Example\n"
+                + "\ta (La;)V func_ambiguous\n"
+                + "\tb (La;)V func_ambiguous\n");
+        check("func_ambiguous".equals(ambiguousTsrg.namedToObfuscated(null).mapMethodName(
+            "a", "a", "(La;)V")), "non-bijective TSRG first forward method");
+        check("func_ambiguous".equals(ambiguousTsrg.namedToObfuscated(null).mapMethodName(
+            "a", "b", "(La;)V")), "non-bijective TSRG second forward method");
+        check("func_ambiguous".equals(ambiguousTsrg.inverted().namedToObfuscated(null)
+            .mapMethodName(
+                "net/minecraft/Example",
+                "func_ambiguous",
+                "(Lnet/minecraft/Example;)V")),
+            "ambiguous TSRG inverse preserves the submitted name");
         Map<String, String> officialClasses = new LinkedHashMap<String, String>();
         officialClasses.put("a", "net/minecraft/Example");
         NameMappings tsrg2 = NameMappings.parseTsrg2(

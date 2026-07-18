@@ -14,6 +14,12 @@ public final class NeoForgeProviderFixture {
         if (NeoForgeProvider.catalogProfiles().size() != 13) {
             throw new AssertionError("failed: exact NeoForge profile count");
         }
+        if (!NeoForgeProvider.matchesLoaderVersion(
+                "1.20.1", "1.20.1-47.1.106", "47.1.106")
+            || NeoForgeProvider.matchesLoaderVersion(
+                "1.20.1", "1.20.1-47.1.106", "47.1.105")) {
+            throw new AssertionError("failed: historical NeoForge Loader normalization");
+        }
 
         Map<String, Object> legacy = target(
             "neoforge", "1.20.1", "authoritative", "forge-official-srg:1.20.1");

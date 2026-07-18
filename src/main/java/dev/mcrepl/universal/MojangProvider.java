@@ -42,6 +42,7 @@ final class MojangProvider {
         row.put("loader", "vanilla");
         row.put("provider", "mojang");
         row.put("versionPolicy", "exact-official-metadata");
+        row.put("stableReleaseFrom", "1.14.4");
         row.put("sourceNamespace", "mojmap");
         row.put("obfuscatedAvailability", "side mapping artifact required");
         row.put("namedIdentityFrom", "26.1");

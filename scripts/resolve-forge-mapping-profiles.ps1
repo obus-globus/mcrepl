@@ -87,21 +87,25 @@ function Resolve-McpNamesArtifact([string] $MinecraftVersion) {
 
 $profiles = foreach ($target in $matrix.combinations | Where-Object loader -eq 'forge') {
     $version = [string]$target.minecraftVersion
-    if ($version -match '^26\.') {
+    $parts = $version.Split('.')
+    $minor = if ($parts[0] -eq '1') { [int]$parts[1] } else { 0 }
+    $patch = if ($parts.Length -ge 3) { [int]$parts[2] } else { 0 }
+    $namedProductionRuntime = $version -match '^26\.' -or
+        ($parts[0] -eq '1' -and ($minor -gt 20 -or ($minor -eq 20 -and $patch -ge 6)))
+    if ($namedProductionRuntime) {
         [pscustomobject][ordered]@{
             minecraftVersion = $version
             loaderVersion = [string]$target.loaderVersion
             forgeCoordinate = [string]$target.artifactVersion
+            forgeClassifier = 'userdev'
             mappingFormat = 'identity'
+            mappingVersion = 'identity'
             forgeSha1 = $null
             mcpConfigCoordinate = $null
             mcpConfigSha1 = $null
         }
         continue
     }
-    $parts = $version.Split('.')
-    $minor = if ($parts[0] -eq '1') { [int]$parts[1] } else { 0 }
-    $patch = if ($parts.Length -ge 3) { [int]$parts[2] } else { 0 }
     if ($parts[0] -ne '1') { continue }
 
     if ($version -eq '1.7.10') {

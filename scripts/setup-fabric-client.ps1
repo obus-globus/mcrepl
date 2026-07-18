@@ -1,8 +1,9 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('1.21.4')]
     [string] $Version = '1.21.4',
-    [string] $LoaderVersion = '0.17.2',
+    [string] $LoaderVersion,
+    [ValidateSet('fabric', 'legacy-fabric')]
+    [string] $Loader = 'fabric',
     [switch] $IncludeAssets
 )
 
@@ -10,17 +11,31 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $clientsRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.clients'))
 $baseClient = [IO.Path]::GetFullPath((Join-Path $clientsRoot "vanilla-$Version"))
-$client = [IO.Path]::GetFullPath((Join-Path $clientsRoot "fabric-$Version"))
+$client = [IO.Path]::GetFullPath((Join-Path $clientsRoot "$Loader-$Version"))
 if (-not $client.StartsWith($clientsRoot + [IO.Path]::DirectorySeparatorChar,
     [StringComparison]::OrdinalIgnoreCase)) {
     throw "Client directory escapes the isolated client root: $client"
+}
+
+if ([string]::IsNullOrWhiteSpace($LoaderVersion)) {
+    $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
+    if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
+        & (Join-Path $PSScriptRoot 'resolve-target-matrix.ps1') -Output $matrixFile
+    }
+    $matrix = Get-Content -LiteralPath $matrixFile -Raw | ConvertFrom-Json
+    $target = @($matrix.combinations | Where-Object {
+        $_.loader -eq $Loader -and $_.minecraftVersion -eq $Version
+    })
+    if ($target.Count -ne 1) {
+        throw "The generated target matrix contains $($target.Count) $Loader targets for Minecraft $Version."
+    }
+    $LoaderVersion = [string]$target[0].loaderVersion
 }
 
 $baseSetup = Join-Path $PSScriptRoot 'setup-vanilla-client.ps1'
 if (-not (Test-Path -LiteralPath (Join-Path $baseClient 'classpath.txt') -PathType Leaf) -or
     ($IncludeAssets -and -not (Test-Path -LiteralPath (Join-Path $baseClient 'assets\objects') -PathType Container))) {
     & $baseSetup -Version $Version -IncludeAssets:$IncludeAssets
-    if ($LASTEXITCODE -ne 0) { throw "Vanilla client setup exited $LASTEXITCODE" }
 }
 
 $libraries = Join-Path $client 'libraries'
@@ -45,10 +60,14 @@ function Read-ResponseText($Response) {
     return ([string]$Response.Content).Trim()
 }
 
-function Download-Verified([string] $Uri, [string] $Destination, [string] $ExpectedSha256) {
-    $expected = $ExpectedSha256.Trim().ToUpperInvariant()
+function Download-Verified(
+    [string] $Uri,
+    [string] $Destination,
+    [string] $ExpectedHash,
+    [ValidateSet('SHA1', 'SHA256')] [string] $Algorithm = 'SHA256') {
+    $expected = $ExpectedHash.Trim().ToUpperInvariant()
     if (Test-Path -LiteralPath $Destination -PathType Leaf) {
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $Destination).Hash -eq $expected) { return }
+        if ((Get-FileHash -Algorithm $Algorithm -LiteralPath $Destination).Hash -eq $expected) { return }
         Remove-Item -LiteralPath $Destination -Force
     }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
@@ -57,8 +76,8 @@ function Download-Verified([string] $Uri, [string] $Destination, [string] $Expec
     Write-Host "Downloading $Uri"
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $partial
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $partial).Hash -ne $expected) {
-            throw "SHA-256 mismatch for $Destination"
+        if ((Get-FileHash -Algorithm $Algorithm -LiteralPath $partial).Hash -ne $expected) {
+            throw "$Algorithm mismatch for $Destination"
         }
         Move-Item -LiteralPath $partial -Destination $Destination
     }
@@ -67,32 +86,72 @@ function Download-Verified([string] $Uri, [string] $Destination, [string] $Expec
     }
 }
 
-$profileUri = "https://meta.fabricmc.net/v2/versions/loader/$Version/$LoaderVersion/profile/json"
-$profile = Invoke-RestMethod -Uri $profileUri
-if ($profile.inheritsFrom -ne $Version -or $profile.mainClass -ne 'net.fabricmc.loader.impl.launch.knot.KnotClient') {
-    throw "Unexpected Fabric client profile: $($profile | ConvertTo-Json -Depth 6 -Compress)"
-}
-
 $loaderClasspath = [Collections.Generic.List[string]]::new()
-foreach ($library in @($profile.libraries)) {
-    $artifact = Resolve-MavenArtifact ([string]$library.name) ([string]$library.url)
-    $destination = Join-Path $libraries ($artifact.Relative -replace '/', [IO.Path]::DirectorySeparatorChar)
-    $sha256 = [string]$library.sha256
-    if ([string]::IsNullOrWhiteSpace($sha256)) {
-        $sha256 = Read-ResponseText (Invoke-WebRequest -UseBasicParsing -Uri ($artifact.Uri + '.sha256'))
+$profile = if ($Loader -eq 'fabric') {
+    $fabricProfile = Invoke-RestMethod -Uri `
+        "https://meta.fabricmc.net/v2/versions/loader/$Version/$LoaderVersion/profile/json"
+    if ($fabricProfile.inheritsFrom -ne $Version -or
+        $fabricProfile.mainClass -notmatch '^net\.fabricmc\.loader\.(impl\.)?launch\.knot\.KnotClient$') {
+        throw "Unexpected Fabric client profile: $($fabricProfile | ConvertTo-Json -Depth 6 -Compress)"
     }
-    if ($sha256 -notmatch '^[0-9a-fA-F]{64}$') {
-        throw "Invalid SHA-256 sidecar for $($library.name): $sha256"
+    foreach ($library in @($fabricProfile.libraries)) {
+        $artifact = Resolve-MavenArtifact ([string]$library.name) ([string]$library.url)
+        $destination = Join-Path $libraries `
+            ($artifact.Relative -replace '/', [IO.Path]::DirectorySeparatorChar)
+        $sha256 = [string]$library.sha256
+        if ([string]::IsNullOrWhiteSpace($sha256)) {
+            $sha256 = Read-ResponseText `
+                (Invoke-WebRequest -UseBasicParsing -Uri ($artifact.Uri + '.sha256'))
+        }
+        if ($sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw "Invalid SHA-256 sidecar for $($library.name): $sha256"
+        }
+        Download-Verified $artifact.Uri $destination $sha256
+        $loaderClasspath.Add($destination)
     }
-    Download-Verified $artifact.Uri $destination $sha256
-    $loaderClasspath.Add($destination)
+    $fabricProfile
+} else {
+    $legacy = Invoke-RestMethod -Uri `
+        "https://meta.legacyfabric.net/v2/versions/loader/$Version/$LoaderVersion"
+    $mainClass = [string]$legacy.launcherMeta.mainClass.client
+    if ($mainClass -notmatch '^net\.fabricmc\.loader\.(impl\.)?launch\.knot\.KnotClient$') {
+        throw "Unexpected Legacy Fabric client main class: $mainClass"
+    }
+    foreach ($library in @($legacy.launcherMeta.libraries.common)) {
+        $artifact = Resolve-MavenArtifact ([string]$library.name) ([string]$library.url)
+        $destination = Join-Path $libraries `
+            ($artifact.Relative -replace '/', [IO.Path]::DirectorySeparatorChar)
+        Download-Verified $artifact.Uri $destination ([string]$library.sha1) SHA1
+        $loaderClasspath.Add($destination)
+    }
+    foreach ($coordinate in @($legacy.intermediary.maven, $legacy.loader.maven)) {
+        $repository = if ($coordinate.StartsWith('net.legacyfabric:')) {
+            'https://maven.legacyfabric.net/'
+        } else { 'https://maven.fabricmc.net/' }
+        $artifact = Resolve-MavenArtifact ([string]$coordinate) $repository
+        $destination = Join-Path $libraries `
+            ($artifact.Relative -replace '/', [IO.Path]::DirectorySeparatorChar)
+        $sha1 = Read-ResponseText `
+            (Invoke-WebRequest -UseBasicParsing -Uri ($artifact.Uri + '.sha1'))
+        if ($sha1 -notmatch '^[0-9a-fA-F]{40}$') {
+            throw "Invalid SHA-1 sidecar for ${coordinate}: $sha1"
+        }
+        Download-Verified $artifact.Uri $destination $sha1 SHA1
+        $loaderClasspath.Add($destination)
+    }
+    [pscustomobject][ordered]@{
+        inheritsFrom = $Version
+        mainClass = $mainClass
+        loaderVersion = $LoaderVersion
+        loader = 'legacy-fabric'
+    }
 }
 
 $baseClasspath = Get-Content -LiteralPath (Join-Path $baseClient 'classpath.txt')
-# Fabric's profile owns ASM. The official launcher profile also carries an older ASM core JAR;
-# retaining both is rejected by Fabric Loader before Knot starts.
+# Knot owns ASM. Old official profiles may carry asm-all while newer ones carry individual ASM
+# modules; retaining either alongside the Loader-owned generation can fail before Knot starts.
 $baseClasspath = @($baseClasspath | Where-Object {
-    $_ -notmatch '[\\/]org[\\/]ow2[\\/]asm[\\/]asm[\\/]'
+    $_ -notmatch '[\\/]org[\\/]ow2[\\/]asm[\\/]asm(?:-[^\\/]+)?[\\/]'
 })
 @($loaderClasspath) + $baseClasspath |
     Set-Content -LiteralPath (Join-Path $client 'classpath.txt') -Encoding UTF8
@@ -101,5 +160,5 @@ $profile | ConvertTo-Json -Depth 8 |
 [IO.Path]::GetFullPath($baseClient) |
     Set-Content -LiteralPath (Join-Path $client 'base-client.txt') -Encoding UTF8
 
-Write-Host "READY: isolated Fabric $Version client at $client"
+Write-Host "READY: isolated $Loader $Version client at $client"
 Write-Host "loader=$LoaderVersion mainClass=$($profile.mainClass) loaderLibraries=$($loaderClasspath.Count)"

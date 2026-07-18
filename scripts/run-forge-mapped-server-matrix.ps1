@@ -104,6 +104,7 @@ $missing = @($requestedTargets | Where-Object {
 if ($selected.Count -eq 0) {
     throw 'None of the requested generated Forge targets has an exact mapping profile.'
 }
+$output = Join-Path $projectRoot 'build\test-results\forge-mapped-server-matrix.json'
 
 $provisionErrors = @{}
 if (-not $SkipSetup) {
@@ -121,6 +122,26 @@ if (-not $SkipSetup) {
 }
 
 $results = @()
+function Write-MatrixReport([bool] $Complete) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
+    $temporary = "$output.tmp"
+    [ordered]@{
+        schema = 1
+        complete = $Complete
+        generatedForgeTargetCount = $allTargets.Count
+        requestedTargetCount = $requestedTargets.Count
+        exactMappedTargetCount = $selected.Count
+        missingExactMappingTargets = @($missing | ForEach-Object {
+            [ordered]@{
+                minecraftVersion = [string]$_.minecraftVersion
+                loaderVersion = [string]$_.loaderVersion
+            }
+        })
+        results = $results
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temporary -Encoding UTF8
+    Move-Item -LiteralPath $temporary -Destination $output -Force
+}
+
 foreach ($target in $selected) {
     $version = [string]$target.minecraftVersion
     $mappingProfile = $profilesByTarget["$version|$($target.loaderVersion)"]
@@ -154,22 +175,10 @@ foreach ($target in $selected) {
         durationSeconds = [Math]::Round(([DateTime]::UtcNow - $started).TotalSeconds, 1)
         error = $errorText
     }
+    Write-MatrixReport $false
 }
 
-$output = Join-Path $projectRoot 'build\test-results\forge-mapped-server-matrix.json'
-[ordered]@{
-    schema = 1
-    generatedForgeTargetCount = $allTargets.Count
-    requestedTargetCount = $requestedTargets.Count
-    exactMappedTargetCount = $selected.Count
-    missingExactMappingTargets = @($missing | ForEach-Object {
-        [ordered]@{
-            minecraftVersion = [string]$_.minecraftVersion
-            loaderVersion = [string]$_.loaderVersion
-        }
-    })
-    results = $results
-} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $output -Encoding UTF8
+Write-MatrixReport $true
 
 $failures = @($results | Where-Object status -eq 'FAIL')
 Write-Host "FORGE MAPPED MATRIX: generated=$($allTargets.Count) exact=$($selected.Count) missing=$($missing.Count) pass=$($results.Count - $failures.Count) fail=$($failures.Count) report=$output"

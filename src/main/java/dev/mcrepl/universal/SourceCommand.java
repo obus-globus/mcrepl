@@ -43,7 +43,7 @@ final class SourceCommand {
             System.out.println("  --out=<classes.jar>                   Required output archive path.");
         }
         System.out.println("  --class=<binary-name>                 Entry class; inferred from source by default.");
-        System.out.println("  --source-namespace=runtime|mojmap|yarn|mcp");
+        System.out.println("  --source-namespace=runtime|mojmap|yarn|mcp|feather");
         System.out.println("                                         Source names; default: runtime.");
         System.out.println("  --classpath=<paths>                   Extra compile paths, separated by the OS path separator.");
         System.out.println("  --javac=<path>                        External javac executable.");
@@ -75,7 +75,7 @@ final class SourceCommand {
         if ("runtime".equals(options.sourceNamespace)) {
             compileClasspath.addAll(options.classpath);
         } else if ("mojmap".equals(options.sourceNamespace) || "yarn".equals(options.sourceNamespace)
-            || "mcp".equals(options.sourceNamespace)) {
+            || "mcp".equals(options.sourceNamespace) || "feather".equals(options.sourceNamespace)) {
             ArtifactCache cache = new ArtifactCache(
                 options.cache == null ? ArtifactCache.defaultRoot() : options.cache);
             mapping = MappedSourceProvider.resolve(
@@ -86,7 +86,7 @@ final class SourceCommand {
         } else {
             throw new IllegalArgumentException(
                 "source namespace " + options.sourceNamespace
-                    + " is not implemented yet; use runtime, mojmap, yarn, or mcp");
+                    + " is not implemented yet; use runtime, mojmap, yarn, mcp, or feather");
         }
 
         Path temporary = Files.createTempDirectory("mcrepl-prepare-");

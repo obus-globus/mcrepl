@@ -28,9 +28,11 @@ final class MappingCatalog {
 
         if (loader == null || "vanilla".equals(loader)) {
             addMatching(profiles, VanillaMcpProvider.catalogProfiles(), minecraftVersion);
+            addMatching(profiles, VanillaFeatherProvider.catalogProfiles(), minecraftVersion);
             if (minecraftVersion == null) {
                 dynamicProviders.add(MojangProvider.catalogSummary());
-            } else if (!VanillaMcpProvider.supportsVersion(minecraftVersion)) {
+            } else if (!VanillaMcpProvider.supportsVersion(minecraftVersion)
+                && !VanillaFeatherProvider.supportsVersion(minecraftVersion)) {
                 profiles.add(MojangProvider.inspectVersion(
                     minecraftVersion, cache, offline, refresh));
             }

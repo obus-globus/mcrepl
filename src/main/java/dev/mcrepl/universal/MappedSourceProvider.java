@@ -26,6 +26,10 @@ final class MappedSourceProvider {
         Map<String, Object> target = (Map<String, Object>) rawTarget;
         String loader = string(target.get("loader"));
         if ("vanilla".equals(loader)) {
+            if ("feather".equals(sourceNamespace)) {
+                return VanillaFeatherProvider.resolve(
+                    targetInfo, requestedVersion, cache, offline, refresh, verbose);
+            }
             if ("mcp".equals(sourceNamespace)) {
                 return VanillaMcpProvider.resolve(
                     targetInfo, requestedVersion, cache, offline, refresh, verbose);
@@ -37,7 +41,7 @@ final class MappedSourceProvider {
             }
             throw new IllegalArgumentException(
                 "source namespace " + sourceNamespace
-                    + " is not implemented for Vanilla; use mcp or mojmap");
+                    + " is not implemented for Vanilla; use feather, mcp, or mojmap");
         }
         if ("fabric".equals(loader)) {
             return FabricProvider.resolve(

@@ -14,11 +14,10 @@ public final class TargetIdentityFixture {
         serverHook.put("plan", "server-vanilla-obfuscated-1.7.10-run-to-u-v1");
         TargetIdentity.addRuntimeState(
             legacy, serverHook, new LinkedHashMap<String, Object>(), true, false, false, false);
-        if (!"1.7.10".equals(legacy.get("minecraftVersion"))
-            || !"hook-profile".equals(legacy.get("minecraftVersionConfidence"))
-            || !"mojang-obf:1.7.10:dedicated-server".equals(legacy.get("runtimeNamespace"))
+        if (legacy.get("minecraftVersion") != null
+            || legacy.get("runtimeNamespace") != null
             || !Boolean.TRUE.equals(legacy.get("serverMainAvailable"))) {
-            throw new AssertionError("legacy hook refinement failed: " + legacy);
+            throw new AssertionError("anchor-named hook claimed exact identity: " + legacy);
         }
 
         Map<String, Object> ambiguous = target("dedicated-server");
@@ -50,7 +49,30 @@ public final class TargetIdentityFixture {
             || !"client".equals(client.get("distributionSide"))) {
             throw new AssertionError("dynamic integrated state failed: " + client);
         }
+        try {
+            if (!(TargetIdentity.neoForgeVersionInfo(StaticNeoLoader.class)
+                    instanceof FakeNeoVersionInfo)) {
+                throw new AssertionError("static NeoForge version API failed");
+            }
+            if (!(TargetIdentity.neoForgeVersionInfo(InstanceNeoLoader.class)
+                    instanceof FakeNeoVersionInfo)) {
+                throw new AssertionError("instance NeoForge version API failed");
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("NeoForge version API boundary failed", failure);
+        }
         System.out.println("PASS: target identity hook profile and dynamic lanes");
+    }
+
+    public static final class FakeNeoVersionInfo {}
+
+    public static final class StaticNeoLoader {
+        public static FakeNeoVersionInfo versionInfo() { return new FakeNeoVersionInfo(); }
+    }
+
+    public static final class InstanceNeoLoader {
+        public static InstanceNeoLoader getCurrent() { return new InstanceNeoLoader(); }
+        public FakeNeoVersionInfo getVersionInfo() { return new FakeNeoVersionInfo(); }
     }
 
     private static Map<String, Object> target(String distributionSide) {

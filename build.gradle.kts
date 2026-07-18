@@ -395,6 +395,16 @@ tasks.register<JavaExec>("verifyVanillaMcpProvider") {
         ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
 }
 
+tasks.register<JavaExec>("verifyVanillaFeatherProvider") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Opt-in live proof of exact old-Vanilla Feather/Calamus pipelines and cache reuse."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.VanillaFeatherProviderFixture")
+    args(project.findProperty("mcreplTestCache")?.toString()
+        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
+}
+
 tasks.register<JavaExec>("verifyArtifactCache") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"

@@ -28,6 +28,9 @@ import org.objectweb.asm.commons.Remapper;
 
 /** Bidirectional class/member mappings parsed from Mojang ProGuard or Fabric Tiny files. */
 final class NameMappings {
+    /** Sentinel for a reverse member mapping that cannot be reconstructed bijectively. */
+    private static final String AMBIGUOUS = "\u0000";
+
     private final Map<String, String> namedToObfuscatedClasses;
     private final Map<String, String> obfuscatedToNamedClasses;
     private final Map<MemberKey, String> namedToObfuscatedFields;
@@ -301,10 +304,10 @@ final class NameMappings {
                 member.target.owner, member.target.name, member.targetDescriptor);
             if (member.method) {
                 putUnique(forwardMethods, source, member.target.name, "method");
-                putUnique(inverseMethods, target, member.source.name, "method");
+                putInverseOrAmbiguous(inverseMethods, target, member.source.name);
             } else {
                 putUnique(forwardFields, source, member.target.name, "field");
-                putUnique(inverseFields, target, member.source.name, "field");
+                putInverseOrAmbiguous(inverseFields, target, member.source.name);
             }
         }
         return new NameMappings(
@@ -370,10 +373,10 @@ final class NameMappings {
                 member.target.owner, member.target.name, targetDescriptor);
             if (member.method) {
                 putUnique(forwardMethods, source, member.target.name, "method");
-                putUnique(inverseMethods, target, member.source.name, "method");
+                putInverseOrAmbiguous(inverseMethods, target, member.source.name);
             } else {
                 putUnique(forwardFields, source, member.target.name, "field");
-                putUnique(inverseFields, target, member.source.name, "field");
+                putInverseOrAmbiguous(inverseFields, target, member.source.name);
             }
         }
         return new NameMappings(
@@ -614,6 +617,21 @@ final class NameMappings {
         }
     }
 
+    /**
+     * Records a best-effort inverse for mapping formats whose forward relation is valid but not
+     * bijective. Forge's first-generation TSRG files contain real examples of this. A remap in the
+     * ambiguous direction deliberately preserves the submitted name instead of choosing one of the
+     * source names nondeterministically.
+     */
+    private static <K> void putInverseOrAmbiguous(Map<K, String> map, K key, String value) {
+        String previous = map.get(key);
+        if (previous == null) {
+            map.put(key, value);
+        } else if (!previous.equals(value)) {
+            map.put(key, AMBIGUOUS);
+        }
+    }
+
     private static Map<String, String> invert(Map<String, String> source, String kind) {
         Map<String, String> result = new LinkedHashMap<String, String>();
         for (Map.Entry<String, String> entry : source.entrySet()) {
@@ -627,8 +645,6 @@ final class NameMappings {
     }
 
     static final class View extends Remapper {
-        private static final String AMBIGUOUS = "\u0000";
-
         private final Map<String, String> classes;
         private final Map<MemberKey, String> fields;
         private final Map<MemberKey, String> methods;
@@ -659,6 +675,7 @@ final class NameMappings {
         @Override
         public String mapFieldName(String owner, String name, String descriptor) {
             String mapped = inherited(fields, owner, name, descriptor);
+            if (AMBIGUOUS.equals(mapped)) return name;
             if (mapped == null) mapped = inheritedUnique(uniqueFields, owner, name);
             return mapped == null ? name : mapped;
         }
@@ -667,7 +684,7 @@ final class NameMappings {
         public String mapMethodName(String owner, String name, String descriptor) {
             if ("<init>".equals(name) || "<clinit>".equals(name)) return name;
             String mapped = inherited(methods, owner, name, descriptor);
-            return mapped == null ? name : mapped;
+            return mapped == null || AMBIGUOUS.equals(mapped) ? name : mapped;
         }
 
         @Override
@@ -701,6 +718,7 @@ final class NameMappings {
         @Override
         public String mapRecordComponentName(String owner, String name, String descriptor) {
             String mapped = inherited(fields, owner, name, descriptor);
+            if (AMBIGUOUS.equals(mapped)) return name;
             if (mapped == null) mapped = inheritedUnique(uniqueMethods, owner, name);
             return mapped == null ? name : mapped;
         }
@@ -808,6 +826,7 @@ final class NameMappings {
                 for (String candidate : level) {
                     String mapped = mappings.get(new MemberKey(candidate, name, descriptor));
                     if (mapped == null) continue;
+                    if (AMBIGUOUS.equals(mapped)) return AMBIGUOUS;
                     if (result != null && !result.equals(mapped)) {
                         throw new IllegalArgumentException(
                             "ambiguous inherited member mapping for " + owner + '.' + name + descriptor);

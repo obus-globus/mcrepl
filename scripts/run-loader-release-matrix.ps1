@@ -4,11 +4,13 @@ param(
     [Parameter(Mandatory = $true)] [string] $Java17,
     [Parameter(Mandatory = $true)] [string] $Java21,
     [Parameter(Mandatory = $true)] [string] $Java25,
+    [string] $CliJava = $Java25,
     [ValidateSet('fabric', 'legacy-fabric', 'forge', 'neoforge')]
     [string[]] $Loader = @('fabric', 'legacy-fabric', 'forge', 'neoforge'),
     [string[]] $MinecraftVersion,
     [ValidateSet('mod-only', 'agent-only', 'premain-only', 'mod-then-agent', 'premain-plus-mod')]
-    [string[]] $Activation = @('mod-only', 'agent-only', 'premain-only'),
+    [string[]] $Activation = @(
+        'mod-only', 'agent-only', 'premain-only', 'mod-then-agent', 'premain-plus-mod'),
     [switch] $SkipSetup,
     [switch] $SkipTargetRefresh,
     [switch] $PlanOnly,
@@ -88,19 +90,55 @@ if ($RetryFailures) {
     }
 }
 
-if (-not $SkipSetup) {
-    $profiles = @($cases.profile | Select-Object -Unique)
-    & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profiles `
-        -Java8 $Java8 -Java17 $Java17 -Java21 $Java21 -Java25 $Java25
+$results = @()
+$provisionErrors = @{}
+
+function Merge-PriorResults([object[]] $Current) {
+    if (-not $RetryFailures) { return @($Current) }
+    $keys = @($Current | ForEach-Object { "$($_.profile)|$($_.activation)" })
+    return @($prior | Where-Object {
+        $keys -notcontains "$($_.profile)|$($_.activation)"
+    }) + @($Current)
 }
 
-$results = @()
+function Write-MatrixReport([object[]] $Current, [bool] $Complete) {
+    $documentResults = @(Merge-PriorResults $Current)
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outputFile) | Out-Null
+    $temporary = "$outputFile.tmp"
+    [ordered]@{
+        schema = 1
+        complete = $Complete
+        generatedCombinationCount = [int]$targetMatrix.combinationCount
+        selectedLoaderTargetCount = $targets.Count
+        plannedCaseCount = @($cases).Count
+        activations = @($Activation)
+        results = $documentResults
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temporary -Encoding UTF8
+    Move-Item -LiteralPath $temporary -Destination $outputFile -Force
+}
+
+if (-not $SkipSetup) {
+    foreach ($profile in @($cases.profile | Select-Object -Unique)) {
+        try {
+            & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profile `
+                -Java8 $Java8 -Java17 $Java17 `
+                -Java21 $Java21 -Java25 $Java25
+        } catch {
+            $provisionErrors[$profile] = $_.Exception.Message
+            Write-Error -ErrorAction Continue "$profile provisioning failed: $($_.Exception.Message)"
+        }
+    }
+}
+
 foreach ($case in $cases) {
     $started = [DateTime]::UtcNow
     Write-Host "=== $($case.profile) / $($case.activation) ==="
-    try {
+    if ($provisionErrors.ContainsKey($case.profile)) {
+        $status = 'FAIL'
+        $message = "provisioning failed: $($provisionErrors[$case.profile])"
+    } else { try {
         & (Join-Path $PSScriptRoot 'run-loader-server-test.ps1') -Profile $case.profile `
-            -Activation $case.activation -ExpectServerMain -Java $case.java -CliJava $Java25
+            -Activation $case.activation -ExpectServerMain -Java $case.java -CliJava $CliJava
         $status = 'PASS'
         $message = $null
     }
@@ -108,7 +146,7 @@ foreach ($case in $cases) {
         $status = 'FAIL'
         $message = $_.Exception.Message
         Write-Error -ErrorAction Continue "$($case.profile) / $($case.activation) failed: $message"
-    }
+    } }
     $results += [pscustomobject][ordered]@{
         profile = $case.profile
         loader = $case.loader
@@ -119,21 +157,13 @@ foreach ($case in $cases) {
         durationSeconds = [Math]::Round(([DateTime]::UtcNow - $started).TotalSeconds, 1)
         error = $message
     }
+    Write-MatrixReport $results $false
     if ($status -eq 'FAIL' -and $StopOnFailure) { break }
 }
 
-if ($RetryFailures) {
-    $keys = @($results | ForEach-Object { "$($_.profile)|$($_.activation)" })
-    $results = @($prior | Where-Object { $keys -notcontains "$($_.profile)|$($_.activation)" }) + $results
-}
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outputFile) | Out-Null
-[ordered]@{
-    schema = 1
-    generatedCombinationCount = [int]$targetMatrix.combinationCount
-    selectedLoaderTargetCount = $targets.Count
-    activations = @($Activation)
-    results = @($results)
-} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $outputFile -Encoding UTF8
+$completedAllCases = @($results).Count -eq @($cases).Count
+$results = @(Merge-PriorResults $results)
+Write-MatrixReport $results $completedAllCases
 
 $failures = @($results | Where-Object status -eq 'FAIL')
 Write-Host "LOADER MATRIX: pass=$(@($results | Where-Object status -eq 'PASS').Count) fail=$($failures.Count) report=$outputFile"

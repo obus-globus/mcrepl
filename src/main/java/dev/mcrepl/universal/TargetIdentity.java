@@ -76,21 +76,6 @@ final class TargetIdentity {
         String plan,
         String source) {
         String version = string(target.get("minecraftVersion"));
-        if (version == null) {
-            String[] versions = {
-                "1.7.10", "1.8.9", "1.12.2", "1.13.2", "1.17.1", "1.20.1", "1.21.4"
-            };
-            for (String candidate : versions) {
-                if (plan.contains(candidate)) {
-                    target.put("minecraftVersion", candidate);
-                    target.put("minecraftVersionConfidence", "hook-profile");
-                    ((List<String>) target.get("minecraftVersionEvidence"))
-                        .add(source + " selected exact plan " + plan);
-                    version = candidate;
-                    break;
-                }
-            }
-        }
         if (target.get("runtimeNamespace") != null) return;
         String namespace = null;
         if (plan.contains("fabric-intermediary") || plan.contains("legacy-fabric-intermediary")) {
@@ -203,7 +188,7 @@ final class TargetIdentity {
     private static void probeNeoForge(ClassLoader loader, Probe probe) {
         try {
             Class<?> fmlLoader = named("net.neoforged.fml.loading.FMLLoader", loader);
-            Object versionInfo = invokeStatic(fmlLoader, "versionInfo");
+            Object versionInfo = neoForgeVersionInfo(fmlLoader);
             String minecraft = firstString(versionInfo, "mcVersion", "minecraftVersion");
             String neoforge = firstString(
                 versionInfo, "neoForgeVersion", "neoforgeVersion", "forgeVersion", "version");
@@ -221,6 +206,16 @@ final class TargetIdentity {
             if (probe.loaderVersion != null) {
                 probe.loaderEvidence.add("historical NeoForge compatibility namespace");
             }
+        }
+    }
+
+    /** Supports both the static API through FML 9 and the instance API introduced by FML 10. */
+    static Object neoForgeVersionInfo(Class<?> fmlLoader) throws Exception {
+        try {
+            return invokeStatic(fmlLoader, "versionInfo");
+        } catch (NoSuchMethodException absentStaticApi) {
+            Object current = invokeStatic(fmlLoader, "getCurrent");
+            return invoke(current, "getVersionInfo");
         }
     }
 

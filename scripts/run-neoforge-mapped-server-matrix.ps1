@@ -23,6 +23,7 @@ $targets = @($matrix.combinations | Where-Object {
         $MinecraftVersion -contains $_.minecraftVersion)
 })
 if ($targets.Count -eq 0) { throw 'No generated NeoForge targets match the requested versions.' }
+$output = Join-Path $projectRoot 'build\test-results\neoforge-mapped-server-matrix.json'
 
 function Resolve-MinecraftJava([string] $Version) {
     if ($Version -match '^26\.') { return $Java25 }
@@ -48,6 +49,20 @@ if (-not $SkipSetup) {
 }
 
 $results = @()
+function Write-MatrixReport([bool] $Complete) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
+    $temporary = "$output.tmp"
+    [ordered]@{
+        schema = 1
+        complete = $Complete
+        generatedNeoForgeTargetCount = @(
+            $matrix.combinations | Where-Object loader -eq 'neoforge').Count
+        selectedTargetCount = $targets.Count
+        results = $results
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temporary -Encoding UTF8
+    Move-Item -LiteralPath $temporary -Destination $output -Force
+}
+
 foreach ($target in $targets) {
     $version = [string]$target.minecraftVersion
     $profile = "neoforge-$version"
@@ -78,16 +93,10 @@ foreach ($target in $targets) {
         durationSeconds = [Math]::Round(([DateTime]::UtcNow - $started).TotalSeconds, 1)
         error = $errorText
     }
+    Write-MatrixReport $false
 }
 
-$output = Join-Path $projectRoot 'build\test-results\neoforge-mapped-server-matrix.json'
-[ordered]@{
-    schema = 1
-    generatedNeoForgeTargetCount = @(
-        $matrix.combinations | Where-Object loader -eq 'neoforge').Count
-    selectedTargetCount = $targets.Count
-    results = $results
-} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $output -Encoding UTF8
+Write-MatrixReport $true
 $failures = @($results | Where-Object status -eq 'FAIL')
 Write-Host "NEOFORGE MAPPED MATRIX: pass=$($results.Count - $failures.Count) fail=$($failures.Count) report=$output"
 if ($failures.Count -ne 0) { throw "$($failures.Count) NeoForge mapped-source target(s) failed." }

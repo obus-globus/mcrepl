@@ -3,12 +3,17 @@ package dev.mcrepl.universal.mixin;
 import dev.mcrepl.universal.ModHookBridge;
 import java.util.function.BooleanSupplier;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Optional mapped-server hook. Missing targets are deliberately a clean no-op. */
-@Mixin(targets = "net.minecraft.server.MinecraftServer")
+@Pseudo
+@Mixin(targets = {
+    "net.minecraft.server.MinecraftServer",
+    "net.minecraft.class_3176"
+}, remap = false)
 abstract class MinecraftServerMixin {
     @Inject(
         method = "tickServer(Ljava/util/function/BooleanSupplier;)V",

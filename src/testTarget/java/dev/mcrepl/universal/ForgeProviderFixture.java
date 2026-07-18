@@ -33,8 +33,14 @@ public final class ForgeProviderFixture {
         verifyProfile(cache, "1.20.1", "47.4.10", "mojmap", "forge-official-srg",
             "official+20230612.114412", "tsrg-v2-official", 2,
             "net/minecraft/util/Mth.class");
-        verifyProfile(cache, "1.21.11", "61.1.0", "mojmap", "forge-official-srg",
-            "official+20251223.124241", "tsrg-v2-official", 2,
+        verifyProfile(cache, "1.20.4", "49.2.0", "mojmap", "forge-official-srg",
+            "official+20231207.112700", "tsrg-v2-official", 2,
+            "net/minecraft/util/Mth.class");
+        verifyProfile(cache, "1.20.6", "50.2.0", "mojmap", "mojmap",
+            "identity", "identity", 1,
+            "net/minecraft/util/Mth.class");
+        verifyProfile(cache, "1.21.11", "61.1.0", "mojmap", "mojmap",
+            "identity", "identity", 1,
             "net/minecraft/util/Mth.class");
         verifyProfile(cache, "26.2", "65.0.5", "mojmap", "mojmap",
             "identity", "identity", 1, "net/minecraft/util/Mth.class");

@@ -96,7 +96,7 @@ final class NeoForgeProvider {
         String runtimeNamespace = string(target.get("runtimeNamespace"));
         String loaderVersion = string(target.get("loaderVersion"));
         String pinnedLoader = PROFILES.get(version);
-        if (pinnedLoader != null && !pinnedLoader.equals(loaderVersion)) {
+        if (pinnedLoader != null && !matchesLoaderVersion(version, pinnedLoader, loaderVersion)) {
             throw new IllegalArgumentException(
                 "NeoForge " + version + " profile requires Loader " + pinnedLoader
                     + "; target reports " + loaderVersion);
@@ -162,6 +162,16 @@ final class NeoForgeProvider {
         report.putAll(mappingReport);
         return new MappedSourceProvider.Resolution(
             new ArrayList<File>(official.compileClasspath), stages, report);
+    }
+
+    static boolean matchesLoaderVersion(
+        String minecraftVersion,
+        String pinnedLoaderVersion,
+        String detectedLoaderVersion) {
+        if (pinnedLoaderVersion.equals(detectedLoaderVersion)) return true;
+        String legacyPrefix = minecraftVersion + '-';
+        return pinnedLoaderVersion.startsWith(legacyPrefix)
+            && pinnedLoaderVersion.substring(legacyPrefix.length()).equals(detectedLoaderVersion);
     }
 
     private static ArtifactCache.Resolved fetchMcp(

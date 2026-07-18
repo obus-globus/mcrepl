@@ -525,42 +525,20 @@ final class ForgeProvider {
         addModern(profiles, "1.20.4", "49.2.0",
             "1.20.4-49.2.0", "076b1f5083cf1939dd385000486fa5a08f064313",
             "de.oceanlabs.mcp:mcp_config:1.20.4-20231207.112700@zip", "55d51be7dba2ea898d2213e4312f29f76a8788c6");
-        addModern(profiles, "1.20.6", "50.2.0",
-            "1.20.6-50.2.0", "63b4b72367d72c835b1810f2ad1f8202130eaf34",
-            "de.oceanlabs.mcp:mcp_config:1.20.6-20240429.135109@zip", "db14042761483405ac981a8af6b8b09e49f3dfad");
-        addModern(profiles, "1.21", "51.0.33",
-            "1.21-51.0.33", "3677e550afc736ea0f175aa9f29ed4721b9d636e",
-            "de.oceanlabs.mcp:mcp_config:1.21-20240613.102039@zip", "71678a2cd3ccf4cca704dbe76356d5a43befd2b4");
-        addModern(profiles, "1.21.1", "52.1.0",
-            "1.21.1-52.1.0", "e2174eefe23ac21483fab0853a1518d45cf3d85b",
-            "de.oceanlabs.mcp:mcp_config:1.21.1-20240808.132146@zip", "3ac99c5c67b601dc19eaf15966594749dedab49c");
-        addModern(profiles, "1.21.3", "53.1.0",
-            "1.21.3-53.1.0", "5d14ef25ef741a6bc40d735641438140062b85e5",
-            "de.oceanlabs.mcp:mcp_config:1.21.3-20241025.112443@zip", "0bb43b40e545d1a9ed8e2c3881cc018768c52a77");
-        addModern(profiles, "1.21.4", "54.1.14",
-            "1.21.4-54.1.14", "6d97779b5f18eb5cbda693e5ea2ad737da79ddac",
-            "de.oceanlabs.mcp:mcp_config:1.21.4-20241203.143248@zip", "918265462ff74177f5621dfef17ef96218e51390");
-        addModern(profiles, "1.21.5", "55.1.0",
-            "1.21.5-55.1.0", "506afd7b0acfa35c78ae469e7d81a10c83765230",
-            "de.oceanlabs.mcp:mcp_config:1.21.5-20250325.155543@zip", "45bfb19bc6faaf9e24578ec05b65b5c597bbb8d6");
-        addModern(profiles, "1.21.6", "56.0.9",
-            "1.21.6-56.0.9", "f4a4854d407212950d228f3d8e54129319da141a",
-            "de.oceanlabs.mcp:mcp_config:1.21.6-20250618.020446@zip", "68dcce5bdcd80deb3536c461a7359300406c06a8");
-        addModern(profiles, "1.21.7", "57.0.3",
-            "1.21.7-57.0.3", "804d500c2cba72c7d52eacd026aeba50a2aa38bc",
-            "de.oceanlabs.mcp:mcp_config:1.21.7-20250630.104312@zip", "43e522cbf488c1d87a9ce991e463b875ccbbfe6d");
-        addModern(profiles, "1.21.8", "58.1.0",
-            "1.21.8-58.1.0", "0a2a751411d51942cc2de2f380af43f6296a98c8",
-            "de.oceanlabs.mcp:mcp_config:1.21.8-20250717.105350@zip", "e2c959a10e48bf78cdf7abb9b14ee6cabbd2d7cd");
-        addModern(profiles, "1.21.9", "59.0.5",
-            "1.21.9-59.0.5", "ff4a0f5d1e16015b67275a0765ccac8e405b5a84",
-            "de.oceanlabs.mcp:mcp_config:1.21.9-20250930.103108@zip", "5c164bb2ab12c7191969f76ec909fddc53c0e3dc");
-        addModern(profiles, "1.21.10", "60.1.0",
-            "1.21.10-60.1.0", "48d737093287faa3672965887742b8439027abe8",
-            "de.oceanlabs.mcp:mcp_config:1.21.10-20251007.101210@zip", "60ca5b7ac64b6b218a0faad26866d11e15d322e4");
-        addModern(profiles, "1.21.11", "61.1.0",
-            "1.21.11-61.1.0", "653a14e212bdb0489365003eb662e1ff095bb3b1",
-            "de.oceanlabs.mcp:mcp_config:1.21.11-20251223.124241@zip", "22f0d9332cd01653f9dbdde9d262a4bb13c279c3");
+        // Forge 50 switched production runtimes to Mojmap. MCPConfig remains a development
+        // artifact, but submissions for these targets must not be remapped back to SRG names.
+        addIdentity(profiles, "1.20.6", "50.2.0", "1.20.6-50.2.0");
+        addIdentity(profiles, "1.21", "51.0.33", "1.21-51.0.33");
+        addIdentity(profiles, "1.21.1", "52.1.0", "1.21.1-52.1.0");
+        addIdentity(profiles, "1.21.3", "53.1.0", "1.21.3-53.1.0");
+        addIdentity(profiles, "1.21.4", "54.1.14", "1.21.4-54.1.14");
+        addIdentity(profiles, "1.21.5", "55.1.0", "1.21.5-55.1.0");
+        addIdentity(profiles, "1.21.6", "56.0.9", "1.21.6-56.0.9");
+        addIdentity(profiles, "1.21.7", "57.0.3", "1.21.7-57.0.3");
+        addIdentity(profiles, "1.21.8", "58.1.0", "1.21.8-58.1.0");
+        addIdentity(profiles, "1.21.9", "59.0.5", "1.21.9-59.0.5");
+        addIdentity(profiles, "1.21.10", "60.1.0", "1.21.10-60.1.0");
+        addIdentity(profiles, "1.21.11", "61.1.0", "1.21.11-61.1.0");
         addIdentity(profiles, "26.1", "62.0.9", "26.1-62.0.9");
         addIdentity(profiles, "26.1.1", "63.0.2", "26.1.1-63.0.2");
         addIdentity(profiles, "26.1.2", "64.0.11", "26.1.2-64.0.11");

@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)] [string] $Java,
-    [string[]] $RequireCompleteLoader = @('fabric', 'legacy-fabric', 'forge', 'neoforge')
+    [string[]] $RequireCompleteLoader = @(
+        'vanilla', 'fabric', 'legacy-fabric', 'forge', 'neoforge')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,16 +27,39 @@ foreach ($profile in $catalog.profiles) {
     } else { [string]$profile.loaderVersion }
     $profileKeys["$($profile.loader)|$($profile.minecraftVersion)|$loaderVersion"] = $true
 }
+$dynamicFloors = @{}
+foreach ($provider in $catalog.dynamicProviders) {
+    if (-not [string]::IsNullOrWhiteSpace([string]$provider.stableReleaseFrom)) {
+        $dynamicFloors[[string]$provider.loader] = [version]([string]$provider.stableReleaseFrom)
+    }
+}
+
+function Test-DynamicCoverage([string] $Loader, [string] $MinecraftVersion) {
+    if (-not $dynamicFloors.ContainsKey($Loader)) { return $false }
+    try { return [version]$MinecraftVersion -ge $dynamicFloors[$Loader] }
+    catch { return $false }
+}
 
 $rows = foreach ($loader in @('vanilla', 'fabric', 'legacy-fabric', 'forge', 'neoforge')) {
     $targets = @($matrix.combinations | Where-Object loader -eq $loader)
     $covered = @($targets | Where-Object {
         $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|$($_.loaderVersion)") -or
+            $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|*") -or
+            (Test-DynamicCoverage $loader ([string]$_.minecraftVersion))
+    })
+    $pinned = @($targets | Where-Object {
+        $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|$($_.loaderVersion)") -or
             $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|*")
+    })
+    $dynamic = @($targets | Where-Object {
+        -not $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|$($_.loaderVersion)") -and
+            -not $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|*") -and
+            (Test-DynamicCoverage $loader ([string]$_.minecraftVersion))
     })
     $missing = @($targets | Where-Object {
         -not $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|$($_.loaderVersion)") -and
-            -not $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|*")
+            -not $profileKeys.ContainsKey("$loader|$($_.minecraftVersion)|*") -and
+            -not (Test-DynamicCoverage $loader ([string]$_.minecraftVersion))
     } | ForEach-Object {
         [ordered]@{
             minecraftVersion = [string]$_.minecraftVersion
@@ -45,8 +69,10 @@ $rows = foreach ($loader in @('vanilla', 'fabric', 'legacy-fabric', 'forge', 'ne
     [pscustomobject][ordered]@{
         loader = $loader
         generatedTargets = $targets.Count
-        staticProfiles = $covered.Count
-        staticComplete = $targets.Count -eq $covered.Count
+        pinnedTargets = $pinned.Count
+        dynamicTargets = $dynamic.Count
+        mappedTargets = $covered.Count
+        mappingComplete = $targets.Count -eq $covered.Count
         missingVersions = $missing
     }
 }
@@ -61,9 +87,10 @@ $output = Join-Path $projectRoot 'build\reports\mapping-target-coverage.json'
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $output -Encoding UTF8
 
 $failures = @($rows | Where-Object {
-    $RequireCompleteLoader -contains $_.loader -and -not $_.staticComplete
+    $RequireCompleteLoader -contains $_.loader -and -not $_.mappingComplete
 })
-$rows | Format-Table loader, generatedTargets, staticProfiles, staticComplete -AutoSize
+$rows | Format-Table loader, generatedTargets, pinnedTargets, dynamicTargets,
+    mappedTargets, mappingComplete -AutoSize
 Write-Host "MAPPING COVERAGE: report=$output"
 if ($failures.Count -ne 0) {
     throw "Required mapping coverage is incomplete for: $($failures.loader -join ', ')"

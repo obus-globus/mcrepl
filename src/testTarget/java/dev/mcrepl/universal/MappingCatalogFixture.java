@@ -23,8 +23,10 @@ public final class MappingCatalogFixture {
             List<Map<String, Object>> profiles = (List<Map<String, Object>>) all.get("profiles");
             List<Map<String, Object>> dynamic =
                 (List<Map<String, Object>>) all.get("dynamicProviders");
-            check(profiles.size() == 151, "static profile count");
+            check(profiles.size() == 162, "static profile count");
             check(dynamic.size() == 2, "dynamic provider count");
+            check("1.14.4".equals(dynamic.get(0).get("stableReleaseFrom")),
+                "Vanilla Mojmap release floor");
 
             Map<String, Object> neoForge = MappingCatalog.status(
                 null, "neoforge", cache, true, false);
@@ -52,6 +54,8 @@ public final class MappingCatalogFixture {
             check(forgeProfiles.size() == 1, "Forge exact filter");
             check("stable-39".equals(forgeProfiles.get(0).get("mappingVersion")),
                 "Forge mapping default");
+            assertForgeFormat(cache, "1.20.4", "tsrg-v2-official", "forge-official-srg");
+            assertForgeFormat(cache, "1.20.6", "identity", "mojmap");
 
             Map<String, Object> vanilla = MappingCatalog.status(
                 "1.12.2", "vanilla", cache, true, false);
@@ -63,6 +67,16 @@ public final class MappingCatalogFixture {
             check("stable-39".equals(vanillaProfiles.get(0).get("mappingVersion")),
                 "old Vanilla mapping default");
 
+            Map<String, Object> featherVanilla = MappingCatalog.status(
+                "1.10.1", "vanilla", cache, true, false);
+            List<Map<String, Object>> featherProfiles =
+                (List<Map<String, Object>>) featherVanilla.get("profiles");
+            check(featherProfiles.size() == 1, "Vanilla Feather exact filter");
+            check("vanilla-feather".equals(featherProfiles.get(0).get("provider")),
+                "Vanilla Feather provider");
+            check("1.10.1+build.1".equals(featherProfiles.get(0).get("mappingVersion")),
+                "Vanilla Feather mapping version");
+
             Map<String, Object> legacyFabric = MappingCatalog.status(
                 "1.10.2", "legacy-fabric", cache, true, false);
             List<Map<String, Object>> legacyFabricProfiles =
@@ -70,6 +84,16 @@ public final class MappingCatalogFixture {
             check(legacyFabricProfiles.size() == 1, "Legacy Fabric exact filter");
             check("1.10.2+build.604".equals(legacyFabricProfiles.get(0).get("mappingVersion")),
                 "Legacy Fabric mapping default");
+
+            Map<String, Object> earlyFabric = MappingCatalog.status(
+                "1.14", "fabric", cache, true, false);
+            List<Map<String, Object>> earlyFabricProfiles =
+                (List<Map<String, Object>>) earlyFabric.get("profiles");
+            check(earlyFabricProfiles.size() == 1, "Fabric 1.14 exact filter");
+            List<String> earlyNamespaces =
+                (List<String>) earlyFabricProfiles.get(0).get("sourceNamespaces");
+            check(earlyNamespaces.size() == 1 && earlyNamespaces.contains("yarn"),
+                "Fabric 1.14 Yarn-only namespace");
 
             Map<String, Object> absent = MappingCatalog.status(
                 "1.20.1", "legacy-fabric", cache, true, false);
@@ -104,5 +128,22 @@ public final class MappingCatalogFixture {
 
     private static void check(boolean condition, String label) {
         if (!condition) throw new AssertionError("failed: " + label);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertForgeFormat(
+        File cache,
+        String version,
+        String mappingFormat,
+        String runtimeNamespace) throws Exception {
+        Map<String, Object> status = MappingCatalog.status(
+            version, "forge", cache, true, false);
+        List<Map<String, Object>> profiles =
+            (List<Map<String, Object>>) status.get("profiles");
+        check(profiles.size() == 1, "Forge " + version + " exact filter");
+        check(mappingFormat.equals(profiles.get(0).get("mappingFormat")),
+            "Forge " + version + " mapping format");
+        check(runtimeNamespace.equals(profiles.get(0).get("runtimeNamespace")),
+            "Forge " + version + " runtime namespace");
     }
 }

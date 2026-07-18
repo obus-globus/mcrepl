@@ -17,31 +17,7 @@ $fabricInstallerVersion = '1.1.0'
 $versionManifest = $null
 $targetMatrix = $null
 
-function Get-StableMinecraftVersions {
-    if ($null -eq $script:versionManifest) {
-        $script:versionManifest = Invoke-RestMethod -Uri 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
-    }
-    $versions = @()
-    foreach ($entry in $script:versionManifest.versions) {
-        if ($entry.type -ne 'release') { continue }
-        $versions += $entry.id
-        if ($entry.id -eq '1.7.10') { break }
-    }
-    if ($versions.Count -eq 0 -or $versions[-1] -ne '1.7.10') {
-        throw 'The official release manifest did not contain the 1.7.10 support floor.'
-    }
-    return $versions
-}
-
-if ($null -eq $Profile -or $Profile.Count -eq 0) {
-    $Profile = @((Get-StableMinecraftVersions) | ForEach-Object { "vanilla-$_" }) + @(
-        'legacy-fabric-1.7.10', 'legacy-fabric-1.12.2',
-        'fabric-26.2', 'forge-26.2', 'fabric-1.21.4', 'neoforge-1.21.4', 'forge-1.20.1',
-        'forge-1.16.5', 'forge-1.13.2', 'forge-1.12.2', 'forge-1.8.9', 'forge-1.7.10'
-    )
-}
-
-function Get-TargetCombination([string] $Loader, [string] $MinecraftVersion) {
+function Get-TargetMatrix {
     if ($null -eq $script:targetMatrix) {
         $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
         if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
@@ -49,7 +25,17 @@ function Get-TargetCombination([string] $Loader, [string] $MinecraftVersion) {
         }
         $script:targetMatrix = Get-Content -LiteralPath $matrixFile -Raw | ConvertFrom-Json
     }
-    $matches = @($script:targetMatrix.combinations | Where-Object {
+    return $script:targetMatrix
+}
+
+if ($null -eq $Profile -or $Profile.Count -eq 0) {
+    $Profile = @((Get-TargetMatrix).combinations | ForEach-Object {
+        "$($_.loader)-$($_.minecraftVersion)"
+    })
+}
+
+function Get-TargetCombination([string] $Loader, [string] $MinecraftVersion) {
+    $matches = @((Get-TargetMatrix).combinations | Where-Object {
         $_.loader -eq $Loader -and $_.minecraftVersion -eq $MinecraftVersion
     })
     if ($matches.Count -ne 1) {
@@ -93,6 +79,15 @@ function Download-VerifiedArtifact([string] $Uri, [string] $Destination, [string
 }
 
 function Download-Artifact([string] $Uri, [string] $Destination) {
+    $checksumFile = "$Destination.sha1"
+    if ((Test-Path -LiteralPath $Destination -PathType Leaf) -and
+        (Test-Path -LiteralPath $checksumFile -PathType Leaf)) {
+        $cached = (Get-Content -LiteralPath $checksumFile -Raw).Trim()
+        if ($cached -match '^[0-9A-Fa-f]{40}$') {
+            Download-VerifiedArtifact $Uri $Destination $cached
+            return
+        }
+    }
     $checksumResponse = Invoke-WebRequest -Uri "$Uri.sha1"
     $checksumText = if ($checksumResponse.Content -is [byte[]]) {
         [Text.Encoding]::ASCII.GetString($checksumResponse.Content)
@@ -100,7 +95,11 @@ function Download-Artifact([string] $Uri, [string] $Destination) {
         [string]$checksumResponse.Content
     }
     $expected = ($checksumText -split '\s+')[0]
+    if ($expected -notmatch '^[0-9A-Fa-f]{40}$') {
+        throw "Invalid SHA-1 response for $Uri"
+    }
     Download-VerifiedArtifact $Uri $Destination $expected
+    Set-Content -LiteralPath $checksumFile -Value $expected.ToLowerInvariant() -Encoding ASCII
 }
 
 function Install-VanillaServer([string] $MinecraftVersion, [string] $ServerDirectory) {
@@ -266,11 +265,14 @@ function Install-ForgeServer(
     $argsFile = Join-Path $ServerDirectory ($relativeArgs -replace '/', [IO.Path]::DirectorySeparatorChar)
     $universalName = "forge-$ArtifactVersion-universal.jar"
     $plainName = "forge-$ArtifactVersion.jar"
+    $shimName = "forge-$ArtifactVersion-shim.jar"
     $universal = Join-Path $ServerDirectory $universalName
     $plain = Join-Path $ServerDirectory $plainName
+    $shim = Join-Path $ServerDirectory $shimName
     if (-not (Test-Path -LiteralPath $argsFile -PathType Leaf) -and
         -not (Test-Path -LiteralPath $universal -PathType Leaf) -and
-        -not (Test-Path -LiteralPath $plain -PathType Leaf)) {
+        -not (Test-Path -LiteralPath $plain -PathType Leaf) -and
+        -not (Test-Path -LiteralPath $shim -PathType Leaf)) {
         Push-Location $ServerDirectory
         try { & $Java -jar $installer --installServer }
         finally { Pop-Location }
@@ -286,6 +288,9 @@ function Install-ForgeServer(
     } elseif (Test-Path -LiteralPath $plain -PathType Leaf) {
         Write-LaunchMetadata $ServerDirectory 'forge' $MinecraftVersion $LoaderVersion @(
             '-jar', $plainName, 'nogui')
+    } elseif (Test-Path -LiteralPath $shim -PathType Leaf) {
+        Write-LaunchMetadata $ServerDirectory 'forge' $MinecraftVersion $LoaderVersion @(
+            '-jar', $shimName, 'nogui')
     } else {
         throw "Forge $ArtifactVersion installer produced no supported Windows launch target."
     }

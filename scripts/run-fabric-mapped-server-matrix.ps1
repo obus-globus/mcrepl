@@ -12,7 +12,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $serverTest = Join-Path $PSScriptRoot 'run-loader-server-test.ps1'
-$source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapServerSnippet.java'
+$mojmapSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapServerSnippet.java'
+$yarnSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\YarnMathServerSnippet.java'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
 if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
     & (Join-Path $PSScriptRoot 'resolve-target-matrix.ps1') -Output $matrixFile
@@ -24,6 +25,7 @@ $targets = @($matrix.combinations | Where-Object {
         $MinecraftVersion -contains $_.minecraftVersion)
 })
 if ($targets.Count -eq 0) { throw 'No generated Fabric targets match the requested versions.' }
+$output = Join-Path $projectRoot 'build\test-results\fabric-mapped-server-matrix.json'
 
 function Resolve-MinecraftJava([string] $Version) {
     if ($Version -match '^26\.') { return $Java25 }
@@ -35,24 +37,56 @@ function Resolve-MinecraftJava([string] $Version) {
     return $Java8
 }
 
-$profiles = @($targets | ForEach-Object { "fabric-$($_.minecraftVersion)" })
+$provisionErrors = @{}
 if (-not $SkipSetup) {
-    & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profiles `
-        -Java8 $Java8 -Java17 $Java17 -Java21 $Java21 -Java25 $Java25
+    foreach ($target in $targets) {
+        $profile = "fabric-$($target.minecraftVersion)"
+        try {
+            & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profile `
+                -Java8 $Java8 -Java17 $Java17 -Java21 $Java21 -Java25 $Java25
+        } catch {
+            $provisionErrors[$profile] = $_.Exception.Message
+            Write-Error -ErrorAction Continue "$profile provisioning failed: $($_.Exception.Message)"
+        }
+    }
 }
 
 $results = @()
+function Write-MatrixReport([bool] $Complete) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
+    $temporary = "$output.tmp"
+    [ordered]@{
+        schema = 1
+        complete = $Complete
+        generatedFabricTargetCount = @(
+            $matrix.combinations | Where-Object loader -eq 'fabric').Count
+        selectedTargetCount = $targets.Count
+        results = $results
+    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temporary -Encoding UTF8
+    Move-Item -LiteralPath $temporary -Destination $output -Force
+}
+
 foreach ($target in $targets) {
     $version = [string]$target.minecraftVersion
     $profile = "fabric-$version"
+    $sourceNamespace = if ($version -in @('1.14', '1.14.1', '1.14.2', '1.14.3')) {
+        'yarn'
+    } else { 'mojmap' }
+    $source = if ($sourceNamespace -eq 'yarn') { $yarnSource } else { $mojmapSource }
+    $expected = if ($sourceNamespace -eq 'yarn') {
+        'yarn;floor=3;mode=server-main'
+    } else { 'mojmap=current-version-present;mode=server-main' }
     $started = [DateTime]::UtcNow
-    Write-Host "=== $profile / Mojmap ==="
-    try {
+    Write-Host "=== $profile / $sourceNamespace ==="
+    if ($provisionErrors.ContainsKey($profile)) {
+        $status = 'FAIL'
+        $errorText = "provisioning failed: $($provisionErrors[$profile])"
+    } else { try {
         & $serverTest -Profile $profile -Activation agent-only `
             -Java (Resolve-MinecraftJava $version) -CliJava $CliJava -ExpectServerMain `
-            -MappedSource $source -MappedSourceNamespace mojmap `
+            -MappedSource $source -MappedSourceNamespace $sourceNamespace `
             -MappedMinecraftVersion $version `
-            -MappedExpectedResult 'mojmap=current-version-present;mode=server-main' `
+            -MappedExpectedResult $expected `
             -MappedVerifyOffline
         $status = 'PASS'
         $errorText = $null
@@ -60,23 +94,19 @@ foreach ($target in $targets) {
         Write-Error -ErrorAction Continue "$profile failed: $($_.Exception.Message)"
         $status = 'FAIL'
         $errorText = $_.Exception.Message
-    }
+    } }
     $results += [pscustomobject][ordered]@{
         profile = $profile
         minecraftVersion = $version
+        sourceNamespace = $sourceNamespace
         status = $status
         durationSeconds = [Math]::Round(([DateTime]::UtcNow - $started).TotalSeconds, 1)
         error = $errorText
     }
+    Write-MatrixReport $false
 }
 
-$output = Join-Path $projectRoot 'build\test-results\fabric-mapped-server-matrix.json'
-[ordered]@{
-    schema = 1
-    generatedFabricTargetCount = @($matrix.combinations | Where-Object loader -eq 'fabric').Count
-    selectedTargetCount = $targets.Count
-    results = $results
-} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $output -Encoding UTF8
+Write-MatrixReport $true
 $failures = @($results | Where-Object status -eq 'FAIL')
 Write-Host "FABRIC MAPPED MATRIX: pass=$($results.Count - $failures.Count) fail=$($failures.Count) report=$output"
 if ($failures.Count -ne 0) { throw "$($failures.Count) Fabric mapped-source target(s) failed." }

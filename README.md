@@ -1,9 +1,9 @@
 # mcREPL
 
 mcREPL is a single Java 8-compatible JAR that can run as a Fabric or Forge mod, a startup Java
-agent, a late-attached Java agent, a CLI, or a graphical injector. It targets Vanilla, Fabric, and
-Forge runtimes from the legacy Java 8 era through the current 26.2 generation without bundling a
-Minecraft mapping set or emulating a loader API.
+agent, a late-attached Java agent, a CLI, or a graphical injector. It targets Vanilla, Fabric,
+Forge, and NeoForge runtimes from the legacy Java 8 era through the current 26.2 generation without
+bundling a Minecraft mapping set or emulating a loader API.
 
 The JAR provides authenticated loopback execution, raw-class submission, and independent
 `exec-client` and `exec-server` synchronized execution modes. Instrumentation activations select an
@@ -39,6 +39,7 @@ java -jar mcrepl.jar run <pid> Example.java --source-namespace=runtime --mode=se
 java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out=example-classes.jar
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraft=1.20.1 --mode=server-main
 java -jar mcrepl.jar run <vanilla-1.12.2-pid> Example.java --source-namespace=mcp --minecraft=1.12.2 --mode=server-main
+java -jar mcrepl.jar run <vanilla-1.10.1-pid> Example.java --source-namespace=feather --minecraft=1.10.1 --mode=server-main
 java -jar mcrepl.jar run <fabric-pid> Example.java --source-namespace=mojmap --mode=server-main
 java -jar mcrepl.jar run <fabric-1.21.4-pid> Example.java --source-namespace=yarn --mode=server-main
 java -jar mcrepl.jar run <legacy-fabric-pid> Example.java --source-namespace=yarn --mode=server-main
@@ -53,10 +54,10 @@ Every command supports command-specific help through `help <command>` or `<comma
 also works). `help mappings status` documents the mapping catalog filters.
 
 `mappings status` is read-only. Without filters it prints the provider-owned pinned catalog and the
-dynamic Vanilla policy as JSON. Twenty-one pre-Mojmap Vanilla releases have local exact MCP catalog
-entries; other exact Vanilla filters resolve only official manifest/version metadata, report
-client/server availability and live-certification state, and do not download the game JAR. It
-accepts `--cache`, `--offline`, and `--refresh`.
+dynamic Vanilla policy as JSON. All 32 stable pre-Mojmap Vanilla releases have exact pinned catalog
+entries: 21 MCP and 11 Feather. Later exact Vanilla filters resolve only official manifest/version
+metadata, report client/server availability and live-certification state, and do not download the
+game JAR. It accepts `--cache`, `--offline`, and `--refresh`.
 
 `runtime` source uses the target's native namespace and requires game/mod dependencies through
 `--classpath=<paths>`. The first friendly-name provider accepts any exact Vanilla version in the
@@ -73,12 +74,16 @@ bundles without introducing Forge runtime code, while six use loader-neutral MCP
 archives. The provider generates side-correct MCP and SRG intermediates, then remaps submissions
 MCP→SRG→the verified Mojang-obfuscated runtime. Four dedicated-server releases currently pass live
 late attach and offline replay; all 21 provider profiles materialize and replay offline. The 1.7.10
-client path also validates the official library overlay. The remaining 11 old releases fail closed
-instead of selecting a neighboring mapping. Every one of the 47 Fabric combinations in the generated target inventory has an
-exact Mojmap profile: 1.14 through 1.21.11 use checksum-pinned official-to-Intermediary Tiny v1
-artifacts, while named 26.1+ distributions use the loader-reported official/Mojmap identity path.
-Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct Yarn compile JAR
-through Tiny v2, and remaps Yarn submissions back to Intermediary. The provider deliberately exposes
+client path also validates the official library overlay. The other 11 releases use checksum-pinned
+Ornithe Calamus and Feather Gen2 artifacts. They generate side-correct Feather compile JARs and
+remap submissions Feather→Calamus→the verified Mojang-obfuscated runtime; no neighboring release is
+aliased. Every one of the 47 Fabric combinations in the generated target inventory has an exact
+friendly-name profile. Versions 1.14 through 1.21.11 use checksum-pinned official-to-Intermediary
+Tiny v1 artifacts; 1.14–1.14.3 layer exact Yarn mappings because official Mojmap did not yet exist,
+while 1.14.4 onward accept Mojmap. Named 26.1+ distributions use the loader-reported
+official/Mojmap identity path. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`. Yarn profiles
+generate side-correct named compile JARs through Tiny v2 and remap submissions back to Intermediary.
+The provider deliberately exposes
 Minecraft classes only; Fabric API, loader-development artifacts, target mods, and access wideners
 are not yet automatic compile dependencies. There is no fabricated Yarn profile for 26.2: its
 friendly default remains Mojmap. Every one of the 16 Legacy Fabric combinations in
@@ -89,9 +94,10 @@ Intermediary artifact and remaps submissions directly back to Intermediary.
 Every one of the 54 Forge combinations in the generated target inventory has an exact profile for
 its selected Loader build. The 15 historical releases through 1.14.3 compile MCP source and cover
 classic SRG, compressed SRG, and TSRG1 with checksum-pinned stable MCP names. Versions 1.14.4 through
-1.16.5 compile Mojmap through TSRG1, 1.17.1 through 1.21.11 use official TSRG2, and named 26.1+
-distributions use an explicit Mojmap identity plan. Every Forge artifact, userdev-declared
-MCPConfig, and name overlay is checksum-pinned. This covers the core Minecraft ABI; compile inputs
+1.16.5 compile Mojmap through TSRG1, and 1.17.1 through 1.20.4 use official TSRG2. Forge 50 / Minecraft
+1.20.6 switched its production runtime to Mojmap, so every generated release from there onward uses
+an explicit Mojmap identity plan. Every required Forge artifact, userdev-declared MCPConfig, and
+name overlay is checksum-pinned. This covers the core Minecraft ABI; compile inputs
 are explicitly reported as unpatched, so Forge-added Minecraft members are not yet claimed.
 
 NeoForge has its own javafml entrypoint and metadata, runtime/side/version detection, and mod-only
@@ -148,16 +154,17 @@ multi-class source submission in every real game:
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-Run the six-version Vanilla server mapped-source matrix:
+Run mapped friendly-name source against all 75 generated stable Vanilla releases. The runner selects
+the exact MCP or Feather profile below 1.14.4 and official Mojmap thereafter; use
+`-MinecraftVersion` for a focused subset:
 
 ```powershell
-.\scripts\run-mojmap-server-test.ps1 `
+.\scripts\run-vanilla-mapped-server-matrix.ps1 `
   -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 -Java21 C:\path\to\jdk21 `
   -Java25 C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
 ```
 
-Run mapped MCP source against all 21 exact old-Vanilla profiles (use `-MinecraftVersion` for a
-focused subset):
+The MCP-only 21-release subset remains available for provider-focused diagnosis:
 
 ```powershell
 .\scripts\run-vanilla-mcp-server-matrix.ps1 `
@@ -172,7 +179,7 @@ Run the corresponding obfuscated client plus dynamically loaded integrated-serve
   -Java17 C:\path\to\jdk17 -CliJava C:\path\to\current-jdk
 .\scripts\run-mojmap-client-test.ps1 -Version 1.21.4 `
   -Java21 C:\path\to\jdk21 -CliJava C:\path\to\current-jdk
-.\scripts\setup-fabric-client.ps1 -Version 1.21.4 -LoaderVersion 0.17.2
+.\scripts\setup-fabric-client.ps1 -Version 1.21.4
 .\scripts\run-mojmap-client-test.ps1 -Version 1.21.4 -Fabric `
   -Java21 C:\path\to\jdk21 -CliJava C:\path\to\current-jdk
 .\scripts\run-vanilla-client-test.ps1 -Activation agent-only `
@@ -199,8 +206,8 @@ offline cache verification (use `-MinecraftVersion` to select a subset):
   -Java8 C:\path\to\jdk8 -Java25 C:\path\to\jdk25
 ```
 
-Run Mojmap source against every generated modern Fabric release (use `-MinecraftVersion` for a
-focused subset):
+Run friendly-name source against every generated Fabric release (Yarn for 1.14-1.14.3 and Mojmap
+thereafter; use `-MinecraftVersion` for a focused subset):
 
 ```powershell
 .\scripts\run-fabric-mapped-server-matrix.ps1 `
@@ -221,9 +228,9 @@ Cross-check pinned mapping profiles against the authoritative loader target inve
 .\scripts\verify-mapping-target-coverage.ps1 -Java C:\path\to\current-jdk
 ```
 
-Fabric, Legacy Fabric, Forge, and NeoForge are required complete by default. The report also makes
-Vanilla's remaining static-profile gaps explicit instead of treating transition witnesses as full
-coverage; Vanilla additionally has a metadata-driven Mojmap provider for mapped releases.
+Vanilla, Fabric, Legacy Fabric, Forge, and NeoForge are all required complete by default. Vanilla's
+32 pinned old-release profiles and metadata-driven Mojmap policy are reported separately so dynamic
+coverage is visible rather than disguised as a pinned artifact.
 
 Run mapped source against every exact generated Forge target (use `-MinecraftVersion` for a focused
 subset). The report lists any catalog row that lacks an exact current-Loader profile rather than
@@ -253,8 +260,9 @@ Run mod-only synchronized execution without Instrumentation on every Fabric/Forg
 
 The compatibility anchors are transition witnesses, not a support allowlist. Vanilla dedicated-server
 hook discovery is checked against every official stable release from 1.7.10 onward. Loader discovery
-is driven by the generated target inventory; static mapped-source coverage is complete for the
-generated Fabric, Legacy Fabric, Forge, and NeoForge sets and is still expanding for old Vanilla.
+is driven by the generated target inventory; mapped-source coverage is complete for all five
+generated Vanilla, Fabric, Legacy Fabric, Forge, and NeoForge sets. Live certification is recorded
+per generated release and activation instead of inferred from the transition witnesses.
 The focused Legacy Fabric
 all-activation matrix is:
 
@@ -314,15 +322,43 @@ Provision and execute the generated loader combinations rather than a hand-maint
 ```powershell
 .\scripts\run-loader-release-matrix.ps1 `
   -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
-  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25 `
+  -CliJava C:\path\to\current-jdk
 ```
 
-By default this runs mod-only, late-agent, and startup-agent execution for every one of the 130
-loader targets. `-Loader`, `-MinecraftVersion`, and `-Activation` select focused subsets. The shared
+By default this runs mod-only, late-agent, startup-agent, installed-mod-to-late-agent upgrade, and
+startup-agent-plus-mod execution for every one of the 130 loader targets. `-Loader`,
+`-MinecraftVersion`, and `-Activation` select focused subsets. The shared
 provisioner resolves exact loader artifacts from the generated report and emits normalized launch
 metadata for Fabric, Legacy Fabric, legacy/plain/modern Forge, and both NeoForge coordinate eras.
-`-PlanOnly -SkipTargetRefresh` emits the complete 390-row plan without provisioning or launching.
+`-PlanOnly -SkipTargetRefresh` emits the complete 650-row plan without provisioning or launching.
 The complete live run is available through this driver but has not yet been recorded.
+
+Provision and execute client-main synchronization across all 47 generated Fabric releases and all
+five activation combinations:
+
+```powershell
+.\scripts\run-fabric-client-release-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25 `
+  -CliJava C:\path\to\current-jdk
+```
+
+`-PlanOnly` emits its complete 235-case contract. The matrix uses the generated exact Loader build
+for each Minecraft release and checkpoints its report after every case. This client matrix is newly
+implemented and is not yet a recorded certification result.
+
+Legacy Fabric reuses the same owned Knot-client path with Legacy Fabric's authoritative launcher
+metadata and checksum-pinned libraries:
+
+```powershell
+.\scripts\run-legacy-fabric-client-release-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java25 C:\path\to\jdk25 `
+  -CliJava C:\path\to\current-jdk
+```
+
+Its generated contract contains 16 releases × five activations = 80 client cases and is likewise
+awaiting live certification.
 
 For the owned Vanilla client and integrated server:
 
