@@ -29,6 +29,11 @@ import java.util.regex.Pattern;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+
 /** Fail-closed target identity and typed artifact-origin evidence. */
 final class TargetIdentity {
     private static final int MAX_ORIGINS = 256;
@@ -267,6 +272,22 @@ final class TargetIdentity {
             String version = embeddedGameVersion(server);
             if (version != null) {
                 probe.setVersion(version, "authoritative", "Minecraft game artifact version.json");
+                return;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Class<?> server = named("net.minecraft.server.MinecraftServer", loader);
+            InputStream input = server.getResourceAsStream("MinecraftServer.class");
+            if (input != null) {
+                try {
+                    String version = constantServerVersion(input);
+                    if (version != null) {
+                        probe.setVersion(
+                            version, "authoritative", "MinecraftServer constant version method");
+                    }
+                } finally {
+                    input.close();
+                }
             }
         } catch (Throwable ignored) {}
     }
@@ -312,6 +333,30 @@ final class TargetIdentity {
         if (id == null) return null;
         Matcher matcher = MINECRAFT_VERSION.matcher(id.trim());
         return matcher.matches() ? matcher.group(1) : null;
+    }
+
+    static String constantServerVersion(InputStream input) throws Exception {
+        final Set<String> candidates = new LinkedHashSet<String>();
+        new ClassReader(input).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(
+                int access,
+                String name,
+                String descriptor,
+                String signature,
+                String[] exceptions) {
+                if (!"()Ljava/lang/String;".equals(descriptor)) return null;
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitLdcInsn(Object value) {
+                        if (!(value instanceof String)) return;
+                        Matcher matcher = MINECRAFT_VERSION.matcher(((String) value).trim());
+                        if (matcher.matches()) candidates.add(matcher.group(1));
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return candidates.size() == 1 ? candidates.iterator().next() : null;
     }
 
     private static void probeRuntimeSymbols(

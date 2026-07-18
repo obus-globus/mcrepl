@@ -79,6 +79,19 @@ public final class TargetIdentityFixture {
         } catch (Exception failure) {
             throw new AssertionError("embedded game version boundary failed", failure);
         }
+        try {
+            java.io.InputStream bytecode = LegacyServerVersion.class.getResourceAsStream(
+                "TargetIdentityFixture$LegacyServerVersion.class");
+            if (bytecode == null) throw new AssertionError("legacy fixture bytecode is absent");
+            String constant;
+            try { constant = TargetIdentity.constantServerVersion(bytecode); }
+            finally { bytecode.close(); }
+            if (!"1.13.2".equals(constant)) {
+                throw new AssertionError("constant server version was not decoded: " + constant);
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("constant server version boundary failed", failure);
+        }
         System.out.println("PASS: target identity hook profile and dynamic lanes");
     }
 
@@ -96,6 +109,10 @@ public final class TargetIdentityFixture {
     private static final class LegacyForgeFields {
         static String mcVersion = "1.16.5";
         static String forgeVersion = "36.2.34";
+    }
+
+    public static final class LegacyServerVersion {
+        public String x() { return "1.13.2"; }
     }
 
     private static Map<String, Object> target(String distributionSide) {
