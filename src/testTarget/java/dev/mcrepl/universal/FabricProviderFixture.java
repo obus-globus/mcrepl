@@ -55,20 +55,20 @@ public final class FabricProviderFixture {
         check(yarnOffline.stages.size() == 1, "1.21.4 Yarn offline stage count");
 
         MappedSourceProvider.Resolution official = MappedSourceProvider.resolve(
-            target("26.2", "0.19.3", "fabric-runtime:26.2:official", "official"),
+            target("26.2", "0.19.3", "mojmap", "official"),
             "mojmap", null, cache, false, false, false);
         check(official.stages.size() == 1, "26.2 identity stage count");
         check("mojmap->official(identity)".equals(
             official.report.get("mappingPipeline")), "26.2 pipeline");
         MappedSourceProvider.Resolution officialOffline = MappedSourceProvider.resolve(
-            target("26.2", "0.19.3", "fabric-runtime:26.2:official", "official"),
+            target("26.2", "0.19.3", "mojmap", "official"),
             "mojmap", null, cache, true, false, false);
         check(officialOffline.stages.size() == 1, "26.2 offline stage count");
 
         boolean missingYarnRejected = false;
         try {
             MappedSourceProvider.resolve(
-                target("26.2", "0.19.3", "fabric-runtime:26.2:official", "official"),
+                target("26.2", "0.19.3", "mojmap", "official"),
                 "yarn", null, cache, true, false, false);
         } catch (IllegalArgumentException expected) {
             missingYarnRejected = expected.getMessage().contains("no pinned Yarn profile");

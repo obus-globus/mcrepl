@@ -12,7 +12,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = {
     "net.minecraft.client.Minecraft",
     "net.minecraft.client.MinecraftClient",
-    "net.minecraft.class_310"
+    "net.minecraft.class_310",
+    "net.minecraft.class_1600"
 }, remap = false)
 abstract class MinecraftClientMixin {
     @Inject(method = "tick()V", at = @At("HEAD"), require = 0, remap = false)
@@ -22,6 +23,11 @@ abstract class MinecraftClientMixin {
 
     @Inject(method = "method_1574()V", at = @At("HEAD"), require = 0, remap = false)
     private void mcrepl$drainFabricClient(CallbackInfo callback) {
+        ModHookBridge.drainClient();
+    }
+
+    @Inject(method = "method_2954()V", at = @At("HEAD"), require = 0, remap = false)
+    private void mcrepl$drainLegacyFabricClient(CallbackInfo callback) {
         ModHookBridge.drainClient();
     }
 

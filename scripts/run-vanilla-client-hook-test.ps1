@@ -239,7 +239,11 @@ try {
         elseif ($usesPremain) { 'premain' } else { 'agentmain' }
     $expectedInstrumentation = $Activation -ne 'mod-only'
     $expectedPlan = if ($info.target.runtimeNamespace -eq 'intermediary') {
-        'client-fabric-intermediary-*'
+        if ($Loader -eq 'legacy-fabric') {
+            'client-legacy-fabric-intermediary-*'
+        } else {
+            'client-fabric-intermediary-*'
+        }
     } elseif ($info.target.runtimeNamespace -eq 'mojmap') {
         'client-mojmap-*'
     } elseif ($info.target.runtimeNamespace -like 'forge-official-srg:*') {
@@ -268,8 +272,9 @@ try {
     }
 
     $stop = (Invoke-Cli @('stop', [string]$process.Id)) | ConvertFrom-Json
-    if (-not $stop.restorationVerified -or $stop.clientHook.state -ne 'stopped' -or
-        ($expectedInstrumentation -and -not $stop.clientHook.ledger.restored)) {
+    if (-not $stop.restorationVerified -or
+        ($expectedInstrumentation -and ($stop.clientHook.state -ne 'stopped' -or
+            -not $stop.clientHook.ledger.restored))) {
         throw "Client hook restoration failed: $($stop | ConvertTo-Json -Depth 8 -Compress)"
     }
     $serviceStopped = $true

@@ -105,7 +105,8 @@ public final class Control implements DynamicMBean {
 
     <T> T executeServerMain(Callable<T> callable, long timeoutMillis) throws Exception {
         serverHookManager.refresh(instrumentation);
-        if (!serverHookManager.isAvailable() && !mainThreadDispatcher.hasObservedServerDrain()) {
+        if (!serverHookManager.isAvailable() && !mainThreadDispatcher.hasObservedServerDrain()
+            && !hasLoaderModActivation()) {
             throw new IllegalStateException("server-main execution unavailable: "
                 + serverHookManager.snapshot().get("detail"));
         }
@@ -114,11 +115,19 @@ public final class Control implements DynamicMBean {
 
     <T> T executeClientMain(Callable<T> callable, long timeoutMillis) throws Exception {
         clientHookManager.refresh(instrumentation);
-        if (!clientHookManager.isAvailable() && !mainThreadDispatcher.hasObservedClientDrain()) {
+        if (!clientHookManager.isAvailable() && !mainThreadDispatcher.hasObservedClientDrain()
+            && !hasLoaderModActivation()) {
             throw new IllegalStateException("client-main execution unavailable: "
                 + clientHookManager.snapshot().get("detail"));
         }
         return mainThreadDispatcher.submitClient(callable, timeoutMillis);
+    }
+
+    private synchronized boolean hasLoaderModActivation() {
+        for (String mode : activationModes) {
+            if (mode.endsWith("-mod")) return true;
+        }
+        return false;
     }
 
     public synchronized Map<String, Object> snapshot() {

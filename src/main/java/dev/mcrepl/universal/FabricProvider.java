@@ -109,7 +109,7 @@ final class FabricProvider {
             }
         } else {
             if (!"official".equals(rawNamespace)
-                || !("fabric-runtime:" + version + ":official").equals(runtimeNamespace)) {
+                || !"mojmap".equals(runtimeNamespace)) {
                 throw new IllegalArgumentException(
                     "Fabric " + version + " provider expected its official/Mojmap runtime; detected "
                         + runtimeNamespace + " (raw=" + rawNamespace + ')');

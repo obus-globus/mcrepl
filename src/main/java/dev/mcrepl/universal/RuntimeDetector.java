@@ -89,7 +89,8 @@ final class RuntimeDetector {
         for (Class<?> loaded : classes) {
             String name = loaded.getName();
             if ("net.minecraft.client.Minecraft".equals(name)
-                || "net.minecraft.class_310".equals(name)) {
+                || "net.minecraft.class_310".equals(name)
+                || "net.minecraft.class_1600".equals(name)) {
                 result.minecraft = true;
                 result.side = "client";
                 gameLoaders.put(loaded.getClassLoader(), Boolean.TRUE);

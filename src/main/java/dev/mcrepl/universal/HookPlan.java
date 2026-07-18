@@ -254,6 +254,12 @@ final class HookPlan {
                 "()V",
                 "drainClient"),
             new HookPlan(
+                "client-legacy-fabric-intermediary-method_2954-v1",
+                "net.minecraft.class_1600",
+                "method_2954",
+                "()V",
+                "drainClient"),
+            new HookPlan(
                 "client-forge-official-srg-m_91398_-v1",
                 "net.minecraft.client.Minecraft",
                 "m_91398_",

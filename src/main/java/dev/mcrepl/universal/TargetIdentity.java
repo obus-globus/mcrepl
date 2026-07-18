@@ -37,6 +37,16 @@ import org.objectweb.asm.Opcodes;
 /** Fail-closed target identity and typed artifact-origin evidence. */
 final class TargetIdentity {
     private static final int MAX_ORIGINS = 256;
+    private static final Set<String> KNOWN_GAME_CLASSES = Collections.unmodifiableSet(
+        new LinkedHashSet<String>(Arrays.asList(
+            "net.minecraft.server.MinecraftServer",
+            "net.minecraft.class_3176",
+            "net.minecraft.client.Minecraft",
+            "net.minecraft.client.MinecraftClient",
+            "net.minecraft.class_310",
+            "net.minecraft.class_1600",
+            "enn",
+            "flk")));
     private static final Pattern MINECRAFT_VERSION = Pattern.compile(
         "(?<![A-Za-z0-9])((?:1\\.)?\\d+(?:\\.\\d+){1,2})(?![A-Za-z0-9])");
 
@@ -54,7 +64,7 @@ final class TargetIdentity {
         if ("neoforge".equals(detectedLoader)) probeNeoForge(gameLoader, probe);
         probeMinecraftVersion(gameLoader, probe);
         probeRuntimeSymbols(instrumentation, gameLoader, probe);
-        probeOrigins(instrumentation, probe);
+        probeOrigins(instrumentation, gameLoader, probe);
         probe.classifyLegacyFabric();
         return probe.toMap();
     }
@@ -121,9 +131,16 @@ final class TargetIdentity {
             if (namespace != null && !namespace.isEmpty()) {
                 probe.runtimeNamespaceRaw = namespace;
                 if ("intermediary".equals(namespace)) probe.runtimeNamespace = "intermediary";
-                else probe.runtimeNamespace = "fabric-runtime:" + unknown(gameVersion) + ":" + namespace;
+                else if (!"official".equals(namespace)) {
+                    probe.runtimeNamespace =
+                        "fabric-runtime:" + unknown(gameVersion) + ":" + namespace;
+                }
                 probe.runtimeNamespaceEvidence.add(
                     "Fabric MappingResolver.getCurrentRuntimeNamespace()=" + namespace);
+                if ("official".equals(namespace)) {
+                    probe.runtimeNamespaceEvidence.add(
+                        "Fabric official namespace requires runtime symbol classification");
+                }
             }
         } catch (Throwable failure) {
             probe.warnings.add("Fabric identity API unavailable: " + concise(failure));
@@ -393,7 +410,10 @@ final class TargetIdentity {
         }
     }
 
-    private static void probeOrigins(Instrumentation instrumentation, Probe probe) {
+    private static void probeOrigins(
+        Instrumentation instrumentation,
+        ClassLoader gameLoader,
+        Probe probe) {
         LinkedHashMap<String, Map<String, Object>> compile = new LinkedHashMap<String, Map<String, Object>>();
         LinkedHashMap<String, Map<String, Object>> game = new LinkedHashMap<String, Map<String, Object>>();
         String classpath = System.getProperty("java.class.path", "");
@@ -402,17 +422,22 @@ final class TargetIdentity {
                 if (!value.isEmpty()) addOrigin(compile, fromFile(new File(value), "java.class.path"));
             }
         }
+        if (instrumentation == null && gameLoader != null) {
+            for (String name : KNOWN_GAME_CLASSES) {
+                if (!matchesDistributionSide(name, probe.distributionSide)) continue;
+                try {
+                    Class<?> type = named(name, gameLoader);
+                    recordKnownGameOrigin(type, name, compile, game);
+                } catch (Throwable ignored) {}
+            }
+        }
         if (instrumentation != null) {
             Set<String> seenCodeSources = new LinkedHashSet<String>();
             for (Class<?> type : instrumentation.getAllLoadedClasses()) {
                 String name = type.getName();
                 if (jdkOrMcrepl(name)) continue;
                 CodeSource codeSource = codeSource(type);
-                boolean gameClass = "net.minecraft.server.MinecraftServer".equals(name)
-                    || "net.minecraft.client.Minecraft".equals(name)
-                    || "net.minecraft.class_310".equals(name)
-                    || "enn".equals(name)
-                    || "flk".equals(name);
+                boolean gameClass = KNOWN_GAME_CLASSES.contains(name);
                 if (codeSource == null) {
                     if (gameClass) addOrigin(game, unavailable("class:" + name,
                         "game class has no CodeSource in " + String.valueOf(type.getClassLoader())));
@@ -433,6 +458,30 @@ final class TargetIdentity {
         }
         probe.compileOrigins.addAll(compile.values());
         probe.gameArtifacts.addAll(game.values());
+    }
+
+    private static boolean matchesDistributionSide(String name, String side) {
+        boolean server = "net.minecraft.server.MinecraftServer".equals(name)
+            || "net.minecraft.class_3176".equals(name);
+        if ("client".equals(side)) return !server;
+        if ("dedicated-server".equals(side)) return server;
+        return true;
+    }
+
+    private static void recordKnownGameOrigin(
+        Class<?> type,
+        String name,
+        LinkedHashMap<String, Map<String, Object>> compile,
+        LinkedHashMap<String, Map<String, Object>> game) {
+        CodeSource source = codeSource(type);
+        if (source == null) {
+            addOrigin(game, unavailable("class:" + name,
+                "game class has no CodeSource in " + String.valueOf(type.getClassLoader())));
+            return;
+        }
+        Map<String, Object> origin = fromUrl(source.getLocation(), "game class " + name);
+        addOrigin(game, origin);
+        addOrigin(compile, origin);
     }
 
     private static CodeSource codeSource(Class<?> type) {
