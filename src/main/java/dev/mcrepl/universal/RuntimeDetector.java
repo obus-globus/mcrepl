@@ -4,6 +4,8 @@ import java.lang.instrument.Instrumentation;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.IdentityHashMap;
+import java.util.HashSet;
+import java.util.Set;
 
 final class RuntimeDetector {
     private RuntimeDetector() {}
@@ -77,6 +79,12 @@ final class RuntimeDetector {
         Map<ClassLoader, Boolean> gameLoaders = new IdentityHashMap<ClassLoader, Boolean>();
         Map<ClassLoader, Boolean> obfuscatedClientClasses = new IdentityHashMap<ClassLoader, Boolean>();
         Map<ClassLoader, Boolean> clientMainClasses = new IdentityHashMap<ClassLoader, Boolean>();
+        Set<String> obfuscatedClientNames = new HashSet<String>();
+        for (HookPlan plan : HookPlan.clientPlans()) {
+            if (plan.id.contains("client-vanilla-obfuscated")) {
+                obfuscatedClientNames.add(plan.targetClassName);
+            }
+        }
         result.loadedClassCount = classes.length;
         for (Class<?> loaded : classes) {
             String name = loaded.getName();
@@ -90,7 +98,7 @@ final class RuntimeDetector {
                 if ("unknown".equals(result.side)) result.side = "server";
                 gameLoaders.put(loaded.getClassLoader(), Boolean.TRUE);
             }
-            if ("enn".equals(name) || "flk".equals(name)) {
+            if (obfuscatedClientNames.contains(name)) {
                 obfuscatedClientClasses.put(loaded.getClassLoader(), Boolean.TRUE);
             }
             if ("net.minecraft.client.main.Main".equals(name)) {

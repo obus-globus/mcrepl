@@ -1,5 +1,6 @@
 package dev.mcrepl.universal;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -234,7 +235,7 @@ final class HookPlan {
     }
 
     static List<HookPlan> clientPlans() {
-        return Collections.unmodifiableList(Arrays.asList(
+        List<HookPlan> plans = new ArrayList<HookPlan>(Arrays.asList(
             new HookPlan(
                 "client-mojmap-tick-v1",
                 "net.minecraft.client.Minecraft",
@@ -264,13 +265,90 @@ final class HookPlan {
                 "enn",
                 "s",
                 "()V",
-                "drainClient"),
+                "drainClient",
+                "f",
+                "(Z)V",
+                1),
             new HookPlan(
                 "client-vanilla-obfuscated-1.21.4-flk-t-v1",
                 "flk",
                 "t",
                 "()V",
-                "drainClient")));
+                "drainClient",
+                "c",
+                "(Z)V",
+                1)));
+        addVanillaClientPlan(plans, "cyc", "m", "e");
+        addVanillaClientPlan(plans, "dbl", "n", "d");
+        addVanillaClientPlan(plans, "dbn", "p", "d");
+        addVanillaClientPlan(plans, "dlx", "q", "e");
+        addVanillaClientPlan(plans, "djw", "q", "e");
+        addVanillaClientPlan(plans, "djz", "q", "e");
+        addVanillaClientPlan(plans, "dvo", "q", "f");
+        addVanillaClientPlan(plans, "dvp", "q", "f");
+        addVanillaClientPlan(plans, "dxo", "q", "f");
+        addVanillaClientPlan(plans, "dyr", "q", "f");
+        addVanillaClientPlan(plans, "eev", "q", "f");
+        addVanillaClientPlan(plans, "efu", "q", "f");
+        addVanillaClientPlan(plans, "ejf", "s", "f");
+        addVanillaClientPlan(plans, "emh", "s", "f");
+        addVanillaClientPlan(plans, "eqv", "t", "d");
+        addVanillaClientPlan(plans, "evi", "s", "d");
+        addVanillaClientPlan(plans, "ffg", "t", "c");
+        addVanillaClientPlan(plans, "ffh", "t", "c");
+        addVanillaClientPlan(plans, "fgo", "t", "c");
+        addVanillaClientPlan(plans, "fmf", "t", "c");
+        addVanillaClientPlan(plans, "fmg", "t", "c");
+        addVanillaClientPlan(plans, "fqq", "t", "c");
+        addVanillaClientPlan(plans, "fud", "t", "c");
+        addVanillaClientPlan(plans, "fue", "t", "c");
+        addVanillaClientPlan(plans, "fzz", "x", "c");
+        addVanillaClientPlan(plans, "gfj", "x", "d");
+        addVanillaClientPlan(plans, "cft", "m", "c");
+        addVanillaClientPlan(plans, "bib", "t", "az", "()V");
+        addVanillaClientPlan(plans, "bes", "t", "av", "()V");
+        addVanillaClientPlan(plans, "bcx", "t", "av", "()V");
+        addVanillaClientPlan(plans, "bcd", "t", "av", "()V");
+        addVanillaClientPlan(plans, "ave", "s", "av", "()V");
+        addVanillaClientPlan(plans, "avf", "s", "av", "()V");
+        addVanillaClientPlan(plans, "bss", "r", "at", "()V");
+        addVanillaClientPlan(plans, "bsu", "r", "as", "()V");
+        addVanillaClientPlan(plans, "bao", "p", "ak", "()V");
+        addVanillaClientPlan(plans, "cvo", "m", "e");
+        addVanillaClientPlan(plans, "cvk", "m", "e");
+        addVanillaClientPlan(plans, "cvi", "n", "d");
+        addVanillaClientPlan(plans, "cfs", "m", "c");
+        addVanillaClientPlan(plans, "cfi", "m", "c");
+        addVanillaClientPlan(plans, "bhz", "t", "az", "()V");
+        addVanillaClientPlan(plans, "beq", "t", "av", "()V");
+        addVanillaClientPlan(plans, "bcc", "t", "av", "()V");
+        addVanillaClientPlan(plans, "bcf", "t", "av", "()V");
+        return Collections.unmodifiableList(plans);
+    }
+
+    private static void addVanillaClientPlan(
+        List<HookPlan> plans,
+        String targetClassName,
+        String methodName,
+        String callerName) {
+        addVanillaClientPlan(plans, targetClassName, methodName, callerName, "(Z)V");
+    }
+
+    private static void addVanillaClientPlan(
+        List<HookPlan> plans,
+        String targetClassName,
+        String methodName,
+        String callerName,
+        String callerDescriptor) {
+        plans.add(new HookPlan(
+            "client-vanilla-obfuscated-" + targetClassName + '-' + methodName + "-v1",
+            targetClassName,
+            methodName,
+            "()V",
+            "drainClient",
+            callerName,
+            callerDescriptor,
+            1));
     }
 
     boolean matches(byte[] baseline) {

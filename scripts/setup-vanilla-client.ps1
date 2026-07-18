@@ -14,7 +14,7 @@ if (-not $client.StartsWith($clientsRoot + [IO.Path]::DirectorySeparatorChar, [S
 $downloads = Join-Path $clientsRoot 'downloads'
 $libraries = Join-Path $client 'libraries'
 $natives = Join-Path $client 'natives'
-$assets = Join-Path $client 'assets'
+$assets = Join-Path $clientsRoot 'assets'
 New-Item -ItemType Directory -Force -Path $client, $downloads, $libraries, $natives, $assets,
     (Join-Path $natives 'java'), (Join-Path $natives 'jna'), (Join-Path $natives 'lwjgl'),
     (Join-Path $natives 'netty') | Out-Null
@@ -153,5 +153,6 @@ if ($null -ne $metadata.logging -and $null -ne $metadata.logging.client) {
 }
 
 $classpath | Set-Content -LiteralPath (Join-Path $client 'classpath.txt') -Encoding UTF8
+$assets | Set-Content -LiteralPath (Join-Path $client 'assets-path.txt') -Encoding UTF8
 Write-Host "READY: isolated Vanilla $Version client at $client"
 Write-Host "mainClass=$($metadata.mainClass) libraries=$($classpath.Count) natives=$($nativeArchives.Count) assets=$IncludeAssets"

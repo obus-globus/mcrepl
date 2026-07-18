@@ -259,6 +259,34 @@ tasks.register<JavaExec>("inventoryHookCatalog") {
     }
 }
 
+tasks.register<JavaExec>("inventoryClientHookCatalog") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Inventories mapped client-tick hook evidence from official Minecraft JARs."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.ClientHookInventory")
+    doFirst {
+        val input = project.findProperty("clientHookInventoryInput")?.toString()
+            ?: throw GradleException("Pass -PclientHookInventoryInput=<input.json>")
+        val output = layout.buildDirectory.file("reports/client-hook-inventory.json").get().asFile
+        args = listOf(input, output.absolutePath)
+    }
+}
+
+tasks.register<JavaExec>("discoverLegacyClientHooks") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Discovers launcher-reachable old Vanilla client loop shapes."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.LegacyClientDiscovery")
+    doFirst {
+        val inventory = project.findProperty("legacyClientDiscovery")?.toString()
+            ?: throw GradleException("Pass -PlegacyClientDiscovery=label=path,label=path")
+        val output = layout.buildDirectory.file("reports/legacy-client-discovery.json").get().asFile
+        args = listOf(output.absolutePath) + inventory.split(',').filter { it.isNotBlank() }
+    }
+}
+
 tasks.register<JavaExec>("verifyInjectorUiDiscovery") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"

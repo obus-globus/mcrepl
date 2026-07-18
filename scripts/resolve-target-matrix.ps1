@@ -30,11 +30,12 @@ function To-Set($Values, [string] $Property) {
 }
 
 function Select-LoaderVersion([string] $Endpoint) {
-    $profiles = @(Invoke-RestMethod -Uri $Endpoint)
-    $selected = $profiles | Where-Object { $_.loader.stable } | Select-Object -First 1
-    if ($null -eq $selected) { $selected = $profiles | Select-Object -First 1 }
-    if ($null -eq $selected) { return $null }
-    return [string]$selected.loader.version
+    $profiles = Invoke-RestMethod -Uri $Endpoint
+    foreach ($profile in $profiles) {
+        if ($profile.loader.stable) { return [string]$profile.loader.version }
+    }
+    if ($null -eq $profiles -or $profiles.Count -eq 0) { return $null }
+    return [string]$profiles[0].loader.version
 }
 
 function Maven-Versions([string] $Uri) {
