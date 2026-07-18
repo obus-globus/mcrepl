@@ -328,11 +328,14 @@ final class TargetIdentity {
         }
         Map<String, Object> document = Json.decodeObject(
             new String(output.toByteArray(), StandardCharsets.UTF_8));
-        String id = string(document.get("id"));
-        if (id == null) id = string(document.get("name"));
-        if (id == null) return null;
-        Matcher matcher = MINECRAFT_VERSION.matcher(id.trim());
-        return matcher.matches() ? matcher.group(1) : null;
+        Set<String> candidates = new LinkedHashSet<String>();
+        for (String key : Arrays.asList("id", "name", "release_target")) {
+            String value = string(document.get(key));
+            if (value == null) continue;
+            Matcher matcher = MINECRAFT_VERSION.matcher(value.trim());
+            if (matcher.matches()) candidates.add(matcher.group(1));
+        }
+        return candidates.size() == 1 ? candidates.iterator().next() : null;
     }
 
     static String constantServerVersion(InputStream input) throws Exception {

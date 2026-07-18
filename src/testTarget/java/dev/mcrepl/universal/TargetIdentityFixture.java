@@ -76,6 +76,13 @@ public final class TargetIdentityFixture {
             if (!"1.21.11".equals(embedded)) {
                 throw new AssertionError("embedded game version was not decoded: " + embedded);
             }
+            String earlyEmbedded = TargetIdentity.versionJson(new ByteArrayInputStream(
+                ("{\"id\":\"1.14.2 / build-hash\",\"name\":\"1.14.2\","
+                    + "\"release_target\":\"1.14.2\"}").getBytes(StandardCharsets.UTF_8)));
+            if (!"1.14.2".equals(earlyEmbedded)) {
+                throw new AssertionError(
+                    "early embedded game version was not decoded: " + earlyEmbedded);
+            }
         } catch (Exception failure) {
             throw new AssertionError("embedded game version boundary failed", failure);
         }
