@@ -258,7 +258,8 @@ final class TargetIdentity {
             return;
         }
         String version = probe.minecraftVersion;
-        if (methods.contains("method_3813") || methods.contains("method_3044")) {
+        if (methods.contains("method_3813") || methods.contains("method_3044")
+            || methods.contains("method_20324")) {
             probe.setRuntimeNamespace("intermediary", "MinecraftServer intermediary method symbols");
         } else if (methods.contains("m_5703_")) {
             probe.setRuntimeNamespace(
@@ -506,12 +507,12 @@ final class TargetIdentity {
             String classpath = System.getProperty("java.class.path", "").replace('\\', '/');
             boolean marker = classpath.contains("/net/legacyfabric/intermediary/");
             boolean legacyVersion = minecraftVersion != null && minecraftVersion.startsWith("1.")
-                && legacyMinor(minecraftVersion) <= 12;
+                && legacyMinor(minecraftVersion) <= 13;
             if (marker || legacyVersion) {
                 loader = "legacy-fabric";
                 loaderEvidence.add(marker
                     ? "net.legacyfabric intermediary artifact on target classpath"
-                    : "Fabric game metadata identifies a pre-1.13 Legacy Fabric target");
+                    : "Fabric game metadata identifies a Legacy Fabric 1.7.10-1.13.x target");
             }
         }
 

@@ -11,23 +11,32 @@ import java.util.Map;
 
 /** Exact Fabric runtime mapping provider; loader APIs are intentionally outside its compile facade. */
 final class FabricProvider {
-    private static final String INTERMEDIARY_1_21_4_SHA256 =
-        "6aea9971d72e14f03f2c167ee2c24edd5eb0a59fc3eaedcbdf5c2ad0f0c36786";
     private static final String YARN_1_21_4 = "1.21.4+build.8";
     private static final String YARN_1_21_4_V2_SHA256 =
         "a7a042f45ebc0384d5b72c926a435695610380c1a4dab0992fa8dd0aa386f960";
     private static final String YARN_ENGINE_VERSION = "fabric-yarn-asm-1";
+    private static final Map<String, Profile> PROFILES = profiles();
 
     private FabricProvider() {}
 
     static List<Map<String, Object>> catalogProfiles() {
         List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
-        result.add(catalogProfile(
-            "1.21.4", "0.17.2", java.util.Arrays.asList("mojmap", "yarn"),
-            "intermediary", YARN_1_21_4));
-        result.add(catalogProfile(
-            "26.2", "0.19.3", java.util.Collections.singletonList("mojmap"),
-            "official", "identity"));
+        for (Map.Entry<String, Profile> entry : PROFILES.entrySet()) {
+            String version = entry.getKey();
+            Profile profile = entry.getValue();
+            List<String> namespaces = profile.yarnVersion == null
+                ? java.util.Collections.singletonList("mojmap")
+                : java.util.Arrays.asList("mojmap", "yarn");
+            result.add(catalogProfile(
+                version,
+                "1.21.4".equals(version) ? "0.17.2"
+                    : "26.2".equals(version) ? "0.19.3" : null,
+                namespaces,
+                profile.intermediarySha256 == null ? "official" : "intermediary",
+                profile.yarnVersion == null
+                    ? (profile.intermediarySha256 == null ? "identity" : "intermediary-" + version)
+                    : profile.yarnVersion));
+        }
         return result;
     }
 
@@ -44,9 +53,11 @@ final class FabricProvider {
         row.put("sourceNamespaces", sourceNamespaces);
         row.put("runtimeNamespace", runtimeNamespace);
         row.put("mappingVersion", mappingVersion);
-        row.put("dedicatedServerLiveCertified", Boolean.TRUE);
-        row.put("clientLiveCertified", Boolean.TRUE);
-        row.put("integratedServerLiveCertified", Boolean.TRUE);
+        boolean clientCertified = "1.21.4".equals(version) || "26.2".equals(version);
+        boolean serverCertified = clientCertified || "1.16.1".equals(version);
+        row.put("dedicatedServerLiveCertified", Boolean.valueOf(serverCertified));
+        row.put("clientLiveCertified", Boolean.valueOf(clientCertified));
+        row.put("integratedServerLiveCertified", Boolean.valueOf(clientCertified));
         return row;
     }
 
@@ -89,31 +100,27 @@ final class FabricProvider {
         String rawNamespace = string(target.get("runtimeNamespaceRaw"));
         String runtimeNamespace = string(target.get("runtimeNamespace"));
         if (rawNamespace == null) rawNamespace = runtimeNamespace;
-        boolean intermediary;
-        if ("1.21.4".equals(version)) {
-            intermediary = true;
+        Profile profile = Profile.forVersion(version);
+        boolean intermediary = profile.intermediarySha256 != null;
+        if (intermediary) {
             if (!"intermediary".equals(rawNamespace) || !"intermediary".equals(runtimeNamespace)) {
                 throw new IllegalArgumentException(
-                    "Fabric 1.21.4 provider expected runtime namespace intermediary; detected "
-                        + runtimeNamespace + " (raw=" + rawNamespace + ')');
-            }
-        } else if ("26.2".equals(version)) {
-            intermediary = false;
-            if (!"official".equals(rawNamespace)
-                || !"fabric-runtime:26.2:official".equals(runtimeNamespace)) {
-                throw new IllegalArgumentException(
-                    "Fabric 26.2 provider expected its official/Mojmap runtime; detected "
+                    "Fabric " + version + " provider expected runtime namespace intermediary; detected "
                         + runtimeNamespace + " (raw=" + rawNamespace + ')');
             }
         } else {
-            throw new IllegalArgumentException(
-                "the Fabric Mojmap provider currently supports 1.21.4 and 26.2; requested " + version);
+            if (!"official".equals(rawNamespace)
+                || !("fabric-runtime:" + version + ":official").equals(runtimeNamespace)) {
+                throw new IllegalArgumentException(
+                    "Fabric " + version + " provider expected its official/Mojmap runtime; detected "
+                        + runtimeNamespace + " (raw=" + rawNamespace + ')');
+            }
         }
         if (!"mojmap".equals(sourceNamespace) && !"yarn".equals(sourceNamespace)) {
             throw new IllegalArgumentException(
                 "Fabric source namespace is not implemented: " + sourceNamespace);
         }
-        if ("yarn".equals(sourceNamespace) && !intermediary) {
+        if ("yarn".equals(sourceNamespace) && profile.yarnVersion == null) {
             throw new IllegalArgumentException(
                 "Fabric " + version + " has no pinned Yarn profile; use --source-namespace=mojmap");
         }
@@ -129,7 +136,7 @@ final class FabricProvider {
                 new URL("https://maven.fabricmc.net/net/fabricmc/intermediary/" + version
                     + "/intermediary-" + version + ".jar"),
                 "SHA-256",
-                INTERMEDIARY_1_21_4_SHA256,
+                profile.intermediarySha256,
                 ArtifactCache.MAX_METADATA_BYTES,
                 offline,
                 refresh);
@@ -269,6 +276,98 @@ final class FabricProvider {
         report.put("compileJar", yarnGameJar.getCanonicalPath());
         report.put("compileJarSha256", ArtifactCache.sha256(yarnGameJar));
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
+    }
+
+    private static final class Profile {
+        final String intermediarySha256;
+        final String yarnVersion;
+
+        Profile(String intermediarySha256, String yarnVersion) {
+            this.intermediarySha256 = intermediarySha256;
+            this.yarnVersion = yarnVersion;
+        }
+
+        static Profile forVersion(String version) {
+            Profile profile = PROFILES.get(version);
+            if (profile != null) return profile;
+            throw new IllegalArgumentException(
+                "the Fabric mapping provider has no profile for " + version
+                    + "; supported versions: " + PROFILES.keySet());
+        }
+    }
+
+    private static Map<String, Profile> profiles() {
+        Map<String, Profile> profiles = new LinkedHashMap<String, Profile>();
+        identity(profiles, "26.2");
+        identity(profiles, "26.1.2");
+        identity(profiles, "26.1.1");
+        identity(profiles, "26.1");
+        add(profiles, "1.21.11", "886da9b21bf26b24a18960ec868612630821f161d7e8b23cd64bbaa51298cabc");
+        add(profiles, "1.21.10", "d11ecd24a935d06d5d84de6cea0680248f4fdb0af01c6356537f654d30b179d3");
+        add(profiles, "1.21.9", "f967f700e22c700e08d112b1605f3f5974d9a77ad1edbe10880fd930f8e3e047");
+        add(profiles, "1.21.8", "6e20d89719a0239ef93e9ee2548f1e45b61b186676d615127015474b06647395");
+        add(profiles, "1.21.7", "a6e215edeb3a21fee3fb6e642b096afe6266a70dc51fd47c54ea524b16641376");
+        add(profiles, "1.21.6", "6a5fe8a17708ea5a0d16e3ed9e91f8a77e8e1d5a4a251d96e6f6f0dd9de4c341");
+        add(profiles, "1.21.5", "391a92396f2a3f8abbd6e8c67121cec374e5253189228370885939691812ec84");
+        add(profiles, "1.21.4", "6aea9971d72e14f03f2c167ee2c24edd5eb0a59fc3eaedcbdf5c2ad0f0c36786", YARN_1_21_4);
+        add(profiles, "1.21.3", "c595ab903ddac4472aac65bd9883b2fccf9095e1a6a62a52f4d7d0f79eaf730e");
+        add(profiles, "1.21.2", "d484c72e9b4c010ad5be43122eebb4a90b32aedba64eb460d294f90f7f902f3a");
+        add(profiles, "1.21.1", "6059157dfb4a536ec151697004f74f6004b7d346b289c2f89849e0e585aa36fa");
+        add(profiles, "1.21", "922a24a6ba124abb8e8140647ee855fc643373a930b5e3363aacc0262e748da0");
+        add(profiles, "1.20.6", "64c949a6c94a7d8559f494e6fa1ad551abe49acc00af4a237b5c1f9cd77124e2");
+        add(profiles, "1.20.5", "9601c13ca19c06d4b37729010acc18fb30b0c52658336e5a541be5399b8ad286");
+        add(profiles, "1.20.4", "e02f1f4f81d05de83bb253e2d75d78335c19edee803e34fc6eb4e834baaf8b46");
+        add(profiles, "1.20.3", "716a6dee722d5db2f086a6d1640c903499621eb688c389e53f5742d99bc5fcc4");
+        add(profiles, "1.20.2", "eb7292226a6a3c07e3545898ee463f7990eb6c840a5971a8a5e73804c84d7e67");
+        add(profiles, "1.20.1", "caa3fd87dd353fc826a109a2d16f886d6519b47422e3a77cfa0ba8be5829a21e");
+        add(profiles, "1.20", "297816a8f98570a5f502a530fb6af121a1725835a02c09baeeff8d5ac3fe24cd");
+        add(profiles, "1.19.4", "c18dfa919ef8539a679682be9db2534c7cea95ec841b5dc488625aa03be05b36");
+        add(profiles, "1.19.3", "ae08eb459342986c4af0dc664e7224710105c57c19b4d9e693cb436afc30c658");
+        add(profiles, "1.19.2", "a98525d120f1fca94c224253ebf6f0206a0e401f1797139c40977cc6bdf58e07");
+        add(profiles, "1.19.1", "4a50aa4d904d59258581c2907c914dd336a33167af4b10b03aaf73aa51cfc620");
+        add(profiles, "1.19", "38a68bc3395ee20e602d8cefdb1900310dead225fde16a95e4d7faf58b15684d");
+        add(profiles, "1.18.2", "c81ff5f544881baa84eb5b04720805bb9fed40494715688fc881655cdf4b352e");
+        add(profiles, "1.18.1", "290af99ea3d9d2c1cd0dfeb3620f521b7de655bcd2474ca1b13bdafdd513dfe5");
+        add(profiles, "1.18", "d25ddef8d9bccd87857e8f59897d42097a9b4cc04cba126c2c0125df36fe4ac2");
+        add(profiles, "1.17.1", "5e2c014969682e99b5d0b79c8f2eeb7ae204703e3f51c7cc2d6b19f548647080");
+        add(profiles, "1.17", "87da075b93bfdaa21d5d09b980d468d25a808c59a79b2a12030a71e3c79639ec");
+        add(profiles, "1.16.5", "81ce6ae1ac18393416227a0afb805b1923b88a3aed308966ccc3f1badf61d4e2");
+        add(profiles, "1.16.4", "d973debe0878c33c06393d896c8c1905121166e02b77ab85b54c50e896ea9e33");
+        add(profiles, "1.16.3", "e26cf0c4a32e0555b0a5494d556951cc545ecd7c4d822c7e57fb5673a22624ad");
+        add(profiles, "1.16.2", "c34780e171797f21ecd17a5c28c9670fbafc34da8c80c3da7ba65547f0c1c941");
+        add(profiles, "1.16.1", "11a04e6faa68d9b9ac5c499e6382e0223b83ee95635a07b9b190ea0ac4b20df6");
+        add(profiles, "1.16", "a1c5ecde1a86c89a6d653dd8fd18ea840592609decfb242ce6921d3d2742b1b9");
+        add(profiles, "1.15.2", "39733282ac7ea8010506abbec1c143522a812cde1cd4903a0d8b88ced9f64205");
+        add(profiles, "1.15.1", "653fa940ff9f075cf1f83af04f92d51342735d10e93c2f630565ae505d69f1a9");
+        add(profiles, "1.15", "5c8cc27b721109079f7cf146e74109f75e700896b9d2cddd7f511fdaec678499");
+        add(profiles, "1.14.4", "4a04f2966028194e33a45f0ca89b15d4595ecde4f0ac5e845aec46e7f7f3a44f");
+        add(profiles, "1.14.3", "22fa72b7c4d6e55d2c04e5d713995fcc9d0798e352b1348e16072673baec24ce");
+        add(profiles, "1.14.2", "d870d315d71bd344f56f27a91dd855e63bf5f05f45124081917224520b1476a6");
+        add(profiles, "1.14.1", "dba29df6bee6a55390d5dd3754397048456d0037fdefbb921bbf157da9f95fb8");
+        add(profiles, "1.14", "c33b213dc5bf826430f071bfc3d8c2f4a22ab5e284628fb6eb51174c9bab723a");
+        return profiles;
+    }
+
+    private static void identity(Map<String, Profile> profiles, String version) {
+        put(profiles, version, new Profile(null, null));
+    }
+
+    private static void add(Map<String, Profile> profiles, String version, String intermediarySha256) {
+        add(profiles, version, intermediarySha256, null);
+    }
+
+    private static void add(
+        Map<String, Profile> profiles,
+        String version,
+        String intermediarySha256,
+        String yarnVersion) {
+        put(profiles, version, new Profile(intermediarySha256, yarnVersion));
+    }
+
+    private static void put(Map<String, Profile> profiles, String version, Profile profile) {
+        if (profiles.put(version, profile) != null) {
+            throw new IllegalStateException("duplicate Fabric mapping profile " + version);
+        }
     }
 
     @SuppressWarnings("unchecked")

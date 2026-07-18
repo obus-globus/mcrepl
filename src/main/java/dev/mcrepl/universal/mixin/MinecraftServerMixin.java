@@ -34,6 +34,17 @@ abstract class MinecraftServerMixin {
     }
 
     @Inject(
+        method = "method_20324(Ljava/util/function/BooleanSupplier;)V",
+        at = @At("HEAD"),
+        require = 0,
+        remap = false)
+    private void mcrepl$drainLegacyFabric113Server(
+        BooleanSupplier hasTime,
+        CallbackInfo callback) {
+        ModHookBridge.drainServer();
+    }
+
+    @Inject(
         method = "m_5703_(Ljava/util/function/BooleanSupplier;)V",
         at = @At("HEAD"),
         require = 0,

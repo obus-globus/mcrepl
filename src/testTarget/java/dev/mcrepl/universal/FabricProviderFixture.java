@@ -1,8 +1,11 @@
 package dev.mcrepl.universal;
 
 import java.io.File;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Opt-in provider proof using the same verified cache and artifacts as the CLI. */
 public final class FabricProviderFixture {
@@ -11,6 +14,16 @@ public final class FabricProviderFixture {
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 1) throw new IllegalArgumentException("expected cache directory");
         ArtifactCache cache = new ArtifactCache(new File(arguments[0]));
+
+        List<Map<String, Object>> profiles = FabricProvider.catalogProfiles();
+        Set<String> versions = new HashSet<String>();
+        for (Map<String, Object> profile : profiles) {
+            versions.add(String.valueOf(profile.get("minecraftVersion")));
+        }
+        check(profiles.size() == 47, "generated Fabric profile count");
+        check(versions.contains("1.14") && versions.contains("1.16.1")
+            && versions.contains("1.21.11") && versions.contains("26.1")
+            && versions.contains("26.2"), "Fabric release boundaries");
 
         MappedSourceProvider.Resolution intermediary = MappedSourceProvider.resolve(
             target("1.21.4", "0.17.2", "intermediary", "intermediary"),

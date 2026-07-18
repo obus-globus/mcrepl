@@ -72,16 +72,17 @@ execution independently selects the client or server lane. Vanilla 1.7.10, 1.8.9
 then remaps submissions MCP→SRG→the verified Mojang-obfuscated runtime. All four dedicated-server
 anchors pass late attach and offline replay; the 1.7.10 client preparation path also validates the
 official library overlay. Uncatalogued intermediate versions fail instead of selecting a nearby
-mapping profile. Fabric 1.21.4 and 26.2 dedicated servers are the first modern Fabric anchors:
-the provider validates authoritative loader/runtime evidence, maps Mojmap through the checksum-pinned
-official-to-Intermediary Tiny v1 artifact for 1.21.4, and uses the loader-reported official/Mojmap
-identity path for 26.2. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct
-Yarn compile JAR through Tiny v2, and remaps Yarn submissions back to Intermediary. This initial slice
-deliberately exposes Minecraft classes only; Fabric API, loader-development artifacts, target mods,
-and access wideners are not yet automatic compile dependencies. There is no fabricated Yarn profile
-for 26.2: its friendly default remains Mojmap. Legacy Fabric 1.7.10 and 1.12.2 pin Legacy Yarn builds
-603 and 604 respectively, generate named compile JARs from the authenticated target Intermediary
-artifact, and remap submissions directly back to Intermediary.
+mapping profile. Every one of the 47 Fabric combinations in the generated target inventory has an
+exact Mojmap profile: 1.14 through 1.21.11 use checksum-pinned official-to-Intermediary Tiny v1
+artifacts, while named 26.1+ distributions use the loader-reported official/Mojmap identity path.
+Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`, generates a side-correct Yarn compile JAR
+through Tiny v2, and remaps Yarn submissions back to Intermediary. The provider deliberately exposes
+Minecraft classes only; Fabric API, loader-development artifacts, target mods, and access wideners
+are not yet automatic compile dependencies. There is no fabricated Yarn profile for 26.2: its
+friendly default remains Mojmap. Every one of the 16 Legacy Fabric combinations in
+the generated release inventory, from 1.7.10 through 1.13.2, has an exact checksum-pinned Legacy
+Yarn/Intermediary profile. The provider generates named compile JARs from each authenticated target
+Intermediary artifact and remaps submissions directly back to Intermediary.
 
 Seven exact Forge profiles are pinned from 1.7.10 through 26.2. The provider handles classic SRG,
 the 1.8.9 compressed SRG table, TSRG1 with stable/snapshot MCP names, and official TSRG2. The first
@@ -186,12 +187,32 @@ deliberately runs both injector and target with the Java 8 `jre` executable, whe
 on the injector classpath. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the bundled
 jattach provenance and license.
 
-Run both Java 8 Legacy Fabric mapped-source anchors with online plus offline cache verification:
+Run mapped Legacy Yarn source against every generated Legacy Fabric release with online plus
+offline cache verification (use `-MinecraftVersion` to select a subset):
 
 ```powershell
-.\scripts\run-legacy-mapped-server-anchors.ps1 `
+.\scripts\run-legacy-mapped-server-matrix.ps1 `
   -Java8 C:\path\to\jdk8 -Java25 C:\path\to\jdk25
 ```
+
+Run Mojmap source against every generated modern Fabric release (use `-MinecraftVersion` for a
+focused subset):
+
+```powershell
+.\scripts\run-fabric-mapped-server-matrix.ps1 `
+  -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
+  -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
+```
+
+Cross-check pinned mapping profiles against the authoritative loader target inventory:
+
+```powershell
+.\scripts\verify-mapping-target-coverage.ps1 -Java C:\path\to\current-jdk
+```
+
+Fabric and Legacy Fabric are required complete by default. The report also makes the remaining
+static-profile gaps for Vanilla, Forge, and NeoForge explicit instead of treating transition
+witnesses as full coverage.
 
 Run all seven Forge mapped-source anchors in one matrix:
 
@@ -217,9 +238,10 @@ Run mod-only synchronized execution without Instrumentation on every Fabric/Forg
 ```
 
 The compatibility anchors are transition witnesses, not a support allowlist. Vanilla dedicated-server
-hook discovery is checked against every official stable release from 1.7.10 onward. Loader mod
-discovery and mapped-source providers are still expanding from the currently provisioned Legacy
-Fabric, Fabric, and Forge transition witnesses. The focused Legacy Fabric all-activation matrix is:
+hook discovery is checked against every official stable release from 1.7.10 onward. Loader discovery
+is driven by the generated target inventory; mapped-source coverage is complete for the generated
+Legacy Fabric set and is still expanding for Fabric, Forge, and NeoForge. The focused Legacy Fabric
+all-activation matrix is:
 
 ```powershell
 .\scripts\run-legacy-fabric-server-matrix.ps1 `

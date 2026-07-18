@@ -106,6 +106,11 @@ final class HookPlan {
                 "method_3044",
                 "()V"),
             new HookPlan(
+                "server-legacy-fabric-intermediary-method_20324-booleansupplier-v1",
+                "net.minecraft.server.MinecraftServer",
+                "method_20324",
+                "(Ljava/util/function/BooleanSupplier;)V"),
+            new HookPlan(
                 "server-forge-official-srg-m_5703_-booleansupplier-v1",
                 "net.minecraft.server.MinecraftServer",
                 "m_5703_",
