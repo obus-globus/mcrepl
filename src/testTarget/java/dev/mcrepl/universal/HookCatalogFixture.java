@@ -20,8 +20,26 @@ public final class HookCatalogFixture {
             "server-vanilla-obfuscated-1.12.2-run-to-C-v1",
             "server-vanilla-obfuscated-1.7.10-run-to-u-v1",
             3);
+        verifyNamespaceEvidencePrecedence();
         System.out.println("PASS: hook catalog server=" + HookPlan.serverPlans().size()
             + " client=" + HookPlan.clientPlans().size());
+    }
+
+    private static void verifyNamespaceEvidencePrecedence() {
+        List<HookPlan> plans = HookPlan.serverPlans();
+        HookPlan structural = find(plans, "server-vanilla-obfuscated-1.12.2-run-to-C-v1");
+        HookPlan srg = find(plans, "server-forge-srg-func_71217_p-noargs-v1");
+        byte[] baseline = fixture(structural, srg, 0);
+        java.util.ArrayList<HookPlan> matches = new java.util.ArrayList<HookPlan>();
+        for (HookPlan candidate : plans) if (candidate.matches(baseline)) matches.add(candidate);
+        if (matches.size() != 2) {
+            throw new AssertionError("SRG precedence fixture matched " + matches.size() + " plans");
+        }
+        HookPlan selected = HookManager.selectUniqueStrongestPlan(matches);
+        if (selected != srg) {
+            throw new AssertionError("SRG evidence did not outrank structural fallback: "
+                + (selected == null ? "ambiguous" : selected.id));
+        }
     }
 
     private static void verifyOldVanillaCollision(String selectedId, String decoyId, int decoyCalls) {

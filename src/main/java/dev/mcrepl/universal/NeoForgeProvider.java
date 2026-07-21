@@ -53,6 +53,7 @@ final class NeoForgeProvider {
         row.put("sourceNamespace", "mojmap");
         row.put("runtimeNamespace", "mojmap");
         row.put("availability", "runtime-conditioned");
+        row.put("stableReleaseFrom", "1.20.2");
         return row;
     }
 
@@ -96,7 +97,9 @@ final class NeoForgeProvider {
         String runtimeNamespace = string(target.get("runtimeNamespace"));
         String loaderVersion = string(target.get("loaderVersion"));
         String pinnedLoader = PROFILES.get(version);
-        if (pinnedLoader != null && !matchesLoaderVersion(version, pinnedLoader, loaderVersion)) {
+        if (requiresPinnedLoaderVersion(version)
+            && pinnedLoader != null
+            && !matchesLoaderVersion(version, pinnedLoader, loaderVersion)) {
             throw new IllegalArgumentException(
                 "NeoForge " + version + " profile requires Loader " + pinnedLoader
                     + "; target reports " + loaderVersion);
@@ -154,9 +157,9 @@ final class NeoForgeProvider {
         report.put("sourceNamespace", "mojmap");
         report.put("loaderVersion", loaderVersion);
         report.put("runtimeNamespace", runtimeNamespace);
-        report.put("identityProof", pinnedLoader == null
-            ? "authoritative-neoforge-version-and-mojmap-runtime"
-            : "authoritative-neoforge-version-loader-and-runtime");
+        report.put("identityProof", legacy
+            ? "authoritative-neoforge-version-loader-and-runtime"
+            : "authoritative-neoforge-version-and-mojmap-runtime");
         report.put("mappingPipeline", legacy
             ? "mojmap->forge-official-srg" : "mojmap-identity");
         report.putAll(mappingReport);
@@ -172,6 +175,10 @@ final class NeoForgeProvider {
         String legacyPrefix = minecraftVersion + '-';
         return pinnedLoaderVersion.startsWith(legacyPrefix)
             && pinnedLoaderVersion.substring(legacyPrefix.length()).equals(detectedLoaderVersion);
+    }
+
+    static boolean requiresPinnedLoaderVersion(String minecraftVersion) {
+        return LEGACY_VERSION.equals(minecraftVersion);
     }
 
     private static ArtifactCache.Resolved fetchMcp(

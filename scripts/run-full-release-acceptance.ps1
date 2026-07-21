@@ -9,6 +9,7 @@ param(
     [ValidateSet('mapped-server', 'server-activation', 'client')]
     [string[]] $Lane = @('mapped-server', 'server-activation', 'client'),
     [switch] $SkipSetup,
+    [switch] $SkipTargetRefresh,
     [switch] $Resume,
     [switch] $PlanOnly
 )
@@ -16,7 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
-if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
+if (-not $SkipTargetRefresh -or -not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
     & (Join-Path $PSScriptRoot 'resolve-target-matrix.ps1') -Output $matrixFile
 }
 $matrix = Get-Content -LiteralPath $matrixFile -Raw | ConvertFrom-Json
@@ -75,6 +76,15 @@ function Assert-Aggregate(
     return $Expected
 }
 
+function Read-AggregateObserved([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return 0 }
+    try {
+        $document = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+        if (-not $PlanOnly -and [string]$document.jarSha256 -ne $jarSha256) { return 0 }
+        return [int]$document.observedCaseCount
+    } catch { return 0 }
+}
+
 function Add-Result(
     [string] $Name,
     [datetime] $Started,
@@ -109,7 +119,11 @@ try {
                 $observed = Assert-Aggregate 'client plan' `
                     (Join-Path $projectRoot 'build\test-results\all-client-release-matrices.json') `
                     ([int]$expectedByLane.client)
-            } catch { $errorText = $_.Exception.Message }
+            } catch {
+                $errorText = $_.Exception.Message
+                $observed = Read-AggregateObserved `
+                    (Join-Path $projectRoot 'build\test-results\all-client-release-matrices.json')
+            }
             Add-Result 'client' $started $observed $errorText
         }
         if ($Lane -contains 'mapped-server') {
@@ -128,7 +142,11 @@ try {
                 $observed = Assert-Aggregate 'server activation plan' `
                     (Join-Path $projectRoot 'build\test-results\all-server-release-matrices.json') `
                     ([int]$expectedByLane['server-activation'])
-            } catch { $errorText = $_.Exception.Message }
+            } catch {
+                $errorText = $_.Exception.Message
+                $observed = Read-AggregateObserved `
+                    (Join-Path $projectRoot 'build\test-results\all-server-release-matrices.json')
+            }
             Add-Result 'server-activation' $started $observed $errorText
         }
     } else {
@@ -165,7 +183,11 @@ try {
                 $observed = Assert-Aggregate 'mapped server acceptance' `
                     (Join-Path $projectRoot 'build\test-results\all-mapped-server-matrices.json') `
                     ([int]$expectedByLane['mapped-server'])
-            } catch { $errorText = $_.Exception.Message }
+            } catch {
+                $errorText = $_.Exception.Message
+                $observed = Read-AggregateObserved `
+                    (Join-Path $projectRoot 'build\test-results\all-mapped-server-matrices.json')
+            }
             Add-Result 'mapped-server' $started $observed $errorText
         }
 
@@ -182,7 +204,11 @@ try {
                 $observed = Assert-Aggregate 'server activation acceptance' `
                     (Join-Path $projectRoot 'build\test-results\all-server-release-matrices.json') `
                     ([int]$expectedByLane['server-activation'])
-            } catch { $errorText = $_.Exception.Message }
+            } catch {
+                $errorText = $_.Exception.Message
+                $observed = Read-AggregateObserved `
+                    (Join-Path $projectRoot 'build\test-results\all-server-release-matrices.json')
+            }
             Add-Result 'server-activation' $started $observed $errorText
         }
 
@@ -195,11 +221,17 @@ try {
                 $reason = $clientJob.ChildJobs[0].JobStateInfo.Reason
                 $tail = (Get-Content -LiteralPath $clientLog -Tail 80 -ErrorAction SilentlyContinue) -join "`n"
                 $errorText = "Client acceptance job $($clientJob.State): $reason`n$tail"
+                $observed = Read-AggregateObserved `
+                    (Join-Path $projectRoot 'build\test-results\all-client-release-matrices.json')
             } else { try {
                 $observed = Assert-Aggregate 'client acceptance' `
                     (Join-Path $projectRoot 'build\test-results\all-client-release-matrices.json') `
                     ([int]$expectedByLane.client)
-            } catch { $errorText = $_.Exception.Message } }
+            } catch {
+                $errorText = $_.Exception.Message
+                $observed = Read-AggregateObserved `
+                    (Join-Path $projectRoot 'build\test-results\all-client-release-matrices.json')
+            } }
             Add-Result 'client' $clientStarted $observed $errorText
         }
     }

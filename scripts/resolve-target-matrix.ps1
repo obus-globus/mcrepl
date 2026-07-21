@@ -123,10 +123,10 @@ foreach ($minecraft in $minecraftVersions) {
     }
 
     $neoArtifact = $null
+    $neoChannel = $null
     if ($minecraft -eq '1.20.1') {
-        $neoArtifact = $neoForge1201Versions |
-            Where-Object { $_.StartsWith('1.20.1-') -and $_ -notmatch '[A-Za-z]' } |
-            Select-Object -Last 1
+        $neoCandidates = @($neoForge1201Versions |
+            Where-Object { $_.StartsWith('1.20.1-') })
     } else {
         $parts = $minecraft.Split('.')
         $neoPrefix = if ($parts[0] -eq '1' -and $parts.Length -ge 2) {
@@ -135,9 +135,21 @@ foreach ($minecraft in $minecraftVersions) {
             "$minecraft$(if ($parts.Length -eq 2) { '.0' } else { '' })."
         } else { $null }
         if ($null -ne $neoPrefix) {
-            $neoArtifact = $neoForgeVersions |
-                Where-Object { $_.StartsWith($neoPrefix) -and $_ -notmatch '[A-Za-z]' } |
+            $neoCandidates = @($neoForgeVersions | Where-Object { $_.StartsWith($neoPrefix) })
+        }
+    }
+    if ($null -ne $neoCandidates) {
+        $neoArtifact = $neoCandidates | Where-Object { $_ -notmatch '[A-Za-z]' } |
+            Select-Object -Last 1
+        if ($null -ne $neoArtifact) {
+            $neoChannel = 'stable'
+        } else {
+            # NeoForge commonly publishes only beta loader builds during the lifetime of an
+            # otherwise stable Minecraft release. Those are available loader combinations; alpha,
+            # snapshot, pre-release, and release-candidate artifacts remain outside this contract.
+            $neoArtifact = $neoCandidates | Where-Object { $_ -match '-beta$' } |
                 Select-Object -Last 1
+            if ($null -ne $neoArtifact) { $neoChannel = 'beta' }
         }
     }
     if ($null -ne $neoArtifact) {
@@ -146,7 +158,8 @@ foreach ($minecraft in $minecraftVersions) {
             loader = 'neoforge'
             loaderVersion = [string]$neoArtifact
             artifactVersion = [string]$neoArtifact
-            availabilitySource = 'neoforge-maven'
+            loaderChannel = $neoChannel
+            availabilitySource = "neoforge-maven-$neoChannel"
         }
     }
 }

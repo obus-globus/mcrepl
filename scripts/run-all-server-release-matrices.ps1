@@ -48,6 +48,23 @@ function Write-Aggregate([bool] $Complete) {
 }
 
 function Assert-ChildContract([string] $Lane, [int] $Expected) {
+    $targetLoaders = if ($Lane -eq 'loader') {
+        @($targetMatrix.combinations | Where-Object loader -ne 'vanilla')
+    } else {
+        @($targetMatrix.combinations | Where-Object loader -eq 'vanilla')
+    }
+    $expectedKeys = @($targetLoaders | ForEach-Object {
+        $target = $_
+        $activations = if ($target.loader -eq 'vanilla') {
+            @('agent-only', 'premain-only')
+        } else {
+            @('agent-only', 'premain-only', 'mod-only', 'mod-then-agent', 'premain-plus-mod')
+        }
+        $activations | ForEach-Object {
+            "$($target.loader)|$($target.minecraftVersion)|$([string]$target.loaderVersion)|$_"
+        }
+    })
+
     if ($PlanOnly) {
         if ($Lane -eq 'vanilla') { return $Expected }
         $path = Join-Path $projectRoot 'build\reports\loader-release-plan.json'
@@ -57,6 +74,14 @@ function Assert-ChildContract([string] $Lane, [int] $Expected) {
         $document = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
         if ([int]$document.caseCount -ne $Expected) {
             throw "Loader server plan contains $($document.caseCount) cases; expected $Expected."
+        }
+        $observedKeys = @($document.cases | ForEach-Object {
+            "$($_.loader)|$($_.minecraftVersion)|$([string]$_.loaderVersion)|$($_.activation)"
+        })
+        $duplicateKeys = @($observedKeys | Group-Object | Where-Object Count -ne 1)
+        $differences = @(Compare-Object -ReferenceObject $expectedKeys -DifferenceObject $observedKeys)
+        if ($duplicateKeys.Count -ne 0 -or $differences.Count -ne 0) {
+            throw 'Loader server plan does not match the exact generated release contract.'
         }
         return [int]$document.caseCount
     }
@@ -79,7 +104,39 @@ function Assert-ChildContract([string] $Lane, [int] $Expected) {
     }
     $failed = @($childResults | Where-Object status -ne 'PASS')
     if ($failed.Count -ne 0) { throw "$Lane server matrix contains $($failed.Count) non-PASS result(s)." }
+
+    $observedKeys = @($childResults | ForEach-Object {
+        $loader = if ($Lane -eq 'vanilla') { 'vanilla' } else { [string]$_.loader }
+        "$loader|$($_.minecraftVersion)|$([string]$_.loaderVersion)|$($_.activation)"
+    })
+    $duplicateKeys = @($observedKeys | Group-Object | Where-Object Count -ne 1)
+    $differences = @(Compare-Object -ReferenceObject $expectedKeys -DifferenceObject $observedKeys)
+    if ($duplicateKeys.Count -ne 0 -or $differences.Count -ne 0) {
+        $duplicates = @($duplicateKeys | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '
+        $differenceText = @($differences | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join ', '
+        throw "$Lane server matrix does not match the exact generated release contract; duplicates=[$duplicates], differences=[$differenceText]."
+    }
     return $childResults.Count
+}
+
+function Read-ChildObservedCount([string] $Lane) {
+    if ($PlanOnly) {
+        if ($Lane -eq 'vanilla') { return [int]$expectedCaseCounts[$Lane] }
+        $plan = Join-Path $projectRoot 'build\reports\loader-release-plan.json'
+        if (-not (Test-Path -LiteralPath $plan -PathType Leaf)) { return 0 }
+        try { return @((Get-Content -LiteralPath $plan -Raw | ConvertFrom-Json).cases).Count }
+        catch { return 0 }
+    }
+    $filename = if ($Lane -eq 'loader') {
+        'loader-release-matrix.json'
+    } else { 'vanilla-release-matrix.json' }
+    $path = Join-Path $projectRoot "build\test-results\$filename"
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 0 }
+    try {
+        $document = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        if ([string]$document.jarSha256 -ne $jarSha256) { return 0 }
+        return @($document.results).Count
+    } catch { return 0 }
 }
 
 foreach ($lane in @('loader', 'vanilla')) {
@@ -104,6 +161,7 @@ foreach ($lane in @('loader', 'vanilla')) {
         $observedCaseCount = Assert-ChildContract $lane ([int]$expectedCaseCounts[$lane])
     } catch {
         $errorText = $_.Exception.Message
+        $observedCaseCount = Read-ChildObservedCount $lane
         Write-Error -ErrorAction Continue "$lane server release matrix failed: $errorText"
     }
     $results += [pscustomobject][ordered]@{

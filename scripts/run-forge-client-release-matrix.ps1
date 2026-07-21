@@ -92,6 +92,16 @@ function Resolve-MappedSnippet($Target) {
     $version = [string]$Target.minecraftVersion
     $mappingProfile = $mappingProfiles["$version|$($Target.loaderVersion)"]
     if ($null -eq $mappingProfile) {
+        if ($Loader -eq 'neoforge') {
+            # Modern NeoForge runs Mojmap names directly. The provider authenticates the target's
+            # exact Minecraft version and runtime namespace at execution time, so a newly published
+            # beta Loader for a stable Minecraft release does not require a hard-coded catalog row.
+            return [pscustomobject]@{
+                Namespace = 'mojmap'
+                Source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapClientClassSnippet.java'
+                Expected = 'mojmap-client=class-present;mode=client-main'
+            }
+        }
         throw "No exact $Loader client mapping profile for Minecraft $version / Loader $($Target.loaderVersion)."
     }
     $namespace = if ($null -ne $mappingProfile.sourceNamespaces) {
@@ -131,7 +141,7 @@ if ($Resume -and (Test-Path -LiteralPath $report -PathType Leaf)) {
     $previous = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
     if ([string]$previous.jarSha256 -eq $jarSha256) {
         foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
-            $resumePass["$($result.profile)|$($result.activation)"] = $result
+            $resumePass["$($result.profile)|$($result.loaderVersion)|$($result.activation)"] = $result
         }
     }
 }
@@ -160,7 +170,7 @@ foreach ($target in $targets) {
     $mapped = Resolve-MappedSnippet $target
     $provisionError = $null
     $missingModes = @($Activation | Where-Object {
-        -not $resumePass.ContainsKey("$profile|$_")
+        -not $resumePass.ContainsKey("$profile|$($target.loaderVersion)|$_")
     })
     if (-not $SkipSetup -and $missingModes.Count -ne 0) {
         try {
@@ -174,7 +184,7 @@ foreach ($target in $targets) {
         }
     }
     foreach ($mode in $Activation) {
-        $key = "$profile|$mode"
+        $key = "$profile|$($target.loaderVersion)|$mode"
         if ($resumePass.ContainsKey($key)) {
             $results += $resumePass[$key]
             Write-Host "RESUME PASS: $profile / $mode"

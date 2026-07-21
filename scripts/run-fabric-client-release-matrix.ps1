@@ -121,7 +121,7 @@ if ($Resume -and (Test-Path -LiteralPath $report -PathType Leaf)) {
     $previous = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
     if ([string]$previous.jarSha256 -eq $jarSha256) {
         foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
-            $resumePass["$($result.profile)|$($result.activation)"] = $result
+            $resumePass["$($result.profile)|$($result.loaderVersion)|$($result.activation)"] = $result
         }
     }
 }
@@ -150,7 +150,7 @@ foreach ($target in $targets) {
     $mapped = Resolve-MappedSnippet $target
     $provisionError = $null
     $missingModes = @($Activation | Where-Object {
-        -not $resumePass.ContainsKey("$profile|$_")
+        -not $resumePass.ContainsKey("$profile|$($target.loaderVersion)|$_")
     })
     if (-not $SkipSetup -and $missingModes.Count -ne 0) {
         try {
@@ -162,7 +162,7 @@ foreach ($target in $targets) {
         }
     }
     foreach ($mode in $Activation) {
-        $key = "$profile|$mode"
+        $key = "$profile|$($target.loaderVersion)|$mode"
         if ($resumePass.ContainsKey($key)) {
             $results += $resumePass[$key]
             Write-Host "RESUME PASS: $profile / $mode"

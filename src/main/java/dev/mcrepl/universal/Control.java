@@ -59,10 +59,26 @@ public final class Control implements DynamicMBean {
         } else {
             service.reconfigure(AgentOptions.parse(arguments));
         }
-        serverHookManager.refresh(instrumentation);
-        clientHookManager.refresh(instrumentation);
         System.out.println("[mcrepl] active mode=" + mode + " pid=" + ProcessIds.current()
             + " endpoint=" + service.endpoint() + " instrumentation=" + (instrumentation != null));
+    }
+
+    /**
+     * Activation can be called from inside a loader entrypoint while that loader still owns
+     * non-reentrant initialization state. Keep its cross-class-loader acknowledgement strictly
+     * JDK-only: runtime detection and class retransformation belong to explicit later requests.
+     */
+    private synchronized String activationAcknowledgement() {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("ok", Boolean.TRUE);
+        result.put("version", Bootstrap.VERSION);
+        result.put("protocol", Integer.valueOf(Bootstrap.PROTOCOL));
+        result.put("pid", ProcessIds.current());
+        result.put("activationModes", activationModes());
+        result.put("instrumentation", Boolean.valueOf(instrumentation != null));
+        HttpExecutionService current = service;
+        if (current != null) result.put("endpoint", current.endpoint());
+        return Json.encode(result);
     }
 
     public synchronized void stopService() {
@@ -220,7 +236,7 @@ public final class Control implements DynamicMBean {
     public Object invoke(String actionName, Object[] params, String[] signature) throws ReflectionException {
         if ("activate".equals(actionName)) {
             activate((String) params[0], (String) params[1], (Instrumentation) params[2], (ClassLoader) params[3]);
-            return Json.encode(snapshot());
+            return activationAcknowledgement();
         }
         if ("snapshot".equals(actionName)) return Json.encode(snapshot());
         if ("stop".equals(actionName)) {

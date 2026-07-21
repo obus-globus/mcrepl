@@ -251,7 +251,7 @@ Run all five generated mapped-server catalogs in one checkpointed invocation:
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-This is a 205-release acceptance run, not an anchor suite. Each row executes mapped source online,
+This is a 214-release/loader acceptance run, not an anchor suite. Each row executes mapped source online,
 then repeats it from the CLI mapping cache with network access disabled. The aggregate report checks
 the child reports' JAR hash, completion flag, exact result count, and PASS status.
 
@@ -327,8 +327,8 @@ Generate the complete target combination matrix from authoritative loader metada
 
 This records Vanilla for every stable release, Fabric or Legacy Fabric where its metadata publishes
 the game version, Forge where a promoted/Maven build exists, and NeoForge where an exact Maven line
-exists. The current report contains 205 combinations: 75 Vanilla, 47 Fabric, 16 Legacy Fabric,
-54 Forge, and 13 NeoForge.
+exists. The current report contains 214 combinations: 75 Vanilla, 47 Fabric, 16 Legacy Fabric,
+54 Forge, and 22 NeoForge.
 
 Provision and execute the generated loader combinations rather than a hand-maintained anchor list:
 
@@ -340,14 +340,14 @@ Provision and execute the generated loader combinations rather than a hand-maint
 ```
 
 By default this runs mod-only, late-agent, startup-agent, installed-mod-to-late-agent upgrade, and
-startup-agent-plus-mod execution for every one of the 130 loader targets. `-Loader`,
+startup-agent-plus-mod execution for every one of the 139 loader targets. `-Loader`,
 `-MinecraftVersion`, and `-Activation` select focused subsets. The shared
 provisioner resolves exact loader artifacts from the generated report and emits normalized launch
 metadata for Fabric, Legacy Fabric, legacy/plain/modern Forge, and both NeoForge coordinate eras.
-`-PlanOnly -SkipTargetRefresh` emits the complete 650-row plan without provisioning or launching.
+`-PlanOnly -SkipTargetRefresh` emits the complete 695-row plan without provisioning or launching.
 The complete live run is available through this driver but has not yet been recorded.
 
-The single server-activation acceptance entry point combines those 650 loader cases with late-agent
+The single server-activation acceptance entry point combines those 695 loader cases with late-agent
 and startup-agent execution on all 75 Vanilla releases:
 
 ```powershell
@@ -357,7 +357,7 @@ and startup-agent execution on all 75 Vanilla releases:
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-Its generated contract is 800 cases. `-Resume` reuses only PASS rows carrying the same distribution
+Its generated contract is 845 cases. `-Resume` reuses only PASS rows carrying the same distribution
 JAR hash; the aggregate refuses incomplete, stale, short, or non-PASS child reports.
 
 Provision and execute client-main synchronization across all 47 generated Fabric releases and all
@@ -411,8 +411,8 @@ client contract through one driver:
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-`-PlanOnly` currently emits and verifies exactly 800 cases: 150 Vanilla, 235 Fabric, 80 Legacy
-Fabric, 270 Forge, and 65 NeoForge. As with the server aggregate, green lane wrappers cannot hide
+`-PlanOnly` currently emits and verifies exactly 845 cases: 150 Vanilla, 235 Fabric, 80 Legacy
+Fabric, 270 Forge, and 110 NeoForge. As with the server aggregate, green lane wrappers cannot hide
 missing or stale child rows.
 
 Run the entire generated release acceptance surface with one command and one resumable aggregate:
@@ -425,8 +425,8 @@ Run the entire generated release acceptance surface with one command and one res
 ```
 
 The client lane runs concurrently with the server work; mapped-server execution finishes before the
-server activation lane reuses those owned server roots. The aggregate verifies 1,805 concrete cases:
-205 mapped-server releases, 800 server activation cases, and 800 client activation cases.
+server activation lane reuses those owned server roots. The aggregate verifies 1,904 concrete cases:
+214 mapped-server releases, 845 server activation cases, and 845 client activation cases.
 `-PlanOnly` verifies the same counts without launching a game.
 
 For the owned Vanilla client and integrated server:

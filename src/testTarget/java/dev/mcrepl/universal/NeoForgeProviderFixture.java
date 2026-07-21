@@ -14,6 +14,13 @@ public final class NeoForgeProviderFixture {
         if (NeoForgeProvider.catalogProfiles().size() != 13) {
             throw new AssertionError("failed: exact NeoForge profile count");
         }
+        if (!"1.20.2".equals(NeoForgeProvider.catalogSummary().get("stableReleaseFrom"))) {
+            throw new AssertionError("failed: dynamic NeoForge Mojmap floor");
+        }
+        if (!NeoForgeProvider.requiresPinnedLoaderVersion("1.20.1")
+            || NeoForgeProvider.requiresPinnedLoaderVersion("26.1.2")) {
+            throw new AssertionError("failed: NeoForge Loader pin boundary");
+        }
         if (!NeoForgeProvider.matchesLoaderVersion(
                 "1.20.1", "1.20.1-47.1.106", "47.1.106")
             || NeoForgeProvider.matchesLoaderVersion(

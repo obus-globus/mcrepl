@@ -75,13 +75,21 @@ final class HookManager {
             detail = "no exact hook shape matched; tried " + planIds();
             return;
         }
-        if (matches.size() != 1) {
+        HookPlan selectedPlan = selectUniqueStrongestPlan(matchPlans(matches));
+        if (selectedPlan == null) {
             state = "unsupported";
-            detail = "ambiguous exact hook evidence; matched " + matchIds(matches);
+            detail = "ambiguous strongest exact hook evidence; matched " + matchIds(matches);
             return;
         }
 
-        Match match = matches.get(0);
+        Match match = null;
+        for (Match candidate : matches) {
+            if (candidate.plan == selectedPlan) {
+                match = candidate;
+                break;
+            }
+        }
+        if (match == null) throw new IllegalStateException("selected hook evidence disappeared");
         HookPlan plan = match.plan;
         Class<?> loadedTarget = match.target;
 
@@ -140,6 +148,29 @@ final class HookManager {
         List<String> ids = new ArrayList<String>();
         for (Match match : matches) ids.add(match.plan.id);
         return ids.toString();
+    }
+
+    private static List<HookPlan> matchPlans(List<Match> matches) {
+        List<HookPlan> result = new ArrayList<HookPlan>();
+        for (Match match : matches) result.add(match.plan);
+        return result;
+    }
+
+    static HookPlan selectUniqueStrongestPlan(List<HookPlan> matches) {
+        HookPlan selected = null;
+        int strongest = Integer.MIN_VALUE;
+        boolean tied = false;
+        for (HookPlan candidate : matches) {
+            int priority = candidate.evidencePriority();
+            if (priority > strongest) {
+                strongest = priority;
+                selected = candidate;
+                tied = false;
+            } else if (priority == strongest) {
+                tied = true;
+            }
+        }
+        return selected != null && !tied ? selected : null;
     }
 
     synchronized boolean isAvailable() {

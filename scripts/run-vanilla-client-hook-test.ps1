@@ -16,6 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'process-job.ps1')
 $baseClient = Join-Path $projectRoot ".clients\vanilla-$Version"
 $client = Join-Path $projectRoot ".clients\$Loader-$Version"
 $game = Join-Path $client 'hook-run'
@@ -25,6 +26,7 @@ $jar = if ([string]::IsNullOrWhiteSpace($McReplJar)) {
 $snippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\RawClientThreadSnippet.class'
 $usesPremain = $Activation -in @('premain-only', 'premain-plus-mod')
 $usesMod = $Activation -in @('mod-only', 'mod-then-agent', 'premain-plus-mod')
+$expectedModMode = if ($Loader -eq 'legacy-fabric') { 'fabric-mod' } else { "$Loader-mod" }
 if ($Loader -eq 'vanilla' -and $usesMod) {
     throw 'Vanilla has no mod entrypoint; use agent-only or premain-only.'
 }
@@ -109,14 +111,36 @@ function Invoke-ClientMainProbe([Diagnostics.Process] $Process) {
                 'spike.RawClientThreadSnippet')) | ConvertFrom-Json
         } catch {
             $lastFailure = $_
-            if ($_.Exception.Message -notmatch
-                'timed out after \d+ms before task \d+ started on the client main thread') {
+            $retryable = $_.Exception.Message -match
+                'timed out after \d+ms before task \d+ started on the client main thread' -or
+                $_.Exception.Message -match
+                    'task \d+ started on the client main thread but did not finish' -or
+                $_.Exception.Message -match 'timed out waiting for discovery file'
+            if (-not $retryable) {
                 throw
             }
         }
         Start-Sleep -Milliseconds 500
     }
     throw "Timed out waiting for Minecraft $Version client-main execution: $lastFailure"
+}
+
+function Wait-ForModActivation(
+    [Diagnostics.Process] $Process,
+    [string] $Stdout,
+    [string] $Stderr) {
+    $deadline = [DateTime]::UtcNow.AddMinutes(3)
+    $pattern = [regex]::Escape("active mode=$expectedModMode")
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($Process.HasExited) {
+            throw "Client exited $($Process.ExitCode) before $expectedModMode activation."
+        }
+        $text = ((Get-Content -LiteralPath $Stdout -Raw -ErrorAction SilentlyContinue) +
+            (Get-Content -LiteralPath $Stderr -Raw -ErrorAction SilentlyContinue))
+        if ($text -match $pattern) { return }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "Timed out waiting for $expectedModMode activation in Minecraft $Version."
 }
 
 $arguments = @(
@@ -193,12 +217,14 @@ if ($null -ne $loaderProfile -and [bool]$loaderProfile.gameArgumentsComplete) {
 $process = $null
 $serviceStopped = $false
 try {
-    $stdout = Join-Path $logs 'client.out.log'
-    $stderr = Join-Path $logs 'client.err.log'
+    $stdout = Join-Path $logs "client.$Activation.out.log"
+    $stderr = Join-Path $logs "client.$Activation.err.log"
     Remove-Item -LiteralPath $stdout, $stderr, (Join-Path $game 'logs\latest.log') -Force -ErrorAction SilentlyContinue
     $process = Start-Process -FilePath $Java -ArgumentList $arguments -WorkingDirectory $game `
         -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    Register-McReplFixtureProcess $process
     Wait-ForClient $process $stdout $stderr
+    if ($usesMod) { Wait-ForModActivation $process $stdout $stderr }
     if ($Activation -in @('agent-only', 'mod-then-agent')) {
         [void](Invoke-Cli @('attach', [string]$process.Id))
     }
@@ -255,7 +281,6 @@ try {
     }
     $expectedTopLoader = if ($Loader -eq 'vanilla') { 'none' }
         elseif ($Loader -eq 'legacy-fabric') { 'fabric' } else { $Loader }
-    $expectedModMode = if ($Loader -eq 'legacy-fabric') { 'fabric-mod' } else { "$Loader-mod" }
     if (-not $info.minecraft -or $info.side -ne 'client' -or
         $info.loader -ne $expectedTopLoader -or
         ([bool]$info.instrumentation -ne $expectedInstrumentation) -or
@@ -300,5 +325,12 @@ finally {
         if (-not $serviceStopped) { try { [void](Invoke-Cli @('stop', [string]$process.Id)) } catch {} }
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
         $process.WaitForExit()
+    }
+    foreach ($stream in @('out', 'err')) {
+        $specific = Join-Path $logs "client.$Activation.$stream.log"
+        $latest = Join-Path $logs "client.$stream.log"
+        if (Test-Path -LiteralPath $specific -PathType Leaf) {
+            Copy-Item -LiteralPath $specific -Destination $latest -Force -ErrorAction SilentlyContinue
+        }
     }
 }

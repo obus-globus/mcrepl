@@ -362,6 +362,16 @@ final class HookPlan {
             1));
     }
 
+    /**
+     * A namespace-specific runtime symbol is stronger evidence than a structural match against
+     * an obfuscated fallback. The latter deliberately stays available for plain Vanilla, but it
+     * must not make an SRG, intermediary, or Mojmap class ambiguous merely because an unrelated
+     * one-letter method has the same old call shape.
+     */
+    int evidencePriority() {
+        return id.contains("-vanilla-obfuscated-") ? 0 : 1;
+    }
+
     boolean matches(byte[] baseline) {
         ClassReader reader = new ClassReader(baseline);
         if (!targetInternalName.equals(reader.getClassName())) return false;

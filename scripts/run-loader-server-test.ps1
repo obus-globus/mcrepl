@@ -17,6 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'process-job.ps1')
 $server = Join-Path (Join-Path $projectRoot '.servers') $Profile
 $script:jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $gameSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\GameVisibilitySnippet.class'
@@ -131,22 +132,24 @@ if ($usesPremain) {
 $process = $null
 $serviceStopped = $false
 try {
-    $stdout = Join-Path $logs 'server.out.log'
-    $stderr = Join-Path $logs 'server.err.log'
+    $stdout = Join-Path $logs "server.$Activation.out.log"
+    $stderr = Join-Path $logs "server.$Activation.err.log"
     Remove-Item -LiteralPath $stdout, $stderr -Force -ErrorAction SilentlyContinue
     $process = Start-Process -FilePath $Java -ArgumentList $arguments -WorkingDirectory $server -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    Register-McReplFixtureProcess $process
     $before = $null
     if ($usesPremain) {
         Wait-ForActivation $process
+        Wait-ForServerReady $process $stdout
         $before = (Invoke-Cli @('info', [string]$process.Id)) | ConvertFrom-Json
         if (@($before.activationModes) -notcontains 'premain' -or -not $before.instrumentation) {
             throw "Unexpected premain state: $($before | ConvertTo-Json -Compress)"
         }
         $endpoint = $before.endpoint
-        Wait-ForServerReady $process $stdout
     }
     elseif ($Activation -eq 'mod-then-agent') {
         Wait-ForActivation $process
+        Wait-ForServerReady $process $stdout
         $before = (Invoke-Cli @('info', [string]$process.Id)) | ConvertFrom-Json
         if ($before.loader -ne $expectedLoader -or $before.side -ne 'server') {
             throw "Unexpected environment: loader=$($before.loader), side=$($before.side)"
@@ -158,6 +161,7 @@ try {
     }
     elseif ($Activation -eq 'mod-only') {
         Wait-ForActivation $process
+        Wait-ForServerReady $process $stdout
         $before = (Invoke-Cli @('info', [string]$process.Id)) | ConvertFrom-Json
         if ($before.loader -ne $expectedLoader -or $before.side -ne 'server') {
             throw "Unexpected environment: loader=$($before.loader), side=$($before.side)"
@@ -166,7 +170,6 @@ try {
             throw "Unexpected mod-only state: $($before | ConvertTo-Json -Compress)"
         }
         $endpoint = $before.endpoint
-        Wait-ForServerReady $process $stdout
     }
     else {
         Wait-ForServerReady $process $stdout
@@ -290,6 +293,13 @@ finally {
         }
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
         $process.WaitForExit()
+    }
+    foreach ($stream in @('out', 'err')) {
+        $specific = Join-Path $logs "server.$Activation.$stream.log"
+        $latest = Join-Path $logs "server.$stream.log"
+        if (Test-Path -LiteralPath $specific -PathType Leaf) {
+            Copy-Item -LiteralPath $specific -Destination $latest -Force -ErrorAction SilentlyContinue
+        }
     }
     Remove-Item -LiteralPath $installedJar -Force -ErrorAction SilentlyContinue
 }

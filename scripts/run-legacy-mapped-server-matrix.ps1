@@ -32,7 +32,7 @@ if ($Resume -and (Test-Path -LiteralPath $output -PathType Leaf)) {
     $previous = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
     if ([string]$previous.jarSha256 -eq $jarSha256) {
         foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
-            $resumePass[[string]$result.profile] = $result
+            $resumePass["$($result.profile)|$($result.loaderVersion)"] = $result
         }
     }
 }
@@ -41,7 +41,7 @@ $provisionErrors = @{}
 if (-not $SkipSetup) {
     foreach ($target in $targets) {
         $profile = "legacy-fabric-$($target.minecraftVersion)"
-        if ($resumePass.ContainsKey($profile)) { continue }
+        if ($resumePass.ContainsKey("$profile|$($target.loaderVersion)")) { continue }
         try {
             & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') `
                 -Profile $profile -Java8 $Java8
@@ -71,8 +71,9 @@ function Write-MatrixReport([bool] $Complete) {
 foreach ($target in $targets) {
     $version = [string]$target.minecraftVersion
     $profileName = "legacy-fabric-$version"
-    if ($resumePass.ContainsKey($profileName)) {
-        $results += $resumePass[$profileName]
+    $resumeKey = "$profileName|$($target.loaderVersion)"
+    if ($resumePass.ContainsKey($resumeKey)) {
+        $results += $resumePass[$resumeKey]
         Write-Host "RESUME PASS: $profileName"
         Write-MatrixReport $false
         continue
@@ -97,6 +98,7 @@ foreach ($target in $targets) {
     $results += [pscustomobject][ordered]@{
         profile = $profileName
         minecraftVersion = $version
+        loaderVersion = [string]$target.loaderVersion
         status = $status
         durationSeconds = [Math]::Round(([DateTime]::UtcNow - $started).TotalSeconds, 1)
         error = $errorText

@@ -150,6 +150,9 @@ val verifyUniversalJar by tasks.registering {
             check(zip.getEntry("META-INF/neoforge.mods.toml") != null) {
                 "NeoForge mod metadata is missing"
             }
+            check(zip.getEntry("pack.mcmeta") != null) {
+                "Forge resource-pack metadata is missing"
+            }
             check(zip.getEntry("dev/mcrepl/universal/loader/NeoForgeEntrypoint.class") != null) {
                 "NeoForge javafml entrypoint is missing"
             }

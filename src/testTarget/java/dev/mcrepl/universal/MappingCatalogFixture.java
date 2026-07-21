@@ -38,6 +38,8 @@ public final class MappingCatalogFixture {
             check(neoForgeDynamic.size() == 1, "NeoForge dynamic provider filter");
             check("neoforge-mojmap".equals(neoForgeDynamic.get(0).get("provider")),
                 "NeoForge provider");
+            check("1.20.2".equals(neoForgeDynamic.get(0).get("stableReleaseFrom")),
+                "NeoForge dynamic Mojmap floor");
             Map<String, Object> legacyNeoForge = MappingCatalog.status(
                 "1.20.1", "neoforge", cache, true, false);
             List<Map<String, Object>> legacyNeoForgeProfiles =

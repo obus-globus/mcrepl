@@ -53,6 +53,19 @@ function Write-Aggregate([bool] $Complete) {
 }
 
 function Assert-ChildContract([string] $Name, [int] $Expected) {
+    $activations = if ($Name -eq 'vanilla') {
+        @('agent-only', 'premain-only')
+    } else {
+        @('agent-only', 'premain-only', 'mod-only', 'mod-then-agent', 'premain-plus-mod')
+    }
+    $expectedKeys = @($targetMatrix.combinations | Where-Object loader -eq $Name |
+        ForEach-Object {
+            $target = $_
+            $activations | ForEach-Object {
+                "$Name|$($target.minecraftVersion)|$([string]$target.loaderVersion)|$_"
+            }
+        })
+
     if ($PlanOnly) {
         if ($Name -eq 'vanilla') { return $Expected }
         $path = Join-Path $projectRoot "build\reports\${Name}-client-release-plan.json"
@@ -62,6 +75,15 @@ function Assert-ChildContract([string] $Name, [int] $Expected) {
         $document = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
         if ([int]$document.caseCount -ne $Expected) {
             throw "$Name client plan contains $($document.caseCount) cases; expected $Expected."
+        }
+        $planCases = @($document.cases)
+        $observedKeys = @($planCases | ForEach-Object {
+            "$Name|$($_.minecraftVersion)|$([string]$_.loaderVersion)|$($_.activation)"
+        })
+        $duplicateKeys = @($observedKeys | Group-Object | Where-Object Count -ne 1)
+        $differences = @(Compare-Object -ReferenceObject $expectedKeys -DifferenceObject $observedKeys)
+        if ($duplicateKeys.Count -ne 0 -or $differences.Count -ne 0) {
+            throw "$Name client plan does not match the exact generated release contract."
         }
         return [int]$document.caseCount
     }
@@ -81,7 +103,35 @@ function Assert-ChildContract([string] $Name, [int] $Expected) {
     }
     $failed = @($childResults | Where-Object status -ne 'PASS')
     if ($failed.Count -ne 0) { throw "$Name client matrix contains $($failed.Count) non-PASS result(s)." }
+
+    $observedKeys = @($childResults | ForEach-Object {
+        "$Name|$($_.minecraftVersion)|$([string]$_.loaderVersion)|$($_.activation)"
+    })
+    $duplicateKeys = @($observedKeys | Group-Object | Where-Object Count -ne 1)
+    $differences = @(Compare-Object -ReferenceObject $expectedKeys -DifferenceObject $observedKeys)
+    if ($duplicateKeys.Count -ne 0 -or $differences.Count -ne 0) {
+        $duplicates = @($duplicateKeys | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '
+        $differenceText = @($differences | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join ', '
+        throw "$Name client matrix does not match the exact generated release contract; duplicates=[$duplicates], differences=[$differenceText]."
+    }
     return $childResults.Count
+}
+
+function Read-ChildObservedCount([string] $Name) {
+    if ($PlanOnly) {
+        if ($Name -eq 'vanilla') { return [int]$expectedCaseCounts[$Name] }
+        $plan = Join-Path $projectRoot "build\reports\${Name}-client-release-plan.json"
+        if (-not (Test-Path -LiteralPath $plan -PathType Leaf)) { return 0 }
+        try { return @((Get-Content -LiteralPath $plan -Raw | ConvertFrom-Json).cases).Count }
+        catch { return 0 }
+    }
+    $path = Join-Path $projectRoot "build\test-results\${Name}-client-release-matrix.json"
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 0 }
+    try {
+        $document = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        if ([string]$document.jarSha256 -ne $jarSha256) { return 0 }
+        return @($document.results).Count
+    } catch { return 0 }
 }
 
 foreach ($name in $Loader) {
@@ -127,6 +177,7 @@ foreach ($name in $Loader) {
         $observedCaseCount = Assert-ChildContract $name ([int]$expectedCaseCounts[$name])
     } catch {
         $errorText = $_.Exception.Message
+        $observedCaseCount = Read-ChildObservedCount $name
         Write-Error -ErrorAction Continue "$name client matrix failed: $errorText"
     }
     $results += [pscustomobject][ordered]@{

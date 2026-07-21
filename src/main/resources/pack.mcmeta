@@ -1,0 +1,6 @@
+{
+  "pack": {
+    "description": "mcREPL runtime resources",
+    "pack_format": 5
+  }
+}

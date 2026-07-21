@@ -66,7 +66,7 @@ $cases = foreach ($target in $targets) {
 $allCases = @($cases)
 $requestedCaseKeys = @{}
 foreach ($case in $allCases) {
-    $requestedCaseKeys["$($case.profile)|$($case.activation)"] = $true
+    $requestedCaseKeys["$($case.profile)|$($case.loaderVersion)|$($case.activation)"] = $true
 }
 
 if ($PlanOnly) {
@@ -97,7 +97,8 @@ if ($RetryFailures -or $Resume) {
         if ($RetryFailures -or [string]$priorDocument.jarSha256 -eq $jarSha256) {
             $reusePrior = $true
             $prior = @($priorDocument.results | Where-Object {
-                $requestedCaseKeys.ContainsKey("$($_.profile)|$($_.activation)")
+                $requestedCaseKeys.ContainsKey(
+                    "$($_.profile)|$($_.loaderVersion)|$($_.activation)")
             })
         } else {
             Write-Host 'RESUME: prior loader rows belong to another JAR; running every requested case.'
@@ -107,16 +108,16 @@ if ($RetryFailures -or $Resume) {
 if ($reusePrior) {
     $selectedKeys = if ($RetryFailures) {
         @($prior | Where-Object status -eq 'FAIL' |
-            ForEach-Object { "$($_.profile)|$($_.activation)" })
+            ForEach-Object { "$($_.profile)|$($_.loaderVersion)|$($_.activation)" })
     } else {
         $passedKeys = @($prior | Where-Object status -eq 'PASS' |
-            ForEach-Object { "$($_.profile)|$($_.activation)" })
+            ForEach-Object { "$($_.profile)|$($_.loaderVersion)|$($_.activation)" })
         @($cases | Where-Object {
-            $passedKeys -notcontains "$($_.profile)|$($_.activation)"
-        } | ForEach-Object { "$($_.profile)|$($_.activation)" })
+            $passedKeys -notcontains "$($_.profile)|$($_.loaderVersion)|$($_.activation)"
+        } | ForEach-Object { "$($_.profile)|$($_.loaderVersion)|$($_.activation)" })
     }
     $cases = @($cases | Where-Object {
-        $selectedKeys -contains "$($_.profile)|$($_.activation)"
+        $selectedKeys -contains "$($_.profile)|$($_.loaderVersion)|$($_.activation)"
     })
     if ($cases.Count -eq 0) {
         Write-Host 'PASS: prior loader release matrix already satisfies the requested cases'
@@ -129,9 +130,11 @@ $provisionErrors = @{}
 
 function Merge-PriorResults([object[]] $Current) {
     if (-not $reusePrior) { return @($Current) }
-    $keys = @($Current | ForEach-Object { "$($_.profile)|$($_.activation)" })
+    $keys = @($Current | ForEach-Object {
+        "$($_.profile)|$($_.loaderVersion)|$($_.activation)"
+    })
     return @($prior | Where-Object {
-        $keys -notcontains "$($_.profile)|$($_.activation)"
+        $keys -notcontains "$($_.profile)|$($_.loaderVersion)|$($_.activation)"
     }) + @($Current)
 }
 

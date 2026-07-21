@@ -112,7 +112,7 @@ if ($Resume -and (Test-Path -LiteralPath $output -PathType Leaf)) {
     $previous = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
     if ([string]$previous.jarSha256 -eq $jarSha256) {
         foreach ($result in @($previous.results | Where-Object status -eq 'PASS')) {
-            $resumePass[[string]$result.profile] = $result
+            $resumePass["$($result.profile)|$($result.loaderVersion)"] = $result
         }
     }
 }
@@ -121,7 +121,7 @@ $provisionErrors = @{}
 if (-not $SkipSetup) {
     foreach ($target in $selected) {
         $profileName = "forge-$($target.minecraftVersion)"
-        if ($resumePass.ContainsKey($profileName)) { continue }
+        if ($resumePass.ContainsKey("$profileName|$($target.loaderVersion)")) { continue }
         try {
             & (Join-Path $PSScriptRoot 'setup-loader-servers.ps1') -Profile $profileName `
                 -Java8 $resolvedJava8 -Java17 $resolvedJava17 `
@@ -160,8 +160,9 @@ foreach ($target in $selected) {
     $mappingProfile = $profilesByTarget["$version|$($target.loaderVersion)"]
     $snippet = Resolve-MappedSnippet $mappingProfile
     $profileName = "forge-$version"
-    if ($resumePass.ContainsKey($profileName)) {
-        $results += $resumePass[$profileName]
+    $resumeKey = "$profileName|$($target.loaderVersion)"
+    if ($resumePass.ContainsKey($resumeKey)) {
+        $results += $resumePass[$resumeKey]
         Write-Host "RESUME PASS: $profileName"
         Write-MatrixReport $false
         continue

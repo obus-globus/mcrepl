@@ -69,7 +69,30 @@ function Assert-ChildContract([string] $Name, [int] $Expected) {
     if ($failed.Count -ne 0) {
         throw "$Name mapped server matrix contains $($failed.Count) non-PASS result(s)."
     }
+
+    $expectedKeys = @($targetMatrix.combinations | Where-Object loader -eq $Name |
+        ForEach-Object { "$Name|$($_.minecraftVersion)|$([string]$_.loaderVersion)" })
+    $observedKeys = @($childResults | ForEach-Object {
+        "$Name|$($_.minecraftVersion)|$([string]$_.loaderVersion)"
+    })
+    $duplicateKeys = @($observedKeys | Group-Object | Where-Object Count -ne 1)
+    $differences = @(Compare-Object -ReferenceObject $expectedKeys -DifferenceObject $observedKeys)
+    if ($duplicateKeys.Count -ne 0 -or $differences.Count -ne 0) {
+        $duplicates = @($duplicateKeys | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '
+        $differenceText = @($differences | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join ', '
+        throw "$Name mapped server matrix does not match the exact generated release contract; duplicates=[$duplicates], differences=[$differenceText]."
+    }
     return $childResults.Count
+}
+
+function Read-ChildObservedCount([string] $Name) {
+    $path = Join-Path $projectRoot "build\test-results\${Name}-mapped-server-matrix.json"
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 0 }
+    try {
+        $document = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        if ([string]$document.jarSha256 -ne $jarSha256) { return 0 }
+        return @($document.results).Count
+    } catch { return 0 }
 }
 
 foreach ($name in $Loader) {
@@ -106,6 +129,7 @@ foreach ($name in $Loader) {
         $observedCaseCount = Assert-ChildContract $name ([int]$expectedCaseCounts[$name])
     } catch {
         $errorText = $_.Exception.Message
+        $observedCaseCount = Read-ChildObservedCount $name
         Write-Error -ErrorAction Continue "$name mapped matrix failed: $errorText"
     }
     $results += [pscustomobject][ordered]@{
