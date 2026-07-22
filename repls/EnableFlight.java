@@ -11,11 +11,9 @@ import net.minecraft.client.Minecraft;
     versions = "[1.7.10,26.2]",
     loaders = "*",
     sides = "client",
-    defaultMapping = "mcp")
+    defaultMapping = "feather")
 // Official names exist for every catalogued loader target from 1.14.4 onward.
 @SourceMapping(value = "mojmap", versions = "[1.14.4,26.2]")
-// Feather is portable across Vanilla and every loader available in this old release era.
-@SourceMapping(value = "feather", versions = "[1.8.1,1.14.3]")
 public final class EnableFlight {
     private EnableFlight() {}
 
@@ -26,15 +24,7 @@ public final class EnableFlight {
         return "Client flight enabled until the next server ability sync";
     }
 
-    @Ver(versions = "[1.7.10,1.8]")
-    private static boolean enableFlight$mcpEarly() {
-        Minecraft minecraft = Minecraft.getMinecraft();
-        if (minecraft.thePlayer == null) return false;
-        minecraft.thePlayer.capabilities.allowFlying = true;
-        return true;
-    }
-
-    @Ver(versions = "[1.8.1,1.14.3]")
+    @Ver(versions = "[1.7.10,1.14.3]")
     private static boolean enableFlight$featherClassic() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) return false;

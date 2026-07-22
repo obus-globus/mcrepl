@@ -23,7 +23,7 @@ public final class MappingCatalogFixture {
             List<Map<String, Object>> profiles = (List<Map<String, Object>>) all.get("profiles");
             List<Map<String, Object>> dynamic =
                 (List<Map<String, Object>>) all.get("dynamicProviders");
-            check(profiles.size() == 181, "static profile count");
+            check(profiles.size() == 183, "static profile count");
             check(dynamic.size() == 2, "dynamic provider count");
             check("1.14.4".equals(dynamic.get(0).get("stableReleaseFrom")),
                 "Vanilla Mojmap release floor");

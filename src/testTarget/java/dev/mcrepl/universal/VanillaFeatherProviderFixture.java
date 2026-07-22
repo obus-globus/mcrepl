@@ -50,7 +50,7 @@ public final class VanillaFeatherProviderFixture {
                 offline.report.get("intermediaryJarSha256")), version + " offline Calamus JAR");
             count++;
         }
-        check(count == 30, "complete Vanilla Feather profile count");
+        check(count == 32, "complete Vanilla Feather profile count");
         verifyArtifactIdentity(cache);
 
         rejects(cache, target("1.9.1", "dedicated-server",
@@ -58,8 +58,8 @@ public final class VanillaFeatherProviderFixture {
             "1.9.3", "target reports 1.9.1", "neighboring requested version");
         rejects(cache, target("1.8.1", "dedicated-server", "forge-srg:1.8.1"),
             null, "expected runtime namespace", "wrong runtime namespace");
-        rejects(cache, target("1.8", "dedicated-server",
-                "mojang-obf:1.8:dedicated-server"),
+        rejects(cache, target("1.7.9", "dedicated-server",
+                "mojang-obf:1.7.9:dedicated-server"),
             null, "no exact profile", "unsupported Feather version");
         System.out.println("Vanilla Feather exact profiles passed: " + count);
     }

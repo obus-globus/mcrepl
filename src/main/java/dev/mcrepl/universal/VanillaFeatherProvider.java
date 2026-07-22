@@ -217,6 +217,12 @@ final class VanillaFeatherProvider {
 
     private static Map<String, Profile> profiles() {
         Map<String, Profile> profiles = new LinkedHashMap<String, Profile>();
+        add(profiles, "1.7.10",
+            "cac86511af679f2f6530e5f37b1e86fae4754dc05fdbf4b859a640037d5ef5e7",
+            "b2b1c4cb9b93aa4315bc3f953b0bfac1ee8d710af2879d5e66d0c94bbc758331");
+        add(profiles, "1.8",
+            "d016365c937ab1620e9d42aaa6404302110d18417e03f1636986e1b37b01db43",
+            "b26332c83e3172ab467ea3d4f996dc7cb23a81243a5a8cd8ff5b2e24e56cb55c");
         add(profiles, "1.8.1",
             "d89e75f7d4833533d47e6ba573082ceb5e3b368f290caf24ad68a032511dab69",
             "3ee68a0daabfc114b8455a9666d3535d12d127eaaeb309f39e1a80d48ca2ae68");
