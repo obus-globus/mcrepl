@@ -37,10 +37,10 @@ public final class InjectorUiDiscoveryFixture {
         List<TargetCandidates.Candidate> filtered = TargetCandidates.filtered(candidates, false);
         check(filtered.equals(Arrays.asList(active, likely)), "filtered UI/CLI candidates");
         check(TargetCandidates.filtered(candidates, true).size() == 3, "show-all candidates");
-        check("400".equals(TargetCandidates.resolveWildcard(Arrays.asList(active))),
-            "single wildcard candidate");
-        rejectsWildcard(Collections.<TargetCandidates.Candidate>emptyList(), "matched no", "no candidate");
-        rejectsWildcard(filtered, "ambiguous", "multiple candidates");
+        check("400".equals(TargetCandidates.resolveAutomatic(Arrays.asList(active))),
+            "single automatic candidate");
+        rejectsAutomatic(Collections.<TargetCandidates.Candidate>emptyList(), "matched no", "no candidate");
+        rejectsAutomatic(filtered, "ambiguous", "multiple candidates");
 
         Map<String, String> commands = new LinkedHashMap<String, String>();
         commands.put("64720", "C:\\Java\\bin\\javaw.exe");
@@ -69,13 +69,13 @@ public final class InjectorUiDiscoveryFixture {
         return new TargetCandidates.Candidate(pid, "java fixture", likely, active);
     }
 
-    private static void rejectsWildcard(
+    private static void rejectsAutomatic(
         List<TargetCandidates.Candidate> candidates,
         String expected,
         String label) {
         boolean rejected = false;
         try {
-            TargetCandidates.resolveWildcard(candidates);
+            TargetCandidates.resolveAutomatic(candidates);
         } catch (IllegalArgumentException failure) {
             rejected = failure.getMessage().contains(expected);
         }

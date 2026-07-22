@@ -318,11 +318,11 @@ public final class Main {
         } else if ("inspect".equals(command)) {
             simpleUsage("inspect", "Print this JAR's path, version, entry points, and Java runtime.");
         } else if ("attach".equals(command)) {
-            simpleUsage("attach <pid|*>", "Attach this JAR to a running JVM and start or upgrade mcREPL.");
+            simpleUsage("attach <pid|+>", "Attach this JAR to a running JVM and start or upgrade mcREPL.");
         } else if ("info".equals(command)) {
-            simpleUsage("info <pid|*>", "Print authenticated target, loader, hook, and endpoint state as JSON.");
+            simpleUsage("info <pid|+>", "Print authenticated target, loader, hook, and endpoint state as JSON.");
         } else if ("stop".equals(command)) {
-            simpleUsage("stop <pid|*>", "Stop mcREPL and verify restoration of installed hooks.");
+            simpleUsage("stop <pid|+>", "Stop mcREPL and verify restoration of installed hooks.");
         } else {
             return false;
         }
@@ -340,12 +340,12 @@ public final class Main {
             : ("exec-server".equals(command) ? "on the server main thread"
                 : "on the client main thread");
         System.out.println("Usage: java -jar mcrepl.jar " + command
-            + " <pid|*> <class-or-archive> <binary-name> [method]");
+            + " <pid|+> <class-or-archive> <binary-name> [method]");
         System.out.println();
         System.out.println("Execute a compiled submission " + mode + ".");
         System.out.println();
         System.out.println("Arguments:");
-        System.out.println("  <pid|*>             Process id, or * when exactly one Minecraft candidate exists.");
+        System.out.println("  <pid|+>             Process id, or + when exactly one Minecraft candidate exists.");
         System.out.println("  <class-or-archive>  A .class file or mcREPL submission archive.");
         System.out.println("  <binary-name>       Fully qualified entry class, for example demo.Example.");
         System.out.println("  [method]            Entry method name; default: run.");
@@ -371,8 +371,8 @@ public final class Main {
         System.out.println("  ui                 Open the graphical injector.");
         System.out.println("  candidates         List likely running Minecraft JVMs; pass --all for every JVM.");
         System.out.println("  inspect            Inspect this universal JAR.");
-        System.out.println("  attach <pid|*>     Attach or upgrade mcREPL in a running JVM.");
-        System.out.println("  info <pid|*>       Print target and service information.");
+        System.out.println("  attach <pid|+>     Attach or upgrade mcREPL in a running JVM.");
+        System.out.println("  info <pid|+>       Print target and service information.");
         System.out.println("  exec ...           Execute compiled bytecode asynchronously.");
         System.out.println("  exec-server ...    Execute compiled bytecode on the server main thread.");
         System.out.println("  exec-client ...    Execute compiled bytecode on the client main thread.");
@@ -381,7 +381,7 @@ public final class Main {
         System.out.println("  check ...          Check universal Java source against every declared stable target.");
         System.out.println("  build ...          Build universal Java source into a precompiled .mcrepl bundle.");
         System.out.println("  mappings status    Inspect available mapping providers.");
-        System.out.println("  stop <pid|*>       Stop mcREPL and restore installed hooks.");
+        System.out.println("  stop <pid|+>       Stop mcREPL and restore installed hooks.");
         System.out.println();
         System.out.println("Run 'java -jar mcrepl.jar help <command>' or '<command> --help' for details.");
     }

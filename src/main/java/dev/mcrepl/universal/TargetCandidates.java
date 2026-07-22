@@ -16,8 +16,7 @@ final class TargetCandidates {
         System.out.println("List running JVMs that are likely Minecraft targets or already run mcREPL.");
         System.out.println("Pass --all to include other running JVMs, matching the UI's Show all JVMs view.");
         System.out.println();
-        System.out.println("A PID argument of '*' selects the target only when exactly one filtered candidate exists.");
-        System.out.println("Quote the asterisk in shells that expand wildcards.");
+        System.out.println("A PID argument of '+' selects the target only when exactly one filtered candidate exists.");
     }
 
     static void run(String[] arguments) {
@@ -30,15 +29,15 @@ final class TargetCandidates {
     }
 
     static String resolvePid(String supplied) {
-        if (!"*".equals(supplied)) return supplied;
-        return resolveWildcard(filtered(list(), false));
+        if (!"+".equals(supplied)) return supplied;
+        return resolveAutomatic(filtered(list(), false));
     }
 
-    static String resolveWildcard(List<Candidate> candidates) {
+    static String resolveAutomatic(List<Candidate> candidates) {
         if (candidates.size() == 1) return candidates.get(0).pid;
         if (candidates.isEmpty()) {
             throw new IllegalArgumentException(
-                "PID * matched no Minecraft JVM candidates; run 'candidates' or pass an explicit PID");
+                "PID + matched no Minecraft JVM candidates; run 'candidates' or pass an explicit PID");
         }
         StringBuilder pids = new StringBuilder();
         for (Candidate candidate : candidates) {
@@ -46,7 +45,7 @@ final class TargetCandidates {
             pids.append(candidate.pid);
         }
         throw new IllegalArgumentException(
-            "PID * is ambiguous across " + candidates.size() + " Minecraft JVM candidates: " + pids
+            "PID + is ambiguous across " + candidates.size() + " Minecraft JVM candidates: " + pids
                 + "; run 'candidates' or pass an explicit PID");
     }
 

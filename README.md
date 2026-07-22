@@ -59,8 +59,8 @@ java -jar mcrepl.jar exec-server --help
 `candidates` is the CLI form of the graphical injector's filtered process view: it lists JVMs
 classified as likely Minecraft plus processes where mcREPL is already active. `candidates --all`
 matches the UI's **Show all JVMs** view. Every command whose first argument is a PID also accepts
-`*`; it resolves only when the filtered view contains exactly one candidate and otherwise fails with
-an explicit zero-match or ambiguity error. Quote `*` in shells that expand wildcards.
+`+`; it resolves only when the filtered view contains exactly one candidate and otherwise fails with
+an explicit zero-match or ambiguity error.
 
 [`repls/EnableFlight.java`](repls/EnableFlight.java) is a complete client-side universal REPL. It
 uses typed Minecraft calls and exact mapping/API branches across every catalogued Vanilla, Fabric,
