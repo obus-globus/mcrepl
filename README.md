@@ -53,6 +53,19 @@ java -jar mcrepl.jar help run
 java -jar mcrepl.jar exec-server --help
 ```
 
+[`repls/EnableFlight.java`](repls/EnableFlight.java) is a complete client-side universal REPL. It
+uses typed Minecraft calls and exact mapping/API branches across every catalogued Vanilla, Fabric,
+Legacy Fabric, Forge, and NeoForge client target from 1.7.10 through 26.2:
+
+```text
+java -jar mcrepl.jar check repls/EnableFlight.java
+java -jar mcrepl.jar build repls/EnableFlight.java
+java -jar mcrepl.jar run <pid> repls/EnableFlight.mcrepl --mode=client-main
+```
+
+It changes only the local allow-flight ability and sends no packet. The server remains authoritative
+and a later abilities sync can clear the change.
+
 Every command supports command-specific help through `help <command>` or `<command> --help` (`-h`
 also works). `help mappings status` documents the mapping catalog filters.
 
@@ -94,7 +107,9 @@ are not yet automatic compile dependencies. There is no fabricated Yarn profile 
 friendly default remains Mojmap. Every one of the 16 Legacy Fabric combinations in
 the generated release inventory, from 1.7.10 through 1.13.2, has an exact checksum-pinned Legacy
 Yarn/Intermediary profile. The provider generates named compile JARs from each authenticated target
-Intermediary artifact and remaps submissions directly back to Intermediary.
+Intermediary artifact and remaps submissions directly back to Intermediary. Launchless universal
+builds derive the same compile input from the authenticated official distribution through the exact
+official-to-Intermediary edge, so they do not require a running Legacy Fabric instance.
 
 Every one of the 54 Forge combinations in the generated target inventory has an exact profile for
 its selected Loader build. The 15 historical releases through 1.14.3 compile MCP source and cover

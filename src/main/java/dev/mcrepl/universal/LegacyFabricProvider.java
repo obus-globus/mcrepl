@@ -3,6 +3,7 @@ package dev.mcrepl.universal;
 import java.io.File;
 import java.io.IOException;
 import java.net.URL;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -101,7 +102,7 @@ final class LegacyFabricProvider {
             ArtifactCache.MAX_METADATA_BYTES,
             offline,
             refresh);
-        NameMappings intermediaryMappings = NameMappings.parseTinyV1(
+        final NameMappings intermediaryMappings = NameMappings.parseTinyV1(
             MappingArtifacts.readTiny(intermediaryArtifact.file, "Legacy Fabric Intermediary"));
         if (intermediaryMappings.classCount() == 0 || intermediaryMappings.methodCount() == 0) {
             throw new IOException("Legacy Fabric Intermediary mappings are empty for " + version);
@@ -125,15 +126,19 @@ final class LegacyFabricProvider {
             throw new IOException("Legacy Yarn mappings are empty for " + version);
         }
 
-        final File targetGameJar = MappingArtifacts.materializedGameArtifact(
+        final File targetIntermediaryGameJar = MappingArtifacts.materializedGameArtifact(
             target, "Legacy Fabric");
-        if (targetGameJar == null) {
-            throw new IllegalArgumentException(
-                "Legacy Fabric target exposes no materialized game artifact; cannot build an exact compile JAR");
-        }
-        final String targetGameSha256 = ArtifactCache.sha256(targetGameJar);
+        final MojangProvider.Distribution official = targetIntermediaryGameJar == null
+            ? MojangProvider.resolveDistribution(version, side, cache, offline, refresh)
+            : null;
+        final File compileInput = targetIntermediaryGameJar == null
+            ? official.gameJar : targetIntermediaryGameJar;
+        final String compileInputKind = targetIntermediaryGameJar == null
+            ? "generated-official-to-intermediary" : "authenticated-target-intermediary";
+        final String compileInputSha256 = ArtifactCache.sha256(compileInput);
         String preparedKey = ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
-            + targetGameSha256 + '\n' + intermediaryArtifact.sha256 + '\n' + yarnArtifact.sha256;
+            + compileInputKind + '\n' + compileInputSha256 + '\n'
+            + intermediaryArtifact.sha256 + '\n' + yarnArtifact.sha256;
         final File yarnGameJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
             @Override
             public void build(File output) throws Exception {
@@ -141,15 +146,36 @@ final class LegacyFabricProvider {
                     System.err.println("[mcrepl] generating Legacy Yarn " + side
                         + " compile JAR for " + version + " using " + profile.yarnVersion);
                 }
-                MojangProvider.remapJar(
-                    targetGameJar,
-                    output,
-                    yarnMappings.namedToObfuscated(ClassHierarchy.fromJar(targetGameJar)));
+                if (targetIntermediaryGameJar != null) {
+                    MojangProvider.remapJar(
+                        targetIntermediaryGameJar,
+                        output,
+                        yarnMappings.namedToObfuscated(
+                            ClassHierarchy.fromJar(targetIntermediaryGameJar)));
+                } else {
+                    File intermediaryJar = File.createTempFile(
+                        "mcrepl-legacy-intermediary-", ".jar", output.getParentFile());
+                    try {
+                        MojangProvider.remapJar(
+                            official.gameJar,
+                            intermediaryJar,
+                            intermediaryMappings.namedToObfuscated(
+                                ClassHierarchy.fromJar(official.gameJar)));
+                        MojangProvider.remapJar(
+                            intermediaryJar,
+                            output,
+                            yarnMappings.namedToObfuscated(
+                                ClassHierarchy.fromJar(intermediaryJar)));
+                    } finally {
+                        Files.deleteIfExists(intermediaryJar.toPath());
+                    }
+                }
             }
         });
 
         List<File> compileClasspath = new ArrayList<File>();
         compileClasspath.add(yarnGameJar);
+        if (official != null) compileClasspath.addAll(official.libraries);
         List<MappedSourceProvider.Stage> stages = new ArrayList<MappedSourceProvider.Stage>();
         stages.add(new MappedSourceProvider.Stage(
             "legacy-yarn-to-intermediary", yarnGameJar, yarnMappings.inverted()));
@@ -165,6 +191,12 @@ final class LegacyFabricProvider {
         report.put("identityProof", "authoritative-legacy-fabric-metadata-and-runtime-namespace");
         report.put("mappingPipeline", "legacy-yarn->intermediary");
         report.put("mappingVersion", profile.yarnVersion);
+        if (official != null) {
+            report.put("manifestSha256", official.manifest.sha256);
+            report.put("versionMetadataSha256", official.versionMetadata.sha256);
+            report.put("distributionArtifactSha256", official.distribution.sha256);
+            report.put("gameJarSha256", ArtifactCache.sha256(official.gameJar));
+        }
         report.put("intermediaryArtifactSha256", intermediaryArtifact.sha256);
         report.put("intermediaryClasses", Integer.valueOf(intermediaryMappings.classCount()));
         report.put("intermediaryFields", Integer.valueOf(intermediaryMappings.fieldCount()));
@@ -173,8 +205,8 @@ final class LegacyFabricProvider {
         report.put("yarnClasses", Integer.valueOf(yarnMappings.classCount()));
         report.put("yarnFields", Integer.valueOf(yarnMappings.fieldCount()));
         report.put("yarnMethods", Integer.valueOf(yarnMappings.methodCount()));
-        report.put("yarnCompileInput", "authenticated-target-intermediary");
-        report.put("yarnCompileInputSha256", targetGameSha256);
+        report.put("yarnCompileInput", compileInputKind);
+        report.put("yarnCompileInputSha256", compileInputSha256);
         report.put("compileJar", yarnGameJar.getCanonicalPath());
         report.put("compileJarSha256", ArtifactCache.sha256(yarnGameJar));
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
