@@ -10,10 +10,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -141,23 +138,10 @@ final class InjectorUi {
     private void refreshCandidates() {
         if (busy) return;
         setBusy(true, "Scanning running JVMs…");
-        new SwingWorker<List<Candidate>, Void>() {
+        new SwingWorker<List<TargetCandidates.Candidate>, Void>() {
             @Override
-            protected List<Candidate> doInBackground() {
-                List<Candidate> found = new ArrayList<Candidate>();
-                String self = ProcessIds.current();
-                for (JvmDiscovery.Jvm descriptor : JvmDiscovery.list()) {
-                    if (self.equals(descriptor.pid)) continue;
-                    String displayName = descriptor.command;
-                    boolean active = hasLiveDiscovery(descriptor.pid);
-                    found.add(new Candidate(
-                        descriptor.pid,
-                        displayName == null || displayName.trim().isEmpty() ? "(command unavailable)" : displayName,
-                        isLikelyMinecraftCommand(displayName),
-                        active));
-                }
-                Collections.sort(found, Candidate.ORDER);
-                return found;
+            protected List<TargetCandidates.Candidate> doInBackground() {
+                return TargetCandidates.list();
             }
 
             @Override
@@ -280,83 +264,21 @@ final class InjectorUi {
         JOptionPane.showMessageDialog(frame, String.valueOf(real), title, JOptionPane.ERROR_MESSAGE);
     }
 
-    private static boolean hasLiveDiscovery(String pid) {
-        if (!Discovery.exists(pid)) return false;
-        try {
-            return pid.equals(Discovery.read(pid).getProperty("pid"));
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    static boolean isLikelyMinecraftCommand(String command) {
-        if (command == null) return false;
-        String value = command.toLowerCase(Locale.ROOT);
-        return value.contains("minecraft")
-            || value.contains("org.prismlauncher.entrypoint")
-            || value.contains("org.multimc.entrypoint")
-            || value.contains("fabric-server-launch")
-            || value.contains("knotclient")
-            || value.contains("knotserver")
-            || value.contains("forge")
-            || value.contains("fmlloader")
-            || value.contains("modlauncher")
-            || value.contains("bootstraplauncher")
-            || value.contains("launchwrapper")
-            || value.matches(".*(^|[\\/ ])server\\.jar($| ).*");
-    }
-
-    private static final class Candidate {
-        static final Comparator<Candidate> ORDER = new Comparator<Candidate>() {
-            @Override
-            public int compare(Candidate left, Candidate right) {
-                int rank = Integer.compare(right.rank(), left.rank());
-                if (rank != 0) return rank;
-                try {
-                    return Long.compare(Long.parseLong(left.pid), Long.parseLong(right.pid));
-                } catch (NumberFormatException ignored) {
-                    return left.pid.compareTo(right.pid);
-                }
-            }
-        };
-
-        final String pid;
-        final String command;
-        final boolean likelyMinecraft;
-        final boolean active;
-
-        Candidate(String pid, String command, boolean likelyMinecraft, boolean active) {
-            this.pid = pid;
-            this.command = command;
-            this.likelyMinecraft = likelyMinecraft;
-            this.active = active;
-        }
-
-        int rank() {
-            return active ? 2 : likelyMinecraft ? 1 : 0;
-        }
-
-        String detection() {
-            if (active) return "mcREPL active";
-            return likelyMinecraft ? "Minecraft likely" : "Other JVM";
-        }
-    }
-
     @SuppressWarnings("serial")
     private static final class CandidateTableModel extends AbstractTableModel {
-        private final List<Candidate> all = new ArrayList<Candidate>();
-        private final List<Candidate> visible = new ArrayList<Candidate>();
+        private final List<TargetCandidates.Candidate> all =
+            new ArrayList<TargetCandidates.Candidate>();
+        private final List<TargetCandidates.Candidate> visible =
+            new ArrayList<TargetCandidates.Candidate>();
 
-        void setAll(List<Candidate> candidates) {
+        void setAll(List<TargetCandidates.Candidate> candidates) {
             all.clear();
             all.addAll(candidates);
         }
 
         void applyFilter(boolean showAll) {
             visible.clear();
-            for (Candidate candidate : all) {
-                if (showAll || candidate.likelyMinecraft || candidate.active) visible.add(candidate);
-            }
+            visible.addAll(TargetCandidates.filtered(all, showAll));
             fireTableDataChanged();
         }
 
@@ -365,11 +287,7 @@ final class InjectorUi {
         }
 
         int likelyCount() {
-            int result = 0;
-            for (Candidate candidate : all) {
-                if (candidate.likelyMinecraft || candidate.active) result++;
-            }
-            return result;
+            return TargetCandidates.filtered(all, false).size();
         }
 
         String pidAt(int row) {
@@ -402,7 +320,7 @@ final class InjectorUi {
 
         @Override
         public Object getValueAt(int row, int column) {
-            Candidate candidate = visible.get(row);
+            TargetCandidates.Candidate candidate = visible.get(row);
             if (column == 0) return candidate.pid;
             if (column == 1) return candidate.detection();
             return candidate.command;

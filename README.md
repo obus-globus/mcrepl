@@ -23,7 +23,10 @@ Minecraft processes—including Prism Launcher and MultiMC launches—and loads 
 dynamic attach. Explicit commands remain available:
 
 ```text
+java -jar mcrepl.jar candidates
+java -jar mcrepl.jar candidates --all
 java -jar mcrepl.jar attach <pid>
+java -jar mcrepl.jar attach '*'
 java -jar mcrepl.jar info <pid>
 java -jar mcrepl.jar exec <pid> <class-file> <binary-name> [method]
 java -jar mcrepl.jar exec-client <pid> <class-file> <binary-name> [method]
@@ -52,6 +55,12 @@ java -jar mcrepl.jar mappings status --minecraft=1.12.2 --loader=vanilla
 java -jar mcrepl.jar help run
 java -jar mcrepl.jar exec-server --help
 ```
+
+`candidates` is the CLI form of the graphical injector's filtered process view: it lists JVMs
+classified as likely Minecraft plus processes where mcREPL is already active. `candidates --all`
+matches the UI's **Show all JVMs** view. Every command whose first argument is a PID also accepts
+`*`; it resolves only when the filtered view contains exactly one candidate and otherwise fails with
+an explicit zero-match or ambiguity error. Quote `*` in shells that expand wildcards.
 
 [`repls/EnableFlight.java`](repls/EnableFlight.java) is a complete client-side universal REPL. It
 uses typed Minecraft calls and exact mapping/API branches across every catalogued Vanilla, Fabric,

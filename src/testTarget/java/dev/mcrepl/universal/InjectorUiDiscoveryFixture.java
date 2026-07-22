@@ -1,5 +1,10 @@
 package dev.mcrepl.universal;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
 /** Focused non-GUI regression for JVM command classification. */
 public final class InjectorUiDiscoveryFixture {
     private InjectorUiDiscoveryFixture() {}
@@ -15,13 +20,54 @@ public final class InjectorUiDiscoveryFixture {
         expect(false, "org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.3.1");
         expect(false, "com.intellij.idea.Main");
         expect(false, null);
-        System.out.println("PASS: injector UI JVM classification fixture");
+
+        TargetCandidates.Candidate other = candidate("300", false, false);
+        TargetCandidates.Candidate likely = candidate("200", true, false);
+        TargetCandidates.Candidate active = candidate("400", false, true);
+        List<TargetCandidates.Candidate> candidates =
+            new ArrayList<TargetCandidates.Candidate>(Arrays.asList(other, likely, active));
+        Collections.sort(candidates, TargetCandidates.Candidate.ORDER);
+        check(candidates.get(0) == active, "active candidate sorts first");
+        check(candidates.get(1) == likely, "likely candidate sorts before other JVM");
+
+        List<TargetCandidates.Candidate> filtered = TargetCandidates.filtered(candidates, false);
+        check(filtered.equals(Arrays.asList(active, likely)), "filtered UI/CLI candidates");
+        check(TargetCandidates.filtered(candidates, true).size() == 3, "show-all candidates");
+        check("400".equals(TargetCandidates.resolveWildcard(Arrays.asList(active))),
+            "single wildcard candidate");
+        rejectsWildcard(Collections.<TargetCandidates.Candidate>emptyList(), "matched no", "no candidate");
+        rejectsWildcard(filtered, "ambiguous", "multiple candidates");
+        System.out.println("PASS: shared UI/CLI JVM candidate discovery fixture");
     }
 
     private static void expect(boolean expected, String command) {
-        boolean actual = InjectorUi.isLikelyMinecraftCommand(command);
+        boolean actual = TargetCandidates.isLikelyMinecraftCommand(command);
         if (actual != expected) {
             throw new AssertionError("classification=" + actual + " expected=" + expected + " command=" + command);
         }
+    }
+
+    private static TargetCandidates.Candidate candidate(
+        String pid,
+        boolean likely,
+        boolean active) {
+        return new TargetCandidates.Candidate(pid, "java fixture", likely, active);
+    }
+
+    private static void rejectsWildcard(
+        List<TargetCandidates.Candidate> candidates,
+        String expected,
+        String label) {
+        boolean rejected = false;
+        try {
+            TargetCandidates.resolveWildcard(candidates);
+        } catch (IllegalArgumentException failure) {
+            rejected = failure.getMessage().contains(expected);
+        }
+        check(rejected, label);
+    }
+
+    private static void check(boolean condition, String label) {
+        if (!condition) throw new AssertionError("failed: " + label);
     }
 }

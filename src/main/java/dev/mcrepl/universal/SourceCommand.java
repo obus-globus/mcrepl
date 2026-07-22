@@ -23,12 +23,13 @@ final class SourceCommand {
 
     static void usage(boolean execute) {
         System.out.println("Usage: java -jar mcrepl.jar " + (execute ? "run" : "prepare")
-            + " <pid> <" + (execute ? "source.java|bundle.mcrepl" : "source.java") + ">"
+            + " <pid|*> <" + (execute ? "source.java|bundle.mcrepl" : "source.java") + ">"
             + (execute ? " [options]" : " --out=<classes.jar> [options]"));
         System.out.println();
         System.out.println(execute
             ? "Compile/remap Java source, or select and execute a precompiled universal bundle."
             : "Compile and optionally remap Java source into an mcREPL submission archive.");
+        System.out.println("Use '*' as the PID only when exactly one filtered Minecraft candidate exists.");
         System.out.println();
         System.out.println("Options:");
         if (execute) {
@@ -253,7 +254,7 @@ final class SourceCommand {
         static Options parse(String[] arguments, boolean execute) throws IOException {
             if (arguments.length < 2) {
                 throw new IllegalArgumentException(
-                    (execute ? "run" : "prepare") + " requires <pid> <source.java>");
+                    (execute ? "run" : "prepare") + " requires <pid|*> <source.java>");
             }
             Options result = new Options();
             result.pid = arguments[0];

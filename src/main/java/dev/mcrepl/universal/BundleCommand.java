@@ -9,7 +9,7 @@ final class BundleCommand {
     private BundleCommand() {}
 
     static void run(String[] arguments) throws Exception {
-        if (arguments.length < 2) throw new IllegalArgumentException("run bundle requires <pid> <file.mcrepl>");
+        if (arguments.length < 2) throw new IllegalArgumentException("run bundle requires <pid|*> <file.mcrepl>");
         String pid = arguments[0];
         File bundleFile = new File(arguments[1]);
         if (!bundleFile.isFile() || !bundleFile.getName().endsWith(".mcrepl")) {

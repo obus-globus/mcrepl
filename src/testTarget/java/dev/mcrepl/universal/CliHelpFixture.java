@@ -11,6 +11,12 @@ public final class CliHelpFixture {
         String global = capture("--help");
         check(global.contains("help <command>"), "global command-help discovery");
         check(global.contains("mappings status"), "global mappings command");
+        check(global.contains("candidates"), "global candidate command");
+
+        String candidates = capture("candidates", "--help");
+        check(candidates.equals(capture("help", "candidates")), "candidate help aliases");
+        check(candidates.contains("candidates [--all]"), "candidate show-all option");
+        check(candidates.contains("PID argument of '*'"), "candidate wildcard contract");
 
         String run = capture("run", "--help");
         check(run.equals(capture("help", "run")), "run help aliases");
@@ -37,6 +43,7 @@ public final class CliHelpFixture {
         check(exec.equals(capture("exec-server", "--help")), "exec help aliases");
         check(exec.contains("[method]"), "positional method");
         check(exec.contains("default: run"), "method default");
+        check(exec.contains("<pid|*>"), "wildcard PID syntax");
         check(exec.contains("non-static method requires an accessible no-argument constructor"),
             "instance method contract");
 
