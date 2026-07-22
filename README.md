@@ -95,7 +95,7 @@ Its `dev.mcrepl.api.mixin` annotations intentionally implement a small post-clas
 not arbitrary Sponge Mixin compatibility. Initial hooks are static `void` handlers targeting an
 exact concrete instance `void` method at `HEAD` or `TAIL`. Handlers remain in the submitted child
 class loader; transformed game classes call them through the bootstrap bridge. See
-[`POST_LOAD_MIXIN_SPEC.md`](POST_LOAD_MIXIN_SPEC.md).
+[`POST_LOAD_MIXIN_SPEC.md`](specs/POST_LOAD_MIXIN_SPEC.md).
 
 Every command supports command-specific help through `help <command>` or `<command> --help` (`-h`
 also works). `help mappings status` documents the mapping catalog filters.
@@ -169,7 +169,7 @@ that version across all available loaders for a fast boundary loop. `build` perf
 deterministic, source-free `.mcrepl` bundle; its default output is beside the `.java` file. The
 built-in catalog currently contains 214 version/loader combinations and treats client and dedicated
 server separately, for 428 possible compile targets. The canonical `.java` remains the maintained
-artifact. See `UNIVERSAL_REPL_SPEC.md` for the source and bundle contract.
+artifact. See [`UNIVERSAL_REPL_SPEC.md`](specs/UNIVERSAL_REPL_SPEC.md) for the source and bundle contract.
 
 For a quick authoring check using the small closed-range test REPL:
 
@@ -196,7 +196,7 @@ or `-Dmcrepl.cache=<directory>`. `--offline` forbids downloads and `--refresh` r
 references. Minecraft artifacts, mappings, and generated named JARs are cached locally and are not
 distributed inside mcREPL. Source compilation requires a JDK or `--javac=<path>`; attachment and
 raw-class execution remain JRE-capable. See the reviewed
-[`MAPPED_SOURCE_CLI_SPEC.md`](MAPPED_SOURCE_CLI_SPEC.md) and current
+[`MAPPED_SOURCE_CLI_SPEC.md`](specs/MAPPED_SOURCE_CLI_SPEC.md) and current
 [`MAPPED_SOURCE_CLI_RESULTS.md`](MAPPED_SOURCE_CLI_RESULTS.md).
 
 The injector does not require a JDK. It first uses the JDK Attach API reflectively when available,
@@ -546,4 +546,4 @@ For the owned Vanilla client and integrated server:
 ```
 
 See [`GATE_D_RESULTS.md`](GATE_D_RESULTS.md) for current synchronization evidence and
-[`UNIVERSAL_MCREPL_SPEC.md`](UNIVERSAL_MCREPL_SPEC.md) for architecture and scope.
+[`UNIVERSAL_MCREPL_SPEC.md`](specs/UNIVERSAL_MCREPL_SPEC.md) for architecture and scope.
