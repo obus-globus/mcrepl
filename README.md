@@ -148,6 +148,16 @@ built-in catalog currently contains 214 version/loader combinations and treats c
 server separately, for 428 possible compile targets. The canonical `.java` remains the maintained
 artifact. See `UNIVERSAL_REPL_SPEC.md` for the source and bundle contract.
 
+For a quick authoring check using the small closed-range test REPL:
+
+```powershell
+.\scripts\verify-universal-command.ps1 `
+  -Jar .\build\libs\mcrepl.jar -Cache C:\path\to\mcrepl-cache
+```
+
+Pass `-Online` to populate missing mapping inputs. The source and output paths are also overridable;
+the defaults exercise `UniversalSmokeRepl` without starting Minecraft.
+
 NeoForge has its own javafml entrypoint and metadata, runtime/side/version detection, and mod-only
 tick adapters for the original 1.20.2-1.20.4 event layout and the current split server/client tick
 events. The stable release catalog records all 22 available NeoForge/Minecraft combinations. Thirteen
@@ -279,6 +289,11 @@ Cross-check pinned mapping profiles against the authoritative loader target inve
 ```powershell
 .\scripts\verify-mapping-target-coverage.ps1 -Java C:\path\to\current-jdk
 ```
+
+The `resolve-fabric-mapping-profiles.ps1`, `resolve-forge-mapping-profiles.ps1`,
+`resolve-neoforge-mapping-profiles.ps1`, and `resolve-vanilla-mcp-mapping-profiles.ps1` scripts are
+maintainer tools for refreshing and checksumming authoritative mapping-profile inventories. They
+write reports under `build/` and are not part of normal CLI or game execution.
 
 Vanilla, Fabric, Legacy Fabric, Forge, and NeoForge are all required complete by default. Vanilla's
 32 pinned old-release profiles and metadata-driven Mojmap policy are reported separately so dynamic
@@ -497,6 +512,5 @@ For the owned Vanilla client and integrated server:
 .\scripts\run-vanilla-client-test.ps1 -Activation premain-only
 ```
 
-See [`GATE_D_RESULTS.md`](GATE_D_RESULTS.md) for current synchronization evidence,
-[`SPIKE_RESULTS.md`](SPIKE_RESULTS.md) for the historical feasibility matrix, and
+See [`GATE_D_RESULTS.md`](GATE_D_RESULTS.md) for current synchronization evidence and
 [`UNIVERSAL_MCREPL_SPEC.md`](UNIVERSAL_MCREPL_SPEC.md) for architecture and scope.
