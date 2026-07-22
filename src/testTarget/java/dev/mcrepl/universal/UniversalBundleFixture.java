@@ -28,8 +28,12 @@ public final class UniversalBundleFixture {
         check(first.length > 12
                 && first[0] == 'M' && first[1] == 'C' && first[2] == 'R'
                 && first[3] == 'E' && first[4] == 'P' && first[5] == 'L'
-                && first[6] == 2 && first[7] == '\n',
-            "bundle uses the version 2 compressed envelope");
+                && first[6] == 3 && first[7] == '\n',
+            "bundle uses the version 3 XZ envelope");
+        check(first.length > 18
+                && (first[12] & 0xff) == 0xfd && first[13] == '7' && first[14] == 'z'
+                && first[15] == 'X' && first[16] == 'Z' && first[17] == 0,
+            "bundle payload has XZ stream magic");
         check(!new String(first, StandardCharsets.ISO_8859_1).contains("class UniversalFixture"),
             "bundle does not contain source");
 
@@ -80,6 +84,15 @@ public final class UniversalBundleFixture {
             @Override
             public void run() throws Exception {
                 UniversalBundle.select(legacyMagic, target(
+                    "1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
+            }
+        }, "magic");
+        final byte[] versionTwo = first.clone();
+        versionTwo[6] = 2;
+        expectFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.select(versionTwo, target(
                     "1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
             }
         }, "magic");

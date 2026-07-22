@@ -20,13 +20,15 @@ namespace and class loader directly.
 java -jar build\libs\mcrepl.jar
 ```
 
-The build emits the same logical artifact in two ZIP encodings:
+The build emits two purpose-specific artifacts:
 
 - `build/libs/mcrepl.jar` uses normal per-entry DEFLATE for direct CLI, mod, and agent use.
-- `build/libs/mcrepl-stored.jar` keeps every ZIP entry uncompressed so an executable wrapper can
-  compress the complete JAR as one stream and inflate it directly to a valid agent JAR.
+- `build/libs/mcrepl-stored.jar` is conservatively R8-tree-shaken and keeps every surviving ZIP
+  entry uncompressed so an executable wrapper can compress the complete JAR as one stream and
+  inflate it directly to a valid agent JAR. It is neither optimized nor name-obfuscated.
 
-Assembly verifies that both JARs contain byte-identical entries and differ only in ZIP compression.
+Assembly verifies the wrapper JAR's retained entrypoints and resources, known dead-library removal,
+Java 8 bytecode, all-`STORED` encoding, manifest launch, and CLI startup on Java 8.
 
 Running without arguments opens the graphical injector. It lists live JVMs, prioritizes likely
 Minecraft processes—including Prism Launcher and MultiMC launches—and loads the same JAR through
@@ -173,8 +175,9 @@ are explicitly reported as unpatched, so Forge-added Minecraft members are not y
 Universal source uses `@ReplTarget`, optional repeatable `@SourceMapping`, and member-level `@Ver`
 annotations from `dev.mcrepl.api`. `check` source-specializes, compiles, and dry-remaps every selected
 stable catalog target without launching Minecraft; `--minecraft=<exact-version>` narrows `check` to
-that version across all available loaders for a fast boundary loop. `build` performs the same proof and writes a
-deterministic, source-free `.mcrepl` bundle; its default output is beside the `.java` file. The
+that version across all available loaders for a fast boundary loop. `build` performs the same proof
+and writes a deterministic, source-free, whole-stream XZ/LZMA2 `.mcrepl` bundle; its default output
+is beside the `.java` file. The
 built-in catalog currently contains 214 version/loader combinations and treats client and dedicated
 server separately, for 428 possible compile targets. The canonical `.java` remains the maintained
 artifact. See [`UNIVERSAL_REPL_SPEC.md`](specs/UNIVERSAL_REPL_SPEC.md) for the source and bundle contract.

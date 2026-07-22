@@ -3,6 +3,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import org.gradle.api.tasks.bundling.ZipEntryCompression
+import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
     java
@@ -15,6 +16,9 @@ version = "0.2.0"
 repositories {
     mavenCentral()
     maven("https://maven.fabricmc.net/")
+    maven("https://storage.googleapis.com/r8-releases/raw") {
+        content { includeModule("com.android.tools", "r8") }
+    }
 }
 
 dependencyLocking {
@@ -26,6 +30,10 @@ val hookBridge by sourceSets.creating
 val universalFrontend by sourceSets.creating
 val testTarget by sourceSets.creating
 val testSnippet by sourceSets.creating
+val r8 by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
 
 sourceSets.main {
     compileClasspath += loaderStubs.output + universalFrontend.output
@@ -36,6 +44,7 @@ dependencies {
     implementation("org.ow2.asm:asm-commons:9.9.1")
     implementation("org.tukaani:xz:1.9")
     compileOnly("net.fabricmc:sponge-mixin:0.16.3+mixin.0.8.7")
+    r8("com.android.tools:r8:8.9.27")
 }
 
 sourceSets.named("testTarget") {
@@ -142,16 +151,69 @@ val universalJar by tasks.registering(Jar::class) {
     entryCompression = ZipEntryCompression.DEFLATED
 }
 
+val shrunkUniversalJar = layout.buildDirectory.file("r8/mcrepl-wrapper-shrunk.jar")
+val r8JavaLauncher = javaToolchains.launcherFor {
+    languageVersion.set(JavaLanguageVersion.of(17))
+}
+val shrinkUniversalJar by tasks.registering(JavaExec::class) {
+    dependsOn(universalJar)
+    group = "build"
+    description = "Conservatively tree-shakes the universal JAR for executable-wrapper embedding."
+    classpath = r8
+    mainClass.set("com.android.tools.r8.R8")
+    javaLauncher.set(r8JavaLauncher)
+    inputs.file(universalJar.flatMap { it.archiveFile })
+    inputs.file(layout.projectDirectory.file("gradle/mcrepl-wrapper-r8.pro"))
+    outputs.file(shrunkUniversalJar)
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(
+            "--release",
+            "--classfile",
+            "--no-desugaring",
+            "--lib", r8JavaLauncher.get().metadata.installationPath.asFile.absolutePath,
+            "--pg-conf", layout.projectDirectory.file("gradle/mcrepl-wrapper-r8.pro").asFile.absolutePath,
+            "--output", shrunkUniversalJar.get().asFile.absolutePath,
+            universalJar.get().archiveFile.get().asFile.absolutePath
+        )
+    })
+    doFirst {
+        val output = shrunkUniversalJar.get().asFile
+        output.parentFile.mkdirs()
+        output.delete()
+    }
+}
+
 val universalStoredJar by tasks.registering(Jar::class) {
-    configureUniversalArtifact(this)
+    dependsOn(shrinkUniversalJar)
+    manifest.from(tasks.jar.get().manifest)
+    from(shrunkUniversalJar.map { zipTree(it) }) {
+        exclude("META-INF/MANIFEST.MF")
+    }
     archiveFileName.set("mcrepl-stored.jar")
     entryCompression = ZipEntryCompression.STORED
 }
 
-val verifyUniversalJar by tasks.registering {
-    dependsOn(universalJar, universalStoredJar)
+val java8Launcher = javaToolchains.launcherFor {
+    languageVersion.set(JavaLanguageVersion.of(8))
+}
+val verifyStoredJarCli by tasks.registering(Exec::class) {
+    dependsOn(universalStoredJar)
     group = "verification"
-    description = "Checks both universal JAR encodings, Java 8 bytecode, and excluded loader stubs."
+    description = "Runs the tree-shaken stored wrapper artifact through its manifest on Java 8."
+    doFirst {
+        commandLine(
+            java8Launcher.get().executablePath.asFile.absolutePath,
+            "-jar",
+            universalStoredJar.get().archiveFile.get().asFile.absolutePath,
+            "--help"
+        )
+    }
+}
+
+val verifyUniversalJar by tasks.registering {
+    dependsOn(universalJar, universalStoredJar, verifyStoredJarCli)
+    group = "verification"
+    description = "Checks the full JAR and tree-shaken stored wrapper JAR, Java 8 bytecode, and loader stubs."
 
     doLast {
         val jarFile = universalJar.get().archiveFile.get().asFile
@@ -184,6 +246,12 @@ val verifyUniversalJar by tasks.registering {
             }
             check(zip.getEntry("dev/mcrepl/universal/internal/xz/LZMAInputStream.class") != null) {
                 "relocated XZ decoder is missing"
+            }
+            check(zip.getEntry("dev/mcrepl/universal/internal/xz/SingleXZInputStream.class") != null) {
+                "relocated canonical bundle XZ decoder is missing"
+            }
+            check(zip.getEntry("dev/mcrepl/universal/internal/xz/XZOutputStream.class") != null) {
+                "relocated canonical bundle XZ encoder is missing"
             }
             check(zip.getEntry("META-INF/neoforge.mods.toml") != null) {
                 "NeoForge mod metadata is missing"
@@ -243,6 +311,11 @@ val verifyUniversalJar by tasks.registering {
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
+                if (!entry.isDirectory) {
+                    check(entry.method == ZipEntry.DEFLATED) {
+                        "${entry.name} is not DEFLATED in ${jarFile.name}"
+                    }
+                }
                 if (!entry.name.endsWith(".class")) continue
                 zip.getInputStream(entry).use { input ->
                     val header = ByteArray(8)
@@ -260,25 +333,74 @@ val verifyUniversalJar by tasks.registering {
             ZipFile(storedJarFile).use { stored ->
                 val normalEntries = zip.entries().asSequence().associateBy { it.name }
                 val storedEntries = stored.entries().asSequence().associateBy { it.name }
-                check(normalEntries.keys == storedEntries.keys) {
-                    "compressed and stored universal JAR entry sets differ"
+                check(storedEntries.keys.all { normalEntries.containsKey(it) }) {
+                    "tree-shaken stored JAR introduced unexpected entries"
                 }
-                normalEntries.forEach { (name, normalEntry) ->
-                    val storedEntry = storedEntries.getValue(name)
+                val normalClasses = normalEntries.keys.count { it.endsWith(".class") }
+                val storedClasses = storedEntries.keys.count { it.endsWith(".class") }
+                check(storedClasses < normalClasses) {
+                    "R8 did not remove any classes: full=$normalClasses stored=$storedClasses"
+                }
+                val normalResources = normalEntries
+                    .filter { (name, entry) -> !entry.isDirectory && !name.endsWith(".class") }.keys
+                val storedResources = storedEntries
+                    .filter { (name, entry) -> !entry.isDirectory && !name.endsWith(".class") }.keys
+                check(normalResources == storedResources) {
+                    "R8 changed the non-class resource set"
+                }
+                val removedClasses = normalEntries.keys
+                    .filter { it.endsWith(".class") && !storedEntries.containsKey(it) }
+                check(removedClasses.all {
+                    it.startsWith("dev/mcrepl/universal/internal/asm/")
+                        || it.startsWith("dev/mcrepl/universal/internal/xz/")
+                }) {
+                    "R8 removed a non-library class: " + removedClasses.filterNot {
+                        it.startsWith("dev/mcrepl/universal/internal/asm/")
+                            || it.startsWith("dev/mcrepl/universal/internal/xz/")
+                    }
+                }
+                check(stored.getEntry("dev/mcrepl/universal/Main.class") != null) {
+                    "tree-shaken stored JAR lost the CLI entrypoint"
+                }
+                check(stored.getEntry("dev/mcrepl/universal/Bootstrap.class") != null) {
+                    "tree-shaken stored JAR lost the agent entrypoint"
+                }
+                check(stored.getEntry("dev/mcrepl/universal/loader/ForgeEntrypoint.class") != null) {
+                    "tree-shaken stored JAR lost a loader entrypoint"
+                }
+                check(stored.getEntry("dev/mcrepl/universal/internal/xz/XZOutputStream.class") != null) {
+                    "tree-shaken stored JAR lost the canonical bundle encoder"
+                }
+                check(stored.getEntry("dev/mcrepl/universal/internal/asm/tree/ClassNode.class") == null) {
+                    "known-unused ASM tree API survived R8 shrinking"
+                }
+                storedEntries.forEach { (name, storedEntry) ->
                     check(storedEntry.method == ZipEntry.STORED) {
                         "$name is not STORED in ${storedJarFile.name}"
                     }
-                    if (!normalEntry.isDirectory) {
-                        check(normalEntry.method == ZipEntry.DEFLATED) {
-                            "$name is not DEFLATED in ${jarFile.name}"
+                    val normalEntry = normalEntries.getValue(name)
+                    if (!name.endsWith(".class")) {
+                        val normalBytes = zip.getInputStream(normalEntry).use { it.readBytes() }
+                        val storedBytes = stored.getInputStream(storedEntry).use { it.readBytes() }
+                        check(normalBytes.contentEquals(storedBytes)) {
+                            "R8 changed non-class resource $name"
                         }
                     }
-                    val normalBytes = zip.getInputStream(normalEntry).use { it.readBytes() }
-                    val storedBytes = stored.getInputStream(storedEntry).use { it.readBytes() }
-                    check(normalBytes.contentEquals(storedBytes)) {
-                        "compressed and stored universal JAR contents differ for $name"
+                    if (name.endsWith(".class")) {
+                        stored.getInputStream(storedEntry).use { input ->
+                            val header = input.readNBytes(8)
+                            check(header.size == 8) { "short tree-shaken class header: $name" }
+                            val major = ((header[6].toInt() and 0xff) shl 8) or (header[7].toInt() and 0xff)
+                            check(major <= 52) {
+                                "$name has class major $major; tree-shaken JAR must be Java 8 (52)"
+                            }
+                        }
                     }
                 }
+                logger.lifecycle(
+                    "Wrapper R8 shrink: classes $normalClasses -> $storedClasses; " +
+                        "stored bytes=${storedJarFile.length()}"
+                )
             }
         }
     }

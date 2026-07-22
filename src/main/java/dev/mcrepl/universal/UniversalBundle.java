@@ -15,13 +15,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
-import java.util.zip.DataFormatException;
-import java.util.zip.Deflater;
-import java.util.zip.DeflaterOutputStream;
-import java.util.zip.Inflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
+import org.tukaani.xz.LZMA2Options;
+import org.tukaani.xz.SingleXZInputStream;
+import org.tukaani.xz.XZ;
+import org.tukaani.xz.XZOutputStream;
 
 /** Deterministic, source-free universal REPL bundle and JRE-safe target selector. */
 final class UniversalBundle {
@@ -32,9 +32,11 @@ final class UniversalBundle {
     static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
     static final int MAX_VARIANTS = 4096;
     static final int MAX_TOTAL_ENTRIES = 65536;
+    private static final int MAX_XZ_DICTIONARY_BYTES = 16 * 1024 * 1024;
+    private static final int MAX_XZ_DECODER_MEMORY_KIB = 32 * 1024;
     private static final byte[] MAGIC = new byte[] {
         (byte) 'M', (byte) 'C', (byte) 'R', (byte) 'E',
-        (byte) 'P', (byte) 'L', (byte) 2, (byte) '\n'
+        (byte) 'P', (byte) 'L', (byte) 3, (byte) '\n'
     };
     private static final int HEADER_BYTES = MAGIC.length + 4;
 
@@ -226,13 +228,15 @@ final class UniversalBundle {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         bytes.write(MAGIC);
         writeInt(bytes, expanded.length);
-        Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION);
+        LZMA2Options options = new LZMA2Options(7);
+        options.setDictSize(xzDictionarySize(expanded.length));
+        options.setNiceLen(LZMA2Options.NICE_LEN_MAX);
+        XZOutputStream compressed = new XZOutputStream(bytes, options, XZ.CHECK_CRC32);
         try {
-            DeflaterOutputStream compressed = new DeflaterOutputStream(bytes, deflater, 8192);
             compressed.write(expanded);
             compressed.finish();
         } finally {
-            deflater.end();
+            compressed.close();
         }
         byte[] result = bytes.toByteArray();
         if (result.length > MAX_BUNDLE_BYTES) {
@@ -242,7 +246,7 @@ final class UniversalBundle {
     }
 
     private static byte[] expand(byte[] bundle) {
-        if (bundle.length < HEADER_BYTES + 2) {
+        if (bundle.length < HEADER_BYTES + 12) {
             throw new IllegalArgumentException("bundle compression envelope is truncated");
         }
         for (int index = 0; index < MAGIC.length; index++) {
@@ -257,46 +261,43 @@ final class UniversalBundle {
         }
 
         byte[] expanded = new byte[expected];
-        Inflater inflater = new Inflater();
+        ByteArrayInputStream source = new ByteArrayInputStream(
+            bundle, HEADER_BYTES, bundle.length - HEADER_BYTES);
         try {
-            inflater.setInput(bundle, HEADER_BYTES, bundle.length - HEADER_BYTES);
-            int offset = 0;
-            while (!inflater.finished() && offset < expanded.length) {
-                int read = inflater.inflate(expanded, offset, expanded.length - offset);
-                if (read == 0) requireInflaterProgress(inflater);
-                offset += read;
-            }
-            if (!inflater.finished()) {
-                byte[] overflow = new byte[1];
-                int read = inflater.inflate(overflow);
-                if (read != 0) {
+            SingleXZInputStream compressed = new SingleXZInputStream(
+                source, MAX_XZ_DECODER_MEMORY_KIB);
+            try {
+                int offset = 0;
+                while (offset < expanded.length) {
+                    int read = compressed.read(expanded, offset, expanded.length - offset);
+                    if (read < 0) break;
+                    offset += read;
+                }
+                if (offset != expanded.length) {
+                    throw new IllegalArgumentException(
+                        "expanded bundle size is " + offset + ", expected " + expanded.length);
+                }
+                if (compressed.read() >= 0) {
                     throw new IllegalArgumentException("expanded bundle exceeds its declared size");
                 }
-                if (!inflater.finished()) requireInflaterProgress(inflater);
+            } finally {
+                compressed.close();
             }
-            if (offset != expanded.length) {
-                throw new IllegalArgumentException(
-                    "expanded bundle size is " + offset + ", expected " + expanded.length);
-            }
-            if (inflater.getRemaining() != 0) {
-                throw new IllegalArgumentException("bundle has trailing compressed data");
-            }
-            return expanded;
-        } catch (DataFormatException failure) {
-            throw new IllegalArgumentException("bundle DEFLATE stream is invalid", failure);
-        } finally {
-            inflater.end();
+        } catch (IOException failure) {
+            throw new IllegalArgumentException("bundle XZ stream is invalid", failure);
         }
+        if (source.available() != 0) {
+            throw new IllegalArgumentException("bundle has trailing compressed data");
+        }
+        return expanded;
     }
 
-    private static void requireInflaterProgress(Inflater inflater) {
-        if (inflater.needsDictionary()) {
-            throw new IllegalArgumentException("bundle DEFLATE stream requires a dictionary");
+    private static int xzDictionarySize(int expandedBytes) {
+        int dictionary = LZMA2Options.DICT_SIZE_MIN;
+        while (dictionary < expandedBytes && dictionary < MAX_XZ_DICTIONARY_BYTES) {
+            dictionary <<= 1;
         }
-        if (inflater.needsInput()) {
-            throw new IllegalArgumentException("bundle DEFLATE stream is truncated");
-        }
-        throw new IllegalArgumentException("bundle DEFLATE stream made no progress");
+        return dictionary;
     }
 
     private static void writeInt(ByteArrayOutputStream output, int value) {
