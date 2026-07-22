@@ -168,6 +168,21 @@ public final class NameMappingsFixture {
         check("c".equals(tsrg2.inverted().namedToObfuscated(null).mapMethodName(
             "net/minecraft/Example", "m_1_", "(Lnet/minecraft/Example;)I")),
             "TSRG2 inverse descriptor");
+
+        NameMappings diamondMappings = NameMappings.parseTinyV1(
+            "v1\tofficial\tintermediary\n"
+                + "CLASS\tleft\tleft\n"
+                + "CLASS\tright\tright\n"
+                + "CLASS\tdiamond\tdiamond\n"
+                + "METHOD\tleft\t()V\te\tleftName\n"
+                + "METHOD\tright\t()V\te\trightName\n");
+        ClassHierarchy diamondHierarchy = new ClassHierarchy();
+        diamondHierarchy.add(interfaceType("left"));
+        diamondHierarchy.add(interfaceType("right"));
+        diamondHierarchy.add(diamond());
+        check("e".equals(diamondMappings.namedToObfuscated(diamondHierarchy)
+                .mapMethodName("diamond", "e", "()V")),
+            "ambiguous inherited interface mappings preserve the declaration name");
         System.out.println("name mappings fixture passed");
     }
 
@@ -231,6 +246,27 @@ public final class NameMappingsFixture {
         touch.visitInsn(Opcodes.RETURN);
         touch.visitMaxs(2, 1);
         touch.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static byte[] interfaceType(String name) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8,
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_INTERFACE,
+            name, null, "java/lang/Object", null);
+        writer.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "e", "()V", null, null).visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static byte[] diamond() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "diamond", null,
+            "java/lang/Object", new String[] {"left", "right"});
+        writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "e", "()V", null, null)
+            .visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }

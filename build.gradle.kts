@@ -370,6 +370,13 @@ tasks.register<JavaExec>("verifyMappingCatalog") {
     mainClass.set("dev.mcrepl.universal.MappingCatalogFixture")
 }
 
+tasks.register<JavaExec>("verifyMappingGraph") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.MappingGraphFixture")
+}
+
 tasks.register<JavaExec>("verifyCliHelp") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -476,7 +483,8 @@ tasks.register("prepareMcRepl") {
         tasks.named("verifyAttachedTargetSnapshot"),
         tasks.named("verifyTargetIdentity"), tasks.named("verifyRuntimeDetector"),
         tasks.named("verifyNameMappings"),
-        tasks.named("verifyMappingCatalog"), tasks.named("verifyCliHelp"),
+        tasks.named("verifyMappingCatalog"), tasks.named("verifyMappingGraph"),
+        tasks.named("verifyCliHelp"),
         tasks.named("verifyArtifactCache"), tasks.named("verifyLegacyFabricProvider"),
         tasks.named("verifyNeoForgeProvider"))
     group = "verification"

@@ -85,6 +85,15 @@ Later exact Vanilla filters resolve only official manifest/version
 metadata, report client/server availability and live-certification state, and do not download the
 game JAR. It accepts `--cache`, `--offline`, and `--refresh`.
 
+Cross-loader mappings are composed as a directed, weighted graph rather than a table of
+source/loader pairs. Version-qualified source providers independently register edges such as
+Feather→Calamus→official, MCP→SRG→official, and Yarn→Intermediary→official; runtime providers
+independently register official→Vanilla/Fabric/Legacy Fabric/Forge edges. A deterministic
+shortest-path search selects by total cost, edge count, and stable edge ID before any artifact is
+downloaded. Only the selected edges are then materialized, with exact side, target identity, and
+artifact provenance validation. `mappings status` reports both the resulting pipeline and its edge
+IDs, while verbose compilation reports `graphPath`, `graphCost`, and compact per-edge providers.
+
 `runtime` source uses the target's native namespace. Attached compilation automatically references
 path-backed target game/mod classpath entries and records their paths and hashes as a reusable
 target snapshot; `--classpath=<paths>` adds explicit dependencies. Non-addressable virtual/nested

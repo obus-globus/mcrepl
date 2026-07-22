@@ -46,7 +46,7 @@ public final class NeoForgeProviderFixture {
         rejectsDirect(cache, target("forge", "1.21.4", "authoritative", "mojmap"),
             "requires a NeoForge target", "wrong loader");
         rejects(cache, target("neoforge", "1.21.4", "authoritative", "mojmap"),
-            "yarn", null, "use --source-namespace=mojmap", "wrong namespace");
+            "yarn", null, "no mapping graph route from yarn", "wrong namespace");
         rejects(cache, target("neoforge", "1.21.4", "hook-profile", "mojmap"),
             "mojmap", null, "authoritative target Minecraft version", "weak identity");
         rejects(cache, target("neoforge", "1.21.4", "authoritative", "forge-official-srg:1.21.4"),

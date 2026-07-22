@@ -16,6 +16,13 @@ final class FabricProvider {
 
     private FabricProvider() {}
 
+    static boolean supportsPortableYarn(String version) {
+        Profile profile = PROFILES.get(version);
+        return profile != null
+            && profile.intermediarySha256 != null
+            && profile.yarnVersion != null;
+    }
+
     static List<Map<String, Object>> catalogProfiles() {
         List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
         for (Map.Entry<String, Profile> entry : PROFILES.entrySet()) {

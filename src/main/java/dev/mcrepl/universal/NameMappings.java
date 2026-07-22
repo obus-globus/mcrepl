@@ -828,8 +828,10 @@ final class NameMappings {
                     if (mapped == null) continue;
                     if (AMBIGUOUS.equals(mapped)) return AMBIGUOUS;
                     if (result != null && !result.equals(mapped)) {
-                        throw new IllegalArgumentException(
-                            "ambiguous inherited member mapping for " + owner + '.' + name + descriptor);
+                        // A class can implement unrelated interfaces that assign different target
+                        // names to the same source signature. No single inherited rename is valid
+                        // for the implementing declaration, so preserve its submitted name.
+                        return AMBIGUOUS;
                     }
                     result = mapped;
                 }

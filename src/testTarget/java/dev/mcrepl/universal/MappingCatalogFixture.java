@@ -99,6 +99,9 @@ public final class MappingCatalogFixture {
                 (List<Map<String, Object>>) oldForge.get("crossLoaderRoutes");
             check(hasRoute(oldForgeRoutes, "feather", "feather->calamus->official->forge-srg"),
                 "old Forge exposes cross-loader Feather");
+            check(hasEdges(oldForgeRoutes, "feather",
+                    "feather-to-calamus", "calamus-to-official", "official-to-forge-runtime"),
+                "old Forge route is graph-composed");
 
             Map<String, Object> yarnForge = MappingCatalog.status(
                 "1.21.4", "forge", cache, true, false);
@@ -128,7 +131,7 @@ public final class MappingCatalogFixture {
                 (List<Map<String, Object>>) earlyVanilla.get("crossLoaderRoutes");
             check(earlyVanillaRoutes.size() == 1
                     && "yarn".equals(earlyVanillaRoutes.get(0).get("sourceNamespace"))
-                    && "yarn->intermediary->mojang-obf".equals(
+                    && "yarn->intermediary->official->mojang-obf".equals(
                         earlyVanillaRoutes.get(0).get("mappingPipeline")),
                 "Vanilla 1.14 exposes cross-loader Yarn");
 
@@ -170,6 +173,19 @@ public final class MappingCatalogFixture {
         for (Map<String, Object> route : routes) {
             if (sourceNamespace.equals(route.get("sourceNamespace"))
                 && pipeline.equals(route.get("mappingPipeline"))) return true;
+        }
+        return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean hasEdges(
+        List<Map<String, Object>> routes,
+        String sourceNamespace,
+        String... expected) {
+        for (Map<String, Object> route : routes) {
+            if (!sourceNamespace.equals(route.get("sourceNamespace"))) continue;
+            List<String> edges = (List<String>) route.get("mappingEdges");
+            return java.util.Arrays.asList(expected).equals(edges);
         }
         return false;
     }

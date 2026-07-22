@@ -25,11 +25,6 @@ final class MappedSourceProvider {
         }
         Map<String, Object> target = (Map<String, Object>) rawTarget;
         String loader = string(target.get("loader"));
-        if (CrossLoaderProvider.supports(loader, sourceNamespace)) {
-            return CrossLoaderProvider.resolve(
-                targetInfo, sourceNamespace, requestedVersion,
-                cache, offline, refresh, verbose);
-        }
         if ("vanilla".equals(loader)) {
             if ("feather".equals(sourceNamespace)) {
                 return VanillaFeatherProvider.resolve(
@@ -44,25 +39,27 @@ final class MappedSourceProvider {
                     targetInfo, requestedVersion, cache, offline, refresh, verbose);
                 return fromMojang(mojang);
             }
-            throw new IllegalArgumentException(
-                "source namespace " + sourceNamespace
-                    + " is not implemented for Vanilla; use feather, mcp, or mojmap");
-        }
-        if ("fabric".equals(loader)) {
+        } else if ("fabric".equals(loader)
+            && ("mojmap".equals(sourceNamespace) || "yarn".equals(sourceNamespace))) {
             return FabricProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
-        }
-        if ("legacy-fabric".equals(loader)) {
+        } else if ("legacy-fabric".equals(loader) && "yarn".equals(sourceNamespace)) {
             return LegacyFabricProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
-        }
-        if ("forge".equals(loader)) {
+        } else if ("forge".equals(loader)
+            && ("mcp".equals(sourceNamespace) || "mojmap".equals(sourceNamespace))) {
             return ForgeProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
-        }
-        if ("neoforge".equals(loader)) {
+        } else if ("neoforge".equals(loader) && "mojmap".equals(sourceNamespace)) {
             return NeoForgeProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
+        }
+        if ("vanilla".equals(loader) || "fabric".equals(loader)
+            || "legacy-fabric".equals(loader) || "forge".equals(loader)
+            || "neoforge".equals(loader)) {
+            return CrossLoaderProvider.resolve(
+                targetInfo, sourceNamespace, requestedVersion,
+                cache, offline, refresh, verbose);
         }
         throw new IllegalArgumentException(
             "mapped source is not implemented for loader=" + loader
