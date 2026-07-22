@@ -21,7 +21,6 @@ import java.util.Set;
 
 final class Discovery {
     private static final String DIRECTORY = "mcrepl";
-    private static final String LEGACY_DIRECTORY = "universal-mcrepl-spike";
 
     private Discovery() {}
 
@@ -30,16 +29,11 @@ final class Discovery {
     }
 
     static boolean exists(String pid) {
-        return file(pid).isFile() || legacyFile(pid).isFile();
+        return file(pid).isFile();
     }
 
     static boolean exists(File file) {
         return file != null && file.isFile();
-    }
-
-    static File readableFile(String pid) {
-        File current = file(pid);
-        return current.isFile() ? current : legacyFile(pid);
     }
 
     static void write(Control control, int port, String token) throws IOException {
@@ -85,7 +79,7 @@ final class Discovery {
     }
 
     static Properties read(String pid) throws IOException {
-        return read(readableFile(pid));
+        return read(file(pid));
     }
 
     static Properties read(File file) throws IOException {
@@ -101,17 +95,11 @@ final class Discovery {
 
     static void delete() {
         delete(file(ProcessIds.current()));
-        File legacy = legacyFile(ProcessIds.current());
-        if (legacy.exists() && !legacy.delete()) legacy.deleteOnExit();
     }
 
     static void delete(File file) {
         if (file == null) return;
         if (file.exists() && !file.delete()) file.deleteOnExit();
-    }
-
-    private static File legacyFile(String pid) {
-        return new File(new File(System.getProperty("java.io.tmpdir"), LEGACY_DIRECTORY), pid + ".properties");
     }
 
     private static void ownerOnly(File file, boolean directory) throws IOException {

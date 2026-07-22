@@ -181,7 +181,7 @@ appropriate, otherwise it extracts the current platform's bundled, checksum-pinn
 binary. This supports plain JRE launchers and cross-Java attachment without relaunching through the
 target runtime. It still respects HotSpot's normal attach permissions and cannot override an
 explicitly disabled attach mechanism. Discovery records are stored under the per-user temporary
-`mcrepl` directory; the CLI can still read records written by pre-promotion spike builds.
+`mcrepl` directory.
 
 Each attach rotates the bearer token and supplies an explicit discovery path to the target, so
 injector and game may use different `java.io.tmpdir` values. Discovery updates use owner-only POSIX

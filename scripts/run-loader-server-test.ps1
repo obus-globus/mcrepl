@@ -63,15 +63,12 @@ $expectedLoader = if ($isFabric) { 'fabric' } elseif ($isVanilla) { 'none' }
 $expectedMode = "$expectedLoader-mod"
 $mods = Join-Path $server 'mods'
 $installedJar = Join-Path $mods 'mcrepl.jar'
-$legacyInstalledJar = Join-Path $mods 'universal-mcrepl-spike.jar'
 $logs = Join-Path $server 'test-logs'
 New-Item -ItemType Directory -Force -Path $mods, $logs | Out-Null
 if ($usesMod) {
-    Remove-Item -LiteralPath $legacyInstalledJar -Force -ErrorAction SilentlyContinue
     Copy-Item -LiteralPath $script:jar -Destination $installedJar -Force
 } else {
     Remove-Item -LiteralPath $installedJar -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $legacyInstalledJar -Force -ErrorAction SilentlyContinue
 }
 
 function Invoke-Cli([string[]] $Arguments) {
