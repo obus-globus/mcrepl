@@ -20,6 +20,14 @@ namespace and class loader directly.
 java -jar build\libs\mcrepl.jar
 ```
 
+The build emits the same logical artifact in two ZIP encodings:
+
+- `build/libs/mcrepl.jar` uses normal per-entry DEFLATE for direct CLI, mod, and agent use.
+- `build/libs/mcrepl-stored.jar` keeps every ZIP entry uncompressed so an executable wrapper can
+  compress the complete JAR as one stream and inflate it directly to a valid agent JAR.
+
+Assembly verifies that both JARs contain byte-identical entries and differ only in ZIP compression.
+
 Running without arguments opens the graphical injector. It lists live JVMs, prioritizes likely
 Minecraft processes—including Prism Launcher and MultiMC launches—and loads the same JAR through
 dynamic attach. Explicit commands remain available:

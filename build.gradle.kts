@@ -1,6 +1,8 @@
 import java.security.MessageDigest
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import org.gradle.api.tasks.bundling.ZipEntryCompression
 
 plugins {
     java
@@ -119,9 +121,8 @@ tasks.shadowJar {
     manifest.inheritFrom(tasks.jar.get().manifest)
 }
 
-val universalJar by tasks.registering(Jar::class) {
+val configureUniversalArtifact: Jar.() -> Unit = {
     dependsOn(tasks.shadowJar, hookBridgeJar)
-    archiveFileName.set("mcrepl.jar")
     manifest.from(tasks.jar.get().manifest)
     from(tasks.shadowJar.flatMap { it.archiveFile }.map { zipTree(it) }) {
         exclude("META-INF/MANIFEST.MF")
@@ -135,13 +136,26 @@ val universalJar by tasks.registering(Jar::class) {
     }
 }
 
+val universalJar by tasks.registering(Jar::class) {
+    configureUniversalArtifact(this)
+    archiveFileName.set("mcrepl.jar")
+    entryCompression = ZipEntryCompression.DEFLATED
+}
+
+val universalStoredJar by tasks.registering(Jar::class) {
+    configureUniversalArtifact(this)
+    archiveFileName.set("mcrepl-stored.jar")
+    entryCompression = ZipEntryCompression.STORED
+}
+
 val verifyUniversalJar by tasks.registering {
-    dependsOn(universalJar)
+    dependsOn(universalJar, universalStoredJar)
     group = "verification"
-    description = "Checks that every outer-JAR class is Java 8 bytecode and compile-only loader stubs are absent."
+    description = "Checks both universal JAR encodings, Java 8 bytecode, and excluded loader stubs."
 
     doLast {
         val jarFile = universalJar.get().archiveFile.get().asFile
+        val storedJarFile = universalStoredJar.get().archiveFile.get().asFile
         ZipFile(jarFile).use { zip ->
             val nativeHashes = mapOf(
                 "jattach-linux-x64" to "a08cb795a1e8d11ea6c2dd6adf8c9edead9a7c3bbca07681dad79cc3eaec0ef4",
@@ -240,6 +254,30 @@ val verifyUniversalJar by tasks.registering {
                     }
                     val major = ((header[6].toInt() and 0xff) shl 8) or (header[7].toInt() and 0xff)
                     check(major <= 52) { "${entry.name} has class major $major; outer JAR must be Java 8 (52)" }
+                }
+            }
+
+            ZipFile(storedJarFile).use { stored ->
+                val normalEntries = zip.entries().asSequence().associateBy { it.name }
+                val storedEntries = stored.entries().asSequence().associateBy { it.name }
+                check(normalEntries.keys == storedEntries.keys) {
+                    "compressed and stored universal JAR entry sets differ"
+                }
+                normalEntries.forEach { (name, normalEntry) ->
+                    val storedEntry = storedEntries.getValue(name)
+                    check(storedEntry.method == ZipEntry.STORED) {
+                        "$name is not STORED in ${storedJarFile.name}"
+                    }
+                    if (!normalEntry.isDirectory) {
+                        check(normalEntry.method == ZipEntry.DEFLATED) {
+                            "$name is not DEFLATED in ${jarFile.name}"
+                        }
+                    }
+                    val normalBytes = zip.getInputStream(normalEntry).use { it.readBytes() }
+                    val storedBytes = stored.getInputStream(storedEntry).use { it.readBytes() }
+                    check(normalBytes.contentEquals(storedBytes)) {
+                        "compressed and stored universal JAR contents differ for $name"
+                    }
                 }
             }
         }
