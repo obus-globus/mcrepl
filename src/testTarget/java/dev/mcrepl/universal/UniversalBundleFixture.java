@@ -25,6 +25,11 @@ public final class UniversalBundleFixture {
         byte[] first = UniversalBundle.pack(SOURCE_HASH, "fixture-catalog", Arrays.asList(modern, old));
         byte[] second = UniversalBundle.pack(SOURCE_HASH, "fixture-catalog", Arrays.asList(old, modern));
         check(Arrays.equals(first, second), "bundle bytes are deterministic regardless of input order");
+        check(first.length > 12
+                && first[0] == 'M' && first[1] == 'C' && first[2] == 'R'
+                && first[3] == 'E' && first[4] == 'P' && first[5] == 'L'
+                && first[6] == 2 && first[7] == '\n',
+            "bundle uses the version 2 compressed envelope");
         check(!new String(first, StandardCharsets.ISO_8859_1).contains("class UniversalFixture"),
             "bundle does not contain source");
 
@@ -65,6 +70,44 @@ public final class UniversalBundleFixture {
             @Override
             public void run() throws Exception {
                 UniversalBundle.select(corrupt, target(
+                    "1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
+            }
+        });
+        final byte[] legacyMagic = first.clone();
+        legacyMagic[0] = 'P';
+        legacyMagic[1] = 'K';
+        expectFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.select(legacyMagic, target(
+                    "1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
+            }
+        }, "magic");
+        final byte[] falseLength = first.clone();
+        falseLength[8] = 0;
+        falseLength[9] = 0;
+        falseLength[10] = 0;
+        falseLength[11] = 1;
+        expectFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.select(falseLength, target(
+                    "1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
+            }
+        }, "declared size");
+        final byte[] trailing = Arrays.copyOf(first, first.length + 1);
+        expectFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.select(trailing, target(
+                    "1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
+            }
+        }, "trailing compressed data");
+        final byte[] truncated = Arrays.copyOf(first, first.length - 1);
+        expectAnyFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.select(truncated, target(
                     "1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
             }
         });

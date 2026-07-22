@@ -15,6 +15,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.Inflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -24,9 +28,15 @@ final class UniversalBundle {
     static final String MANIFEST = "META-INF/mcrepl.json";
     static final int SCHEMA = 2;
     static final int MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
+    static final int MAX_EXPANDED_BUNDLE_BYTES = 128 * 1024 * 1024;
     static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
     static final int MAX_VARIANTS = 4096;
     static final int MAX_TOTAL_ENTRIES = 65536;
+    private static final byte[] MAGIC = new byte[] {
+        (byte) 'M', (byte) 'C', (byte) 'R', (byte) 'E',
+        (byte) 'P', (byte) 'L', (byte) 2, (byte) '\n'
+    };
+    private static final int HEADER_BYTES = MAGIC.length + 4;
 
     private UniversalBundle() {}
 
@@ -103,14 +113,14 @@ final class UniversalBundle {
             throw new IllegalArgumentException("bundle manifest exceeds " + MAX_MANIFEST_BYTES + " bytes");
         }
         entries.put(MANIFEST, manifestBytes);
-        return zip(entries);
+        return compress(zip(entries));
     }
 
     static Selected select(byte[] bundle, Map<String, Object> targetInfo) throws Exception {
         if (bundle == null || bundle.length == 0 || bundle.length > MAX_BUNDLE_BYTES) {
             throw new IllegalArgumentException("bundle size is outside 1.." + MAX_BUNDLE_BYTES);
         }
-        Map<String, byte[]> entries = unzip(bundle);
+        Map<String, byte[]> entries = unzip(expand(bundle));
         byte[] manifestBytes = entries.get(MANIFEST);
         if (manifestBytes == null) throw new IllegalArgumentException("bundle has no " + MANIFEST);
         if (manifestBytes.length > MAX_MANIFEST_BYTES) {
@@ -201,10 +211,106 @@ final class UniversalBundle {
             zip.close();
         }
         byte[] result = bytes.toByteArray();
+        if (result.length > MAX_EXPANDED_BUNDLE_BYTES) {
+            throw new IllegalArgumentException(
+                "expanded bundle exceeds " + MAX_EXPANDED_BUNDLE_BYTES + " bytes");
+        }
+        return result;
+    }
+
+    private static byte[] compress(byte[] expanded) throws IOException {
+        if (expanded.length == 0 || expanded.length > MAX_EXPANDED_BUNDLE_BYTES) {
+            throw new IllegalArgumentException(
+                "expanded bundle size is outside 1.." + MAX_EXPANDED_BUNDLE_BYTES);
+        }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        bytes.write(MAGIC);
+        writeInt(bytes, expanded.length);
+        Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION);
+        try {
+            DeflaterOutputStream compressed = new DeflaterOutputStream(bytes, deflater, 8192);
+            compressed.write(expanded);
+            compressed.finish();
+        } finally {
+            deflater.end();
+        }
+        byte[] result = bytes.toByteArray();
         if (result.length > MAX_BUNDLE_BYTES) {
             throw new IllegalArgumentException("bundle exceeds " + MAX_BUNDLE_BYTES + " bytes");
         }
         return result;
+    }
+
+    private static byte[] expand(byte[] bundle) {
+        if (bundle.length < HEADER_BYTES + 2) {
+            throw new IllegalArgumentException("bundle compression envelope is truncated");
+        }
+        for (int index = 0; index < MAGIC.length; index++) {
+            if (bundle[index] != MAGIC[index]) {
+                throw new IllegalArgumentException("bundle has invalid compression envelope magic");
+            }
+        }
+        int expected = readInt(bundle, MAGIC.length);
+        if (expected <= 0 || expected > MAX_EXPANDED_BUNDLE_BYTES) {
+            throw new IllegalArgumentException(
+                "expanded bundle size is outside 1.." + MAX_EXPANDED_BUNDLE_BYTES);
+        }
+
+        byte[] expanded = new byte[expected];
+        Inflater inflater = new Inflater();
+        try {
+            inflater.setInput(bundle, HEADER_BYTES, bundle.length - HEADER_BYTES);
+            int offset = 0;
+            while (!inflater.finished() && offset < expanded.length) {
+                int read = inflater.inflate(expanded, offset, expanded.length - offset);
+                if (read == 0) requireInflaterProgress(inflater);
+                offset += read;
+            }
+            if (!inflater.finished()) {
+                byte[] overflow = new byte[1];
+                int read = inflater.inflate(overflow);
+                if (read != 0) {
+                    throw new IllegalArgumentException("expanded bundle exceeds its declared size");
+                }
+                if (!inflater.finished()) requireInflaterProgress(inflater);
+            }
+            if (offset != expanded.length) {
+                throw new IllegalArgumentException(
+                    "expanded bundle size is " + offset + ", expected " + expanded.length);
+            }
+            if (inflater.getRemaining() != 0) {
+                throw new IllegalArgumentException("bundle has trailing compressed data");
+            }
+            return expanded;
+        } catch (DataFormatException failure) {
+            throw new IllegalArgumentException("bundle DEFLATE stream is invalid", failure);
+        } finally {
+            inflater.end();
+        }
+    }
+
+    private static void requireInflaterProgress(Inflater inflater) {
+        if (inflater.needsDictionary()) {
+            throw new IllegalArgumentException("bundle DEFLATE stream requires a dictionary");
+        }
+        if (inflater.needsInput()) {
+            throw new IllegalArgumentException("bundle DEFLATE stream is truncated");
+        }
+        throw new IllegalArgumentException("bundle DEFLATE stream made no progress");
+    }
+
+    private static void writeInt(ByteArrayOutputStream output, int value) {
+        output.write((value >>> 24) & 0xff);
+        output.write((value >>> 16) & 0xff);
+        output.write((value >>> 8) & 0xff);
+        output.write(value & 0xff);
+    }
+
+    private static int readInt(byte[] bytes, int offset) {
+        return ((bytes[offset] & 0xff) << 24)
+            | ((bytes[offset + 1] & 0xff) << 16)
+            | ((bytes[offset + 2] & 0xff) << 8)
+            | (bytes[offset + 3] & 0xff);
     }
 
     private static Map<String, byte[]> unzip(byte[] bundle) throws IOException {
@@ -223,7 +329,9 @@ final class UniversalBundle {
                 int maximum = MANIFEST.equals(name) ? MAX_MANIFEST_BYTES : SubmissionArchive.MAX_CLASS_BYTES;
                 byte[] value = readBounded(zip, maximum);
                 expanded += value.length;
-                if (expanded > MAX_BUNDLE_BYTES) throw new IllegalArgumentException("expanded bundle is too large");
+                if (expanded > MAX_EXPANDED_BUNDLE_BYTES) {
+                    throw new IllegalArgumentException("expanded bundle is too large");
+                }
                 if (result.put(name, value) != null) {
                     throw new IllegalArgumentException("duplicate bundle entry " + name);
                 }

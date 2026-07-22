@@ -29,7 +29,11 @@ if (-not (Test-Path -LiteralPath $outputPath -PathType Leaf)) {
     throw "universal bundle was not written: $outputPath"
 }
 $bytes = [System.IO.File]::ReadAllBytes($outputPath)
-if ($bytes.Length -lt 4 -or $bytes[0] -ne 0x50 -or $bytes[1] -ne 0x4b) {
-    throw "universal bundle is not a ZIP: $outputPath"
+if ($bytes.Length -lt 12 -or
+    $bytes[0] -ne [byte][char]'M' -or $bytes[1] -ne [byte][char]'C' -or
+    $bytes[2] -ne [byte][char]'R' -or $bytes[3] -ne [byte][char]'E' -or
+    $bytes[4] -ne [byte][char]'P' -or $bytes[5] -ne [byte][char]'L' -or
+    $bytes[6] -ne 2 -or $bytes[7] -ne 10) {
+    throw "universal bundle does not use the compressed v2 envelope: $outputPath"
 }
 Write-Host "PASS: universal check/build bundle=$outputPath bytes=$($bytes.Length)"
