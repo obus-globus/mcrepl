@@ -22,6 +22,8 @@ import net.minecraft.client.MinecraftClient;
 @SourceMapping(value = "feather", versions = "[1.10,1.10.1]", loaders = "vanilla")
 // Legacy Fabric has the same 1.8.1-1.8.7 gap in its cross-loader MCP routes.
 @SourceMapping(value = "yarn", versions = "[1.8.1,1.8.7]", loaders = "legacy-fabric")
+// Yarn supplies complete friendly names for the 1.14/1.14.1 Vanilla and Fabric targets.
+@SourceMapping(value = "yarn", versions = "[1.14,1.14.1]", loaders = {"vanilla", "fabric"})
 public final class EnableFlight {
     private EnableFlight() {}
 
@@ -121,10 +123,10 @@ public final class EnableFlight {
     }
 
     @Ver(versions = "[1.14,1.14.1]")
-    private static boolean enableFlight$mcpUnmappedFields() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.field_71439_g == null) return false;
-        minecraft.field_71439_g.field_71075_bZ.field_75101_c = true;
+    private static boolean enableFlight$yarn114() {
+        MinecraftClient minecraft = MinecraftClient.getInstance();
+        if (minecraft.player == null) return false;
+        minecraft.player.abilities.allowFlying = true;
         return true;
     }
 

@@ -109,6 +109,16 @@ public final class MappingCatalogFixture {
             check(earlyNamespaces.size() == 1 && earlyNamespaces.contains("yarn"),
                 "Fabric 1.14 Yarn-only namespace");
 
+            Map<String, Object> earlyVanilla = MappingCatalog.status(
+                "1.14", "vanilla", cache, true, false);
+            List<Map<String, Object>> earlyVanillaRoutes =
+                (List<Map<String, Object>>) earlyVanilla.get("crossLoaderRoutes");
+            check(earlyVanillaRoutes.size() == 1
+                    && "yarn".equals(earlyVanillaRoutes.get(0).get("sourceNamespace"))
+                    && "yarn->intermediary->mojang-obf".equals(
+                        earlyVanillaRoutes.get(0).get("mappingPipeline")),
+                "Vanilla 1.14 exposes cross-loader Yarn");
+
             Map<String, Object> absent = MappingCatalog.status(
                 "1.20.1", "legacy-fabric", cache, true, false);
             check(((Number) absent.get("matchCount")).intValue() == 0, "empty exact filter");

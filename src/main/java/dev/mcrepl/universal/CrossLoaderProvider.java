@@ -12,7 +12,8 @@ final class CrossLoaderProvider {
     static boolean supports(String loader, String sourceNamespace) {
         return ("fabric".equals(loader) || "legacy-fabric".equals(loader))
                 && "mcp".equals(sourceNamespace)
-            || "forge".equals(loader) && "yarn".equals(sourceNamespace);
+            || ("vanilla".equals(loader) || "forge".equals(loader))
+                && "yarn".equals(sourceNamespace);
     }
 
     static List<Map<String, Object>> catalogRoutes() {
@@ -20,12 +21,23 @@ final class CrossLoaderProvider {
         addMcpFabricRoutes(result, FabricProvider.catalogProfiles(), "fabric");
         addMcpFabricRoutes(result, LegacyFabricProvider.catalogProfiles(), "legacy-fabric");
         Map<String, Map<String, Object>> fabric = byVersion(FabricProvider.catalogProfiles());
+        for (Map<String, Object> profile : fabric.values()) {
+            if (!hasPortableYarn(profile)) continue;
+            String version = string(profile.get("minecraftVersion"));
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("provider", "mapping-graph");
+            row.put("minecraftVersion", version);
+            row.put("loader", "vanilla");
+            row.put("sourceNamespace", "yarn");
+            row.put("runtimeNamespace", MojangProvider.runtimeNamespace(version, "<side>"));
+            row.put("mappingPipeline", "yarn->intermediary->mojang-obf");
+            result.add(row);
+        }
         for (Map<String, Object> forge : ForgeProvider.catalogProfiles()) {
             String version = string(forge.get("minecraftVersion"));
             Map<String, Object> fabricProfile = fabric.get(version);
             if (fabricProfile == null || !"mojmap".equals(forge.get("sourceNamespace"))) continue;
-            Object rawNamespaces = fabricProfile.get("sourceNamespaces");
-            if (!(rawNamespaces instanceof List) || !((List<?>) rawNamespaces).contains("yarn")) continue;
+            if (!hasPortableYarn(fabricProfile)) continue;
             Map<String, Object> row = new LinkedHashMap<String, Object>();
             row.put("provider", "mapping-graph");
             row.put("minecraftVersion", version);
@@ -64,6 +76,13 @@ final class CrossLoaderProvider {
         return result;
     }
 
+    private static boolean hasPortableYarn(Map<String, Object> fabricProfile) {
+        Object rawNamespaces = fabricProfile.get("sourceNamespaces");
+        return rawNamespaces instanceof List
+            && ((List<?>) rawNamespaces).contains("yarn")
+            && "intermediary".equals(fabricProfile.get("runtimeNamespace"));
+    }
+
     static MappedSourceProvider.Resolution resolve(
         Map<String, Object> targetInfo,
         String sourceNamespace,
@@ -95,12 +114,63 @@ final class CrossLoaderProvider {
                 targetInfo, target, loader, version, side,
                 cache, offline, refresh, verbose);
         }
+        if ("vanilla".equals(loader) && "yarn".equals(sourceNamespace)) {
+            return yarnToVanilla(
+                target, version, side,
+                cache, offline, refresh, verbose);
+        }
         if ("forge".equals(loader) && "yarn".equals(sourceNamespace)) {
             return yarnToForge(
                 targetInfo, version, side, cache, offline, refresh, verbose);
         }
         throw new IllegalArgumentException(
             "no exact cross-loader mapping route from " + sourceNamespace + " to loader " + loader);
+    }
+
+    private static MappedSourceProvider.Resolution yarnToVanilla(
+        Map<String, Object> target,
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        String expectedRuntime = MojangProvider.runtimeNamespace(version, side);
+        String runtime = string(target.get("runtimeNamespace"));
+        if (runtime != null && !expectedRuntime.equals(runtime)) {
+            throw new IllegalArgumentException(
+                "Yarn->Vanilla expected runtime namespace " + expectedRuntime
+                    + "; detected " + runtime);
+        }
+
+        MappedSourceProvider.Resolution source = FabricProvider.resolvePortableYarn(
+            version, side, cache, offline, refresh, verbose);
+        MappedSourceProvider.IntermediaryBridge intermediary = FabricProvider.intermediaryBridge(
+            version, side, cache, offline, refresh, verbose);
+        String identityProof = MojangProvider.verifyTargetArtifact(
+            target,
+            version,
+            side,
+            string(source.report.get("distributionArtifactSha256")),
+            string(source.report.get("gameJarSha256")));
+        List<MappedSourceProvider.Stage> stages =
+            new ArrayList<MappedSourceProvider.Stage>(source.stages);
+        stages.add(new MappedSourceProvider.Stage(
+            "intermediary-to-mojang-obfuscated",
+            intermediary.intermediaryJar,
+            intermediary.officialToIntermediary.inverted()));
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("provider", "mapping-graph");
+        report.put("sourceNamespace", "yarn");
+        report.put("runtimeLoader", "vanilla");
+        report.put("minecraftVersion", version);
+        report.put("side", side);
+        report.put("runtimeNamespace", expectedRuntime);
+        report.put("identityProof", identityProof);
+        report.put("mappingPipeline", stageNames(stages));
+        report.put("sourceProfile", source.report);
+        report.put("intermediaryBridge", intermediary.report);
+        return new MappedSourceProvider.Resolution(source.compileClasspath, stages, report);
     }
 
     private static MappedSourceProvider.Resolution mcpToFabric(
