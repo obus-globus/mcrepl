@@ -218,18 +218,75 @@ final class VanillaFeatherProvider {
         add(profiles, "1.8.7",
             "d37c34039471a94551736eb4d9b257e87c1ef59628433a2e047ec370dc7cba3d",
             "f90a4f604b8935ec2eb315a8ee391d87279f419ce14389752ff015549fed84d6");
+        add(profiles, "1.8.8",
+            "d9c612b23b980403ec9dc0f1648437d5eb094dbcf2d2b126c924228a2fed9899",
+            "da7bfb23ffe9528e7ac72a3f53399833813d5e38780cfc0977949cd56d749c52");
+        add(profiles, "1.8.9",
+            "470806c5774277215528e8c0597212498f335907b7678d76b7f6f22a8e007bab",
+            "71ef6bbc93cecc8e38479b9e954cbb0d16866a0643505b5ad2a45e2a4064fff1");
+        add(profiles, "1.9",
+            "9feb31a228271505509a8931dbe1b66f344303e47ae645de916873684b92228e",
+            "7cdf23421480acc181c4b2c1523ed0aa2c8e7155b3bdf73b251c03e524d81cde");
         add(profiles, "1.9.1",
             "7851a57197d3e03936a5346799683e1c8feb53888da2a9a428cc5fc099e4ef3d",
             "01249a825fe953902d0d45dd690ea51cb06c6cac2505c68389d11bdd88915f49");
+        add(profiles, "1.9.2",
+            "f000507984153c2b658bea321fbe33a6b02724d74be497f99cac91b169c4f021",
+            "739d0b43df28fbd7bdb2d5f6274ba9a85aa90bedc0abc35dae88b0beef99f48f");
         add(profiles, "1.9.3",
             "6f3ac23f04c9a389c1dfb9055536714e1de54b827ce20d7b6cf3c237f2a405e7",
             "e5a8770d11f7481fca1b805b837cd43dbb228b1ea5d5a4e007f5800d07e82d93");
+        add(profiles, "1.9.4",
+            "176c0cb2c49cfcb63e49e3450803c76cfe09cd9fa794f3e2b4cf815d3345a86f",
+            "f815a17683eed6153f28be8d3014d7cad66a08d97d104d34dd67ca4f7a054ebc");
         add(profiles, "1.10",
             "547d85e68f4f5a6dab806bfce4f08b98fdc208cb856868b554ffc1162418abf6",
             "8c8d317c5c85dac2c22033635229bac3da7680c0f20ac354e906b81bc118b9b4");
         add(profiles, "1.10.1",
             "fe1b2fed0ee86581d5fd116e193d6271e72253633ee75696094783ff9e5de922",
             "e819bbcf33f3258ef1ee86010118c1ed2313a1eac779548614a2ce5ce99c26f4");
+        add(profiles, "1.10.2",
+            "76d8bc7500359dce07d6cb9b99fb02d03ca257a53eaf37540b0711c4a561515d",
+            "e3c69c0ffbeb96d93cb4dbdccf30407291cfc4125bdba598d22522ea8b5a38af");
+        add(profiles, "1.11",
+            "9515a2493814a1a07fd9e4b5ceaff3320e7fa10fef0110dc6ed08461579f9f5a",
+            "e6b12c5752cc89f40807b8136caa5022decfc248dc7a5da82ace2d5de03d6394");
+        add(profiles, "1.11.1",
+            "c7e37ce2f2064e905c7a51c898384eb5efd3898671822a476e9748127dd0ce0a",
+            "6e4e8c01bc73292af6e4da80afabc8fb33f3ec0ae60e621a32eff1ceb81a0d76");
+        add(profiles, "1.11.2",
+            "c6710ce3ddd0b6abeae305082cbb5edf0f5a4c9a03845569a085be50a8e3a5e5",
+            "d22afdfab76c4122587e3bf9612a1d46a1c9671b6f3a090be773c9cdff62b1b5");
+        add(profiles, "1.12",
+            "1c05445245cff3428b07ed67be00a51813064a45d3b9d259c6a8d284e31e8927",
+            "d572c19e3f95667bd5ec2a8b009392f71fd13ff9c76c07087aa260eb2c21d02a");
+        add(profiles, "1.12.1",
+            "f110fb2e675170d41285c6cc52944c50de10570b12e5b33784798154198514f2",
+            "8966d55a0e8386e1f4b6bc6c2f9e0b5aad473ec59e10befde8d63aafabb7901e");
+        add(profiles, "1.12.2",
+            "d1e34ea5d52212c2574fa0a607c74336e67ef00977ef30dbf1c14d360fea02fe",
+            "cbab485361ab86281db819aaa0e38429a7782ec4e8bdfaedcd5a567818cccf2c");
+        add(profiles, "1.13",
+            "2cf034961d96dafd7bebaef2c32e678d73366a7c26241afb06df7bb7d6c910ff",
+            "af40301036380ae4d7e5d7986e12a25b174debee8aa6d9a7b89f96ffcc1f3afa");
+        add(profiles, "1.13.1",
+            "89e9b34ec83edfc429a823ff0028057d3bacb33db4fb99e5f72c30cbcd4f2684",
+            "5bc31d7d67ec8bccfa7a27bfe937f5cc3ec3c5500c8b26a786b6a17c6fe39290");
+        add(profiles, "1.13.2",
+            "cca164efc3e7184ac6b365e80cbdfcae4581a59a66dd3c8fea8cb0d0656c6ba3",
+            "1fa31d17cf906a8a4d03a224dd5c6e0e3d5e06b4eaa2abffb8a121ca937e0ae2");
+        add(profiles, "1.14",
+            "be744684ec6dabc2390554773b52e8d5d64f935b04545f4b18f50cf1bce1959a",
+            "035ab025b9bb20d164e5cf2b3c450d8c4d69008b2db5abeb19bd7be16de57f9d");
+        add(profiles, "1.14.1",
+            "6ac0330131f7496ace4006a4f97442789b3766b0b38c88bfe4442c80a635f5bd",
+            "ce60b53cbf21ee91724f3352d0de951c392759bd3a15c8dc69c593984411745a");
+        add(profiles, "1.14.2",
+            "2a9cd38156d3c42c748cea3e119d652c5e08bd26bb2b1d3f4e3633b9c7531931",
+            "1eed6569f919e8499369ec67aa88503fceb27009ce61c76d8da8b8b2beb426af");
+        add(profiles, "1.14.3",
+            "633c329b14876719c7d12920b89f650219580263b1d1a686ca672d64595f7232",
+            "638636a18b6ce08feba608b0c3deeebf90ba3655b16dfa81cb5ab2c6cdcc7747");
         return profiles;
     }
 

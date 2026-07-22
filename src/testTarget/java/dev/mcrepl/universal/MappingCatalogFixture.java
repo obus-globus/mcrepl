@@ -23,7 +23,7 @@ public final class MappingCatalogFixture {
             List<Map<String, Object>> profiles = (List<Map<String, Object>>) all.get("profiles");
             List<Map<String, Object>> dynamic =
                 (List<Map<String, Object>>) all.get("dynamicProviders");
-            check(profiles.size() == 162, "static profile count");
+            check(profiles.size() == 181, "static profile count");
             check(dynamic.size() == 2, "dynamic provider count");
             check("1.14.4".equals(dynamic.get(0).get("stableReleaseFrom")),
                 "Vanilla Mojmap release floor");
@@ -63,7 +63,7 @@ public final class MappingCatalogFixture {
                 "1.12.2", "vanilla", cache, true, false);
             List<Map<String, Object>> vanillaProfiles =
                 (List<Map<String, Object>>) vanilla.get("profiles");
-            check(vanillaProfiles.size() == 1, "old Vanilla exact filter");
+            check(vanillaProfiles.size() == 2, "old Vanilla exact mapping alternatives");
             check("vanilla-mcp".equals(vanillaProfiles.get(0).get("provider")),
                 "old Vanilla provider");
             check("stable-39".equals(vanillaProfiles.get(0).get("mappingVersion")),

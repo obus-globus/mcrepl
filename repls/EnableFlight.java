@@ -15,15 +15,12 @@ import net.minecraft.client.MinecraftClient;
     defaultMapping = "mcp")
 // Official names exist for every catalogued loader target from 1.14.4 onward.
 @SourceMapping(value = "mojmap", versions = "[1.14.4,26.2]")
-// These old Vanilla releases have exact Feather profiles but no exact MCP profile.
-@SourceMapping(value = "feather", versions = "[1.8.1,1.8.7]", loaders = "vanilla")
-@SourceMapping(value = "feather", versions = "1.9.1", loaders = "vanilla")
-@SourceMapping(value = "feather", versions = "1.9.3", loaders = "vanilla")
-@SourceMapping(value = "feather", versions = "[1.10,1.10.1]", loaders = "vanilla")
+// Feather gives old Vanilla one continuous authoring surface despite MCP release gaps.
+@SourceMapping(value = "feather", versions = "[1.8.1,1.14.3]", loaders = "vanilla")
 // Legacy Fabric has the same 1.8.1-1.8.7 gap in its cross-loader MCP routes.
 @SourceMapping(value = "yarn", versions = "[1.8.1,1.8.7]", loaders = "legacy-fabric")
-// Yarn supplies complete friendly names for the 1.14/1.14.1 Vanilla and Fabric targets.
-@SourceMapping(value = "yarn", versions = "[1.14,1.14.1]", loaders = {"vanilla", "fabric"})
+// Fabric uses Yarn before official names become available there.
+@SourceMapping(value = "yarn", versions = "[1.14,1.14.3]", loaders = "fabric")
 public final class EnableFlight {
     private EnableFlight() {}
 
@@ -42,8 +39,8 @@ public final class EnableFlight {
         return true;
     }
 
-    @Ver(versions = "[1.8.1,1.8.7]", loaders = "vanilla")
-    private static boolean enableFlight$feather18() {
+    @Ver(versions = "[1.8.1,1.14.3]", loaders = "vanilla")
+    private static boolean enableFlight$featherClassic() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) return false;
         minecraft.player.abilities.canFly = true;
@@ -58,55 +55,17 @@ public final class EnableFlight {
         return true;
     }
 
-    @Ver(versions = "[1.8.8,1.9]")
-    private static boolean enableFlight$mcp18To19() {
+    // Only Forge and Legacy Fabric need MCP names inside Vanilla's Feather interval.
+    // Their absent releases are harmless gaps: the catalog compiles only real targets.
+    @Ver(versions = "[1.8.8,1.9.4]", loaders = {"forge", "legacy-fabric"})
+    private static boolean enableFlight$mcpLoaderClassic() {
         Minecraft minecraft = Minecraft.getMinecraft();
         if (minecraft.thePlayer == null) return false;
         minecraft.thePlayer.capabilities.allowFlying = true;
         return true;
     }
 
-    @Ver(versions = "1.9.1", loaders = "vanilla")
-    private static boolean enableFlight$feather191() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null) return false;
-        minecraft.player.abilities.canFly = true;
-        return true;
-    }
-
-    @Ver(versions = "1.9.2")
-    private static boolean enableFlight$mcp192() {
-        Minecraft minecraft = Minecraft.getMinecraft();
-        if (minecraft.thePlayer == null) return false;
-        minecraft.thePlayer.capabilities.allowFlying = true;
-        return true;
-    }
-
-    @Ver(versions = "1.9.3", loaders = "vanilla")
-    private static boolean enableFlight$feather193() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null) return false;
-        minecraft.player.abilities.canFly = true;
-        return true;
-    }
-
-    @Ver(versions = "1.9.4")
-    private static boolean enableFlight$mcp194() {
-        Minecraft minecraft = Minecraft.getMinecraft();
-        if (minecraft.thePlayer == null) return false;
-        minecraft.thePlayer.capabilities.allowFlying = true;
-        return true;
-    }
-
-    @Ver(versions = "[1.10,1.10.1]", loaders = "vanilla")
-    private static boolean enableFlight$feather110() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null) return false;
-        minecraft.player.abilities.canFly = true;
-        return true;
-    }
-
-    @Ver(versions = "[1.10.2,1.12.2]")
+    @Ver(versions = "[1.10.2,1.12.2]", loaders = {"forge", "legacy-fabric"})
     private static boolean enableFlight$mcpClassic() {
         Minecraft minecraft = Minecraft.getMinecraft();
         if (minecraft.player == null) return false;
@@ -114,7 +73,7 @@ public final class EnableFlight {
         return true;
     }
 
-    @Ver(versions = "[1.13,1.13.2]")
+    @Ver(versions = "[1.13,1.13.2]", loaders = {"forge", "legacy-fabric"})
     private static boolean enableFlight$mcpFlattening() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) return false;
@@ -122,7 +81,7 @@ public final class EnableFlight {
         return true;
     }
 
-    @Ver(versions = "[1.14,1.14.1]")
+    @Ver(versions = "[1.14,1.14.3]", loaders = "fabric")
     private static boolean enableFlight$yarn114() {
         MinecraftClient minecraft = MinecraftClient.getInstance();
         if (minecraft.player == null) return false;
@@ -130,7 +89,7 @@ public final class EnableFlight {
         return true;
     }
 
-    @Ver(versions = "[1.14.2,1.14.3]")
+    @Ver(versions = "[1.14.2,1.14.3]", loaders = "forge")
     private static boolean enableFlight$mcpNamedFields() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) return false;
