@@ -18,6 +18,7 @@ public final class InjectorUiDiscoveryFixture {
         expect(true, "org.multimc.EntryPoint");
         expect(true, "javaw.exe [parent=C:\\Games\\PrismLauncher\\prismlauncher.exe]");
         expect(true, "java [parent=/opt/multimc/multimc]");
+        expect(true, "javaw.exe [window=Minecraft 1.7.10]");
         expect(true, "cpw.mods.bootstraplauncher.BootstrapLauncher");
         expect(true, "fabric-server-launch.jar nogui");
         expect(true, "-jar server.jar nogui");
@@ -55,6 +56,13 @@ public final class InjectorUiDiscoveryFixture {
         commands.put("64720", "C:\\Java\\bin\\javaw.exe org.prismlauncher.EntryPoint");
         check(!JvmDiscovery.needsOperatingSystemFallback(commands),
             "complete ProcessHandle command avoids OS fallback");
+        Map<String, String> titled = new LinkedHashMap<String, String>();
+        titled.put("64720", "javaw.exe");
+        JvmDiscovery.appendWindowTitle(titled, "64720", "Minecraft 1.21.3");
+        check(titled.get("64720").endsWith("[window=Minecraft 1.21.3]"),
+            "Windows title is retained as fallback evidence");
+        JvmDiscovery.appendWindowTitle(titled, "64720", "N/A");
+        check(!titled.get("64720").contains("N/A"), "non-window tasklist marker is ignored");
         System.out.println("PASS: shared UI/CLI JVM candidate discovery fixture");
     }
 

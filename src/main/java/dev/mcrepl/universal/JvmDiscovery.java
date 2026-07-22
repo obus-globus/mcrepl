@@ -136,38 +136,54 @@ final class JvmDiscovery {
         String script = "$ErrorActionPreference='Stop'; "
             + "Get-CimInstance Win32_Process -Filter \"Name='java.exe' OR Name='javaw.exe'\" | "
             + "ForEach-Object { $c=[string]$_.CommandLine; "
-            + "'{0}`t{1}' -f $_.ProcessId,[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c)) }";
+            + "'{0}:{1}' -f $_.ProcessId,[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c)) }";
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
         int exit = readProcess(new String[] {
-            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded
         }, new LineConsumer() {
             @Override
             public void accept(String line) {
-                int tab = line.indexOf('\t');
-                if (tab <= 0) return;
-                String pid = line.substring(0, tab).trim();
+                int separator = line.indexOf(':');
+                if (separator <= 0) return;
+                String pid = line.substring(0, separator).trim();
                 try {
                     String command = new String(
-                        Base64.getDecoder().decode(line.substring(tab + 1).trim()), StandardCharsets.UTF_8);
+                        Base64.getDecoder().decode(line.substring(separator + 1).trim()), StandardCharsets.UTF_8);
                     put(found, pid, command);
                 } catch (IllegalArgumentException ignored) {}
             }
         });
-        if (exit != 0) discoverWindowsTaskList(found, "java.exe");
-        if (exit != 0) discoverWindowsTaskList(found, "javaw.exe");
+        if (exit != 0 || needsOperatingSystemFallback(found)) {
+            discoverWindowsTaskList(found, "java.exe");
+            discoverWindowsTaskList(found, "javaw.exe");
+        }
     }
 
     private static void discoverWindowsTaskList(final Map<String, String> found, final String executable)
         throws Exception {
-        readProcess(new String[] {"tasklist.exe", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq " + executable},
+        readProcess(new String[] {
+            "tasklist.exe", "/V", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq " + executable
+        },
             new LineConsumer() {
                 @Override
                 public void accept(String line) {
                     List<String> columns = parseCsv(line);
                     if (columns.size() >= 2 && columns.get(0).equalsIgnoreCase(executable)) {
                         put(found, columns.get(1), executable);
+                        if (columns.size() >= 9) appendWindowTitle(found, columns.get(1), columns.get(8));
                     }
                 }
             });
+    }
+
+    static void appendWindowTitle(Map<String, String> found, String pid, String title) {
+        if (pid == null || !pid.matches("[0-9]+") || title == null) return;
+        String normalized = title.trim();
+        if (normalized.isEmpty() || "N/A".equalsIgnoreCase(normalized)) return;
+        String suffix = " [window=" + normalized.replace('\r', ' ').replace('\n', ' ') + ']';
+        String existing = found.get(pid);
+        if (existing == null) found.put(pid, suffix.trim());
+        else if (!existing.contains(suffix)) found.put(pid, normalizeCommand(existing) + suffix);
     }
 
     private static void discoverLinux(Map<String, String> found) throws IOException {
