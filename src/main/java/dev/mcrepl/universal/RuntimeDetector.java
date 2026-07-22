@@ -119,6 +119,12 @@ final class RuntimeDetector {
         } else if (gameLoaders.size() > 1) {
             if (preferredLoader != null && gameLoaders.containsKey(preferredLoader)) {
                 result.gameLoader = preferredLoader;
+            } else if (clientMainClasses.size() == 1
+                && gameLoaders.containsKey(clientMainClasses.keySet().iterator().next())) {
+                // Script/reflection mods may define analysis copies of Minecraft classes in
+                // child loaders. The loader that owns the actual client launch class is stronger
+                // evidence than an arbitrary duplicate MinecraftServer or Minecraft class.
+                result.gameLoader = clientMainClasses.keySet().iterator().next();
             } else {
                 result.ambiguousGameLoaders = true;
             }

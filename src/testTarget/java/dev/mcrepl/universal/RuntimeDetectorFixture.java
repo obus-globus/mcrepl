@@ -1,5 +1,13 @@
 package dev.mcrepl.universal;
 
+import java.lang.instrument.Instrumentation;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+
 /** Regression for loader-class precedence in mixed compatibility runtimes. */
 public final class RuntimeDetectorFixture {
     private RuntimeDetectorFixture() {}
@@ -15,7 +23,53 @@ public final class RuntimeDetectorFixture {
         check("fabric".equals(loader), "Fabric precedence");
         loader = RuntimeDetector.observeLoaderResource("forge", "neoforged_logo.png");
         check("neoforge".equals(loader), "historical NeoForge compatibility resource");
+        verifyClientMainLoaderWinsOverAnalysisCopy();
         System.out.println("PASS: runtime loader detection precedence");
+    }
+
+    private static void verifyClientMainLoaderWinsOverAnalysisCopy() {
+        FixtureLoader game = new FixtureLoader();
+        Class<?> minecraft = game.define("net.minecraft.client.Minecraft");
+        Class<?> clientMain = game.define("net.minecraft.client.main.Main");
+        FixtureLoader analysis = new FixtureLoader();
+        Class<?> copiedServer = analysis.define("net.minecraft.server.MinecraftServer");
+        final Class<?>[] loaded = {minecraft, clientMain, copiedServer};
+        Instrumentation instrumentation = (Instrumentation) Proxy.newProxyInstance(
+            RuntimeDetectorFixture.class.getClassLoader(),
+            new Class<?>[] {Instrumentation.class},
+            new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] arguments) {
+                    if ("getAllLoadedClasses".equals(method.getName())) return loaded.clone();
+                    throw new UnsupportedOperationException(method.getName());
+                }
+            });
+        check(RuntimeDetector.gameLoader(instrumentation) == game,
+            "client launch loader outranks analysis copy");
+    }
+
+    private static final class FixtureLoader extends ClassLoader {
+        FixtureLoader() {
+            super(null);
+        }
+
+        Class<?> define(String binaryName) {
+            String internalName = binaryName.replace('.', '/');
+            ClassWriter writer = new ClassWriter(0);
+            writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null);
+            MethodVisitor constructor = writer.visitMethod(
+                Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+            constructor.visitCode();
+            constructor.visitVarInsn(Opcodes.ALOAD, 0);
+            constructor.visitMethodInsn(
+                Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+            constructor.visitInsn(Opcodes.RETURN);
+            constructor.visitMaxs(1, 1);
+            constructor.visitEnd();
+            writer.visitEnd();
+            byte[] bytes = writer.toByteArray();
+            return defineClass(binaryName, bytes, 0, bytes.length);
+        }
     }
 
     private static void check(boolean condition, String label) {
