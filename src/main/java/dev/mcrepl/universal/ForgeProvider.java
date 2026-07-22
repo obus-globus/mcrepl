@@ -62,14 +62,34 @@ final class ForgeProvider {
         boolean offline,
         boolean refresh,
         boolean verbose) throws Exception {
-        Profile profile = PROFILES.get(version);
-        if (profile == null) {
-            throw new IllegalArgumentException("the Forge provider has no exact profile for " + version);
-        }
-        if (!"mojmap".equals(profile.sourceNamespace)) {
-            throw new IllegalArgumentException(
-                "Yarn->Forge cross-loader mapping requires an official-name Forge profile; "
-                    + version + " uses " + profile.sourceNamespace);
+        TargetSelection selected = selectTarget(targetInfo, version);
+        Profile profile = selected.profile;
+        if ("mcp".equals(profile.sourceNamespace)) {
+            MojangProvider.Distribution official = MojangProvider.resolveDistribution(
+                version, selected.side, cache, offline, refresh);
+            ArtifactCache.Resolved forgeArtifact = fetchForgeArtifact(
+                profile, cache, offline, refresh);
+            MappingSet mappings = mappings(
+                profile, forgeArtifact, null, cache, offline, refresh);
+            if (mappings.officialToSrg.classCount() == 0
+                || mappings.officialToSrg.methodCount() == 0) {
+                throw new IOException(
+                    "Forge " + version + " official-to-runtime mappings are empty or incomplete");
+            }
+            List<MappedSourceProvider.Stage> stages = new ArrayList<MappedSourceProvider.Stage>();
+            stages.add(new MappedSourceProvider.Stage(
+                "official-to-forge-srg", official.gameJar, mappings.officialToSrg));
+            Map<String, Object> report = new LinkedHashMap<String, Object>();
+            report.put("provider", "forge");
+            report.put("edge", "official->" + profile.runtimeNamespace);
+            report.put("minecraftVersion", version);
+            report.put("side", selected.side);
+            report.put("runtimeNamespace", selected.runtimeNamespace);
+            report.put("mappingVersion", profile.mappingVersion);
+            report.put("mappingFormat", profile.mappingFormat);
+            report.put("forgeArtifactSha256", forgeArtifact.sha256);
+            report.putAll(mappings.report);
+            return new MappedSourceProvider.RuntimeBridge(stages, report);
         }
         MappedSourceProvider.Resolution canonical = resolve(
             targetInfo, profile.sourceNamespace, version, cache, offline, refresh, verbose);
@@ -137,49 +157,15 @@ final class ForgeProvider {
         boolean offline,
         boolean refresh,
         final boolean verbose) throws Exception {
-        Map<String, Object> target = object(targetInfo.get("target"), "target identity");
-        if (!"forge".equals(string(target.get("loader")))) {
-            throw new IllegalArgumentException("the Forge provider requires a Forge target");
-        }
-        String side = string(target.get("distributionSide"));
-        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
-            throw new IllegalArgumentException(
-                "the Forge provider requires a client or dedicated-server distribution; detected side=" + side);
-        }
-        String detectedVersion = string(target.get("minecraftVersion"));
-        String version = requestedVersion == null ? detectedVersion : requestedVersion;
-        if (version == null || version.isEmpty()) {
-            throw new IllegalArgumentException(
-                "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
-        }
-        if (detectedVersion != null && !detectedVersion.equals(version)) {
-            throw new IllegalArgumentException(
-                "requested Minecraft " + version + " but target reports " + detectedVersion);
-        }
-        Profile profile = PROFILES.get(version);
-        if (profile == null) {
-            throw new IllegalArgumentException(
-                "the Forge mapped-source provider supports exact profiles " + PROFILES.keySet()
-                    + "; requested " + version);
-        }
-        String loaderVersion = string(target.get("loaderVersion"));
-        String expectedRuntime = "mojmap".equals(profile.runtimeNamespace)
-            ? "mojmap" : profile.runtimeNamespace + ':' + version;
-        String runtimeNamespace = string(target.get("runtimeNamespace"));
-        String unversionedRuntime = profile.runtimeNamespace + ":unknown";
-        boolean loaderBoundRuntime = unversionedRuntime.equals(runtimeNamespace)
-            && requestedVersion != null;
-        if (!expectedRuntime.equals(runtimeNamespace) && !loaderBoundRuntime) {
-            throw new IllegalArgumentException(
-                "Forge " + version + " provider expected runtime namespace " + expectedRuntime
-                    + "; detected " + runtimeNamespace);
-        }
-        String versionConfidence = string(target.get("minecraftVersionConfidence"));
-        boolean authoritativeVersion = "authoritative".equals(versionConfidence);
-        if (!authoritativeVersion && requestedVersion == null && detectedVersion == null) {
-            throw new IllegalArgumentException(
-                "Forge mapped source requires a detected Minecraft version or --minecraft=<exact-version>");
-        }
+        TargetSelection selected = selectTarget(targetInfo, requestedVersion);
+        String side = selected.side;
+        String version = selected.version;
+        Profile profile = selected.profile;
+        String loaderVersion = selected.loaderVersion;
+        String runtimeNamespace = selected.runtimeNamespace;
+        String versionConfidence = selected.versionConfidence;
+        boolean authoritativeVersion = selected.authoritativeVersion;
+        boolean loaderBoundRuntime = selected.loaderBoundRuntime;
         if (!profile.sourceNamespace.equals(sourceNamespace)) {
             throw new IllegalArgumentException(
                 "Forge " + version + " source namespace is not implemented: " + sourceNamespace
@@ -737,6 +723,55 @@ final class ForgeProvider {
         return result;
     }
 
+    private static TargetSelection selectTarget(
+        Map<String, Object> targetInfo,
+        String requestedVersion) {
+        Map<String, Object> target = object(targetInfo.get("target"), "target identity");
+        if (!"forge".equals(string(target.get("loader")))) {
+            throw new IllegalArgumentException("the Forge provider requires a Forge target");
+        }
+        String side = string(target.get("distributionSide"));
+        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
+            throw new IllegalArgumentException(
+                "the Forge provider requires a client or dedicated-server distribution; detected side=" + side);
+        }
+        String detectedVersion = string(target.get("minecraftVersion"));
+        String version = requestedVersion == null ? detectedVersion : requestedVersion;
+        if (version == null || version.isEmpty()) {
+            throw new IllegalArgumentException(
+                "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
+        }
+        if (detectedVersion != null && !detectedVersion.equals(version)) {
+            throw new IllegalArgumentException(
+                "requested Minecraft " + version + " but target reports " + detectedVersion);
+        }
+        Profile profile = PROFILES.get(version);
+        if (profile == null) {
+            throw new IllegalArgumentException(
+                "the Forge mapped-source provider supports exact profiles " + PROFILES.keySet()
+                    + "; requested " + version);
+        }
+        String runtimeNamespace = string(target.get("runtimeNamespace"));
+        String expectedRuntime = "mojmap".equals(profile.runtimeNamespace)
+            ? "mojmap" : profile.runtimeNamespace + ':' + version;
+        boolean loaderBoundRuntime = (profile.runtimeNamespace + ":unknown").equals(runtimeNamespace)
+            && requestedVersion != null;
+        if (!expectedRuntime.equals(runtimeNamespace) && !loaderBoundRuntime) {
+            throw new IllegalArgumentException(
+                "Forge " + version + " provider expected runtime namespace " + expectedRuntime
+                    + "; detected " + runtimeNamespace);
+        }
+        String versionConfidence = string(target.get("minecraftVersionConfidence"));
+        boolean authoritativeVersion = "authoritative".equals(versionConfidence);
+        if (!authoritativeVersion && requestedVersion == null && detectedVersion == null) {
+            throw new IllegalArgumentException(
+                "Forge mapped source requires a detected Minecraft version or --minecraft=<exact-version>");
+        }
+        return new TargetSelection(
+            side, version, profile, string(target.get("loaderVersion")), runtimeNamespace,
+            versionConfidence, authoritativeVersion, loaderBoundRuntime);
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> object(Object value, String label) {
         if (!(value instanceof Map)) {
@@ -747,6 +782,36 @@ final class ForgeProvider {
 
     private static String string(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    private static final class TargetSelection {
+        final String side;
+        final String version;
+        final Profile profile;
+        final String loaderVersion;
+        final String runtimeNamespace;
+        final String versionConfidence;
+        final boolean authoritativeVersion;
+        final boolean loaderBoundRuntime;
+
+        TargetSelection(
+            String side,
+            String version,
+            Profile profile,
+            String loaderVersion,
+            String runtimeNamespace,
+            String versionConfidence,
+            boolean authoritativeVersion,
+            boolean loaderBoundRuntime) {
+            this.side = side;
+            this.version = version;
+            this.profile = profile;
+            this.loaderVersion = loaderVersion;
+            this.runtimeNamespace = runtimeNamespace;
+            this.versionConfidence = versionConfidence;
+            this.authoritativeVersion = authoritativeVersion;
+            this.loaderBoundRuntime = loaderBoundRuntime;
+        }
     }
 
     private static final class MappingSet {

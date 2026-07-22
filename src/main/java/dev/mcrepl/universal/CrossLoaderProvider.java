@@ -13,13 +13,18 @@ final class CrossLoaderProvider {
         return ("fabric".equals(loader) || "legacy-fabric".equals(loader))
                 && "mcp".equals(sourceNamespace)
             || ("vanilla".equals(loader) || "forge".equals(loader))
-                && "yarn".equals(sourceNamespace);
+                && "yarn".equals(sourceNamespace)
+            || ("fabric".equals(loader) || "legacy-fabric".equals(loader)
+                || "forge".equals(loader)) && "feather".equals(sourceNamespace);
     }
 
     static List<Map<String, Object>> catalogRoutes() {
         List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
         addMcpFabricRoutes(result, FabricProvider.catalogProfiles(), "fabric");
         addMcpFabricRoutes(result, LegacyFabricProvider.catalogProfiles(), "legacy-fabric");
+        addFeatherRoutes(result, FabricProvider.catalogProfiles(), "fabric");
+        addFeatherRoutes(result, LegacyFabricProvider.catalogProfiles(), "legacy-fabric");
+        addFeatherRoutes(result, ForgeProvider.catalogProfiles(), "forge");
         Map<String, Map<String, Object>> fabric = byVersion(FabricProvider.catalogProfiles());
         for (Map<String, Object> profile : fabric.values()) {
             if (!hasPortableYarn(profile)) continue;
@@ -48,6 +53,24 @@ final class CrossLoaderProvider {
             result.add(row);
         }
         return result;
+    }
+
+    private static void addFeatherRoutes(
+        List<Map<String, Object>> result,
+        List<Map<String, Object>> runtimeProfiles,
+        String loader) {
+        for (Map<String, Object> runtime : runtimeProfiles) {
+            String version = string(runtime.get("minecraftVersion"));
+            if (!VanillaFeatherProvider.supportsVersion(version)) continue;
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("provider", "mapping-graph");
+            row.put("minecraftVersion", version);
+            row.put("loader", loader);
+            row.put("sourceNamespace", "feather");
+            row.put("runtimeNamespace", runtime.get("runtimeNamespace"));
+            row.put("mappingPipeline", "feather->calamus->official->" + runtime.get("runtimeNamespace"));
+            result.add(row);
+        }
     }
 
     private static void addMcpFabricRoutes(
@@ -114,6 +137,16 @@ final class CrossLoaderProvider {
                 targetInfo, target, loader, version, side,
                 cache, offline, refresh, verbose);
         }
+        if (("fabric".equals(loader) || "legacy-fabric".equals(loader))
+            && "feather".equals(sourceNamespace)) {
+            return featherToIntermediary(
+                target, loader, version, side,
+                cache, offline, refresh, verbose);
+        }
+        if ("forge".equals(loader) && "feather".equals(sourceNamespace)) {
+            return featherToForge(
+                targetInfo, version, side, cache, offline, refresh, verbose);
+        }
         if ("vanilla".equals(loader) && "yarn".equals(sourceNamespace)) {
             return yarnToVanilla(
                 target, version, side,
@@ -125,6 +158,68 @@ final class CrossLoaderProvider {
         }
         throw new IllegalArgumentException(
             "no exact cross-loader mapping route from " + sourceNamespace + " to loader " + loader);
+    }
+
+    private static MappedSourceProvider.Resolution featherToIntermediary(
+        Map<String, Object> target,
+        String loader,
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        String loaderVersion = validateIntermediaryTarget(target, loader, "Feather");
+        MappedSourceProvider.Resolution source = VanillaFeatherProvider.resolvePortable(
+            version, side, cache, offline, refresh, verbose);
+        MappedSourceProvider.IntermediaryBridge bridge = "legacy-fabric".equals(loader)
+            ? LegacyFabricProvider.intermediaryBridge(
+                version, side, cache, offline, refresh, verbose)
+            : FabricProvider.intermediaryBridge(
+                version, side, cache, offline, refresh, verbose);
+        List<MappedSourceProvider.Stage> stages =
+            new ArrayList<MappedSourceProvider.Stage>(source.stages);
+        stages.add(new MappedSourceProvider.Stage(
+            "official-to-intermediary", bridge.officialJar, bridge.officialToIntermediary));
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("provider", "mapping-graph");
+        report.put("sourceNamespace", "feather");
+        report.put("runtimeLoader", loader);
+        report.put("minecraftVersion", version);
+        report.put("side", side);
+        report.put("loaderVersion", loaderVersion);
+        report.put("runtimeNamespace", "intermediary");
+        report.put("mappingPipeline", stageNames(stages));
+        report.put("sourceProfile", source.report);
+        report.put("runtimeBridge", bridge.report);
+        return new MappedSourceProvider.Resolution(source.compileClasspath, stages, report);
+    }
+
+    private static MappedSourceProvider.Resolution featherToForge(
+        Map<String, Object> targetInfo,
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        MappedSourceProvider.Resolution source = VanillaFeatherProvider.resolvePortable(
+            version, side, cache, offline, refresh, verbose);
+        MappedSourceProvider.RuntimeBridge runtime = ForgeProvider.runtimeFromOfficial(
+            targetInfo, version, cache, offline, refresh, verbose);
+        List<MappedSourceProvider.Stage> stages =
+            new ArrayList<MappedSourceProvider.Stage>(source.stages);
+        stages.addAll(runtime.stages);
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("provider", "mapping-graph");
+        report.put("sourceNamespace", "feather");
+        report.put("runtimeLoader", "forge");
+        report.put("minecraftVersion", version);
+        report.put("side", side);
+        report.put("mappingPipeline", stageNames(stages));
+        report.put("sourceProfile", source.report);
+        report.put("runtimeBridge", runtime.report);
+        return new MappedSourceProvider.Resolution(source.compileClasspath, stages, report);
     }
 
     private static MappedSourceProvider.Resolution yarnToVanilla(
@@ -183,22 +278,8 @@ final class CrossLoaderProvider {
         boolean offline,
         boolean refresh,
         boolean verbose) throws Exception {
-        if (!"authoritative".equals(string(target.get("minecraftVersionConfidence")))) {
-            throw new IllegalArgumentException(
-                "MCP->" + loader + " requires authoritative target Minecraft metadata");
-        }
-        String loaderVersion = string(target.get("loaderVersion"));
-        if (loaderVersion == null || loaderVersion.isEmpty()) {
-            throw new IllegalArgumentException("MCP->" + loader + " requires loader version evidence");
-        }
+        String loaderVersion = validateIntermediaryTarget(target, loader, "MCP");
         String runtime = string(target.get("runtimeNamespace"));
-        String rawRuntime = string(target.get("runtimeNamespaceRaw"));
-        if (rawRuntime == null) rawRuntime = runtime;
-        if (!"intermediary".equals(runtime) || !"intermediary".equals(rawRuntime)) {
-            throw new IllegalArgumentException(
-                "MCP->" + loader + " requires intermediary runtime; detected "
-                    + runtime + " (raw=" + rawRuntime + ')');
-        }
 
         MappedSourceProvider.Resolution source = VanillaMcpProvider.resolvePortable(
             version, side, cache, offline, refresh, verbose);
@@ -225,6 +306,30 @@ final class CrossLoaderProvider {
         report.put("sourceProfile", source.report);
         report.put("runtimeBridge", bridge.report);
         return new MappedSourceProvider.Resolution(source.compileClasspath, stages, report);
+    }
+
+    private static String validateIntermediaryTarget(
+        Map<String, Object> target,
+        String loader,
+        String sourceNamespace) {
+        String route = sourceNamespace + "->" + loader;
+        if (!"authoritative".equals(string(target.get("minecraftVersionConfidence")))) {
+            throw new IllegalArgumentException(
+                route + " requires authoritative target Minecraft metadata");
+        }
+        String loaderVersion = string(target.get("loaderVersion"));
+        if (loaderVersion == null || loaderVersion.isEmpty()) {
+            throw new IllegalArgumentException(route + " requires loader version evidence");
+        }
+        String runtime = string(target.get("runtimeNamespace"));
+        String rawRuntime = string(target.get("runtimeNamespaceRaw"));
+        if (rawRuntime == null) rawRuntime = runtime;
+        if (!"intermediary".equals(runtime) || !"intermediary".equals(rawRuntime)) {
+            throw new IllegalArgumentException(
+                route + " requires intermediary runtime; detected "
+                    + runtime + " (raw=" + rawRuntime + ')');
+        }
+        return loaderVersion;
     }
 
     private static MappedSourceProvider.Resolution yarnToForge(

@@ -88,8 +88,17 @@ public final class MappingCatalogFixture {
                 "Legacy Fabric mapping default");
             List<Map<String, Object>> legacyCross =
                 (List<Map<String, Object>>) legacyFabric.get("crossLoaderRoutes");
-            check(legacyCross.size() == 1 && "mcp".equals(legacyCross.get(0).get("sourceNamespace")),
-                "Legacy Fabric exposes cross-loader MCP");
+            check(legacyCross.size() == 2
+                    && hasRoute(legacyCross, "mcp", "mcp->srg->official->intermediary")
+                    && hasRoute(legacyCross, "feather", "feather->calamus->official->intermediary"),
+                "Legacy Fabric exposes cross-loader MCP and Feather");
+
+            Map<String, Object> oldForge = MappingCatalog.status(
+                "1.12.2", "forge", cache, true, false);
+            List<Map<String, Object>> oldForgeRoutes =
+                (List<Map<String, Object>>) oldForge.get("crossLoaderRoutes");
+            check(hasRoute(oldForgeRoutes, "feather", "feather->calamus->official->forge-srg"),
+                "old Forge exposes cross-loader Feather");
 
             Map<String, Object> yarnForge = MappingCatalog.status(
                 "1.21.4", "forge", cache, true, false);
@@ -108,6 +117,10 @@ public final class MappingCatalogFixture {
                 (List<String>) earlyFabricProfiles.get(0).get("sourceNamespaces");
             check(earlyNamespaces.size() == 1 && earlyNamespaces.contains("yarn"),
                 "Fabric 1.14 Yarn-only namespace");
+            List<Map<String, Object>> earlyFabricRoutes =
+                (List<Map<String, Object>>) earlyFabric.get("crossLoaderRoutes");
+            check(hasRoute(earlyFabricRoutes, "feather", "feather->calamus->official->intermediary"),
+                "Fabric 1.14 exposes cross-loader Feather");
 
             Map<String, Object> earlyVanilla = MappingCatalog.status(
                 "1.14", "vanilla", cache, true, false);
@@ -148,6 +161,17 @@ public final class MappingCatalogFixture {
                 }
             });
         }
+    }
+
+    private static boolean hasRoute(
+        List<Map<String, Object>> routes,
+        String sourceNamespace,
+        String pipeline) {
+        for (Map<String, Object> route : routes) {
+            if (sourceNamespace.equals(route.get("sourceNamespace"))
+                && pipeline.equals(route.get("mappingPipeline"))) return true;
+        }
+        return false;
     }
 
     private static void check(boolean condition, String label) {

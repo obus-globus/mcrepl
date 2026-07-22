@@ -80,7 +80,8 @@ also works). `help mappings status` documents the mapping catalog filters.
 
 `mappings status` is read-only. Without filters it prints the provider-owned pinned catalog and the
 dynamic Vanilla policy as JSON. All 32 stable pre-Mojmap Vanilla releases have exact pinned catalog
-entries: 21 MCP and 11 Feather. Later exact Vanilla filters resolve only official manifest/version
+entries: 21 have MCP profiles, while all 30 releases from 1.8.1 through 1.14.3 have Feather profiles.
+Later exact Vanilla filters resolve only official manifest/version
 metadata, report client/server availability and live-certification state, and do not download the
 game JAR. It accepts `--cache`, `--offline`, and `--refresh`.
 
@@ -101,10 +102,11 @@ bundles without introducing Forge runtime code, while six use loader-neutral MCP
 archives. The provider generates side-correct MCP and SRG intermediates, then remaps submissions
 MCP→SRG→the verified Mojang-obfuscated runtime. Four dedicated-server releases currently pass live
 late attach and offline replay; all 21 provider profiles materialize and replay offline. The 1.7.10
-client path also validates the official library overlay. The other 11 releases use checksum-pinned
-Ornithe Calamus and Feather Gen2 artifacts. They generate side-correct Feather compile JARs and
-remap submissions Feather→Calamus→the verified Mojang-obfuscated runtime; no neighboring release is
-aliased. Every one of the 47 Fabric combinations in the generated target inventory has an exact
+client path also validates the official library overlay. All 30 releases from 1.8.1 through 1.14.3
+also use checksum-pinned Ornithe Calamus and Feather Gen2 artifacts. They generate side-correct
+Feather compile JARs and remap submissions Feather→Calamus→official, then continue into the target's
+Vanilla obfuscated, Fabric/Legacy Fabric Intermediary, or Forge SRG runtime. No neighboring release
+is aliased. Every one of the 47 Fabric combinations in the generated target inventory has an exact
 friendly-name profile. Versions 1.14 through 1.21.11 use checksum-pinned official-to-Intermediary
 Tiny v1 artifacts; 1.14–1.14.3 layer exact Yarn mappings because official Mojmap did not yet exist,
 while 1.14.4 onward accept Mojmap. Named 26.1+ distributions use the loader-reported
