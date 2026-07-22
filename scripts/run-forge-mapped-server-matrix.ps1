@@ -91,19 +91,19 @@ if ($requestedTargets.Count -eq 0) { throw 'No generated Forge targets match the
 $catalogText = & $resolvedCliJava -jar $jar mappings status --loader=forge --offline
 if ($LASTEXITCODE -ne 0) { throw "mappings status failed with exit code $LASTEXITCODE" }
 $catalog = ($catalogText -join "`n") | ConvertFrom-Json
-$profilesByTarget = @{}
+$profilesByVersion = @{}
 foreach ($mappingProfile in $catalog.profiles) {
-    $profilesByTarget["$($mappingProfile.minecraftVersion)|$($mappingProfile.loaderVersion)"] = $mappingProfile
+    $profilesByVersion[[string]$mappingProfile.minecraftVersion] = $mappingProfile
 }
 
 $selected = @($requestedTargets | Where-Object {
-    $profilesByTarget.ContainsKey("$($_.minecraftVersion)|$($_.loaderVersion)")
+    $profilesByVersion.ContainsKey([string]$_.minecraftVersion)
 })
 $missing = @($requestedTargets | Where-Object {
-    -not $profilesByTarget.ContainsKey("$($_.minecraftVersion)|$($_.loaderVersion)")
+    -not $profilesByVersion.ContainsKey([string]$_.minecraftVersion)
 })
 if ($selected.Count -eq 0) {
-    throw 'None of the requested generated Forge targets has an exact mapping profile.'
+    throw 'None of the requested generated Forge targets has a Minecraft-version mapping profile.'
 }
 $output = Join-Path $projectRoot 'build\test-results\forge-mapped-server-matrix.json'
 $jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
@@ -143,8 +143,8 @@ function Write-MatrixReport([bool] $Complete) {
         jarSha256 = $jarSha256
         generatedForgeTargetCount = $allTargets.Count
         requestedTargetCount = $requestedTargets.Count
-        exactMappedTargetCount = $selected.Count
-        missingExactMappingTargets = @($missing | ForEach-Object {
+        mappedTargetCount = $selected.Count
+        missingMappingTargets = @($missing | ForEach-Object {
             [ordered]@{
                 minecraftVersion = [string]$_.minecraftVersion
                 loaderVersion = [string]$_.loaderVersion
@@ -157,7 +157,7 @@ function Write-MatrixReport([bool] $Complete) {
 
 foreach ($target in $selected) {
     $version = [string]$target.minecraftVersion
-    $mappingProfile = $profilesByTarget["$version|$($target.loaderVersion)"]
+    $mappingProfile = $profilesByVersion[$version]
     $snippet = Resolve-MappedSnippet $mappingProfile
     $profileName = "forge-$version"
     $resumeKey = "$profileName|$($target.loaderVersion)"

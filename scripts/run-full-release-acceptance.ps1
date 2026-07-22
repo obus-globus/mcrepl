@@ -27,6 +27,8 @@ if (-not $PlanOnly -and -not (Test-Path -LiteralPath $jar -PathType Leaf)) {
 }
 $jarSha256 = if ($PlanOnly) { $null }
     else { (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash }
+$jarLock = $null
+$artifactError = $null
 $vanillaTargets = @($matrix.combinations | Where-Object loader -eq 'vanilla').Count
 $loaderTargets = @($matrix.combinations | Where-Object loader -ne 'vanilla').Count
 $expectedByLane = @{
@@ -47,6 +49,8 @@ function Write-Aggregate([bool] $Complete) {
         complete = $Complete
         planOnly = [bool]$PlanOnly
         jarSha256 = $jarSha256
+        artifactStable = ($null -eq $artifactError)
+        artifactError = $artifactError
         lanes = @($Lane)
         expectedCaseCount = $expectedCaseCount
         observedCaseCount = @($results | Measure-Object -Property observedCaseCount -Sum).Sum
@@ -106,6 +110,11 @@ $clientJob = $null
 $clientStarted = $null
 $clientLog = Join-Path $projectRoot 'build\test-results\full-client-release-matrices.log'
 Write-Aggregate $false
+$jarLock = if ($PlanOnly) { $null } else {
+    # Keep the tested path readable but not replaceable for this run. On platforms where
+    # FileShare does not enforce this, the final digest check still rejects a mixed-artifact run.
+    [IO.File]::Open($jar, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+}
 try {
     if ($PlanOnly) {
         if ($Lane -contains 'client') {
@@ -242,9 +251,22 @@ try {
         }
         Remove-Job -Job $clientJob -Force -ErrorAction SilentlyContinue
     }
+    try {
+        if (-not $PlanOnly) {
+            $finalJarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
+            if ($finalJarSha256 -ne $jarSha256) {
+                $artifactError = "mcREPL JAR changed during acceptance: started $jarSha256, ended $finalJarSha256."
+            }
+        }
+    } catch {
+        $artifactError = "Could not verify the mcREPL JAR after acceptance: $($_.Exception.Message)"
+    } finally {
+        if ($null -ne $jarLock) { $jarLock.Dispose() }
+    }
 }
 
 Write-Aggregate $true
 $failures = @($results | Where-Object status -ne 'PASS')
 Write-Host "FULL RELEASE ACCEPTANCE: pass=$($results.Count - $failures.Count) fail=$($failures.Count) cases=$(@($results | Measure-Object -Property observedCaseCount -Sum).Sum)/$expectedCaseCount report=$report"
+if ($null -ne $artifactError) { throw $artifactError }
 if ($failures.Count -ne 0) { throw "$($failures.Count) full-release acceptance lane(s) failed." }

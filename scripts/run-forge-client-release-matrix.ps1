@@ -82,15 +82,11 @@ if ($LASTEXITCODE -ne 0) { throw "Could not read the offline $Loader mapping cat
 $catalog = ($catalogText -join "`n") | ConvertFrom-Json
 $mappingProfiles = @{}
 foreach ($mappingProfile in @($catalog.profiles)) {
-    $catalogLoader = if (-not [string]::IsNullOrWhiteSpace(
-        [string]$mappingProfile.certifiedLoaderVersion)) {
-        [string]$mappingProfile.certifiedLoaderVersion
-    } else { [string]$mappingProfile.loaderVersion }
-    $mappingProfiles["$($mappingProfile.minecraftVersion)|$catalogLoader"] = $mappingProfile
+    $mappingProfiles[[string]$mappingProfile.minecraftVersion] = $mappingProfile
 }
 function Resolve-MappedSnippet($Target) {
     $version = [string]$Target.minecraftVersion
-    $mappingProfile = $mappingProfiles["$version|$($Target.loaderVersion)"]
+    $mappingProfile = $mappingProfiles[$version]
     if ($null -eq $mappingProfile) {
         if ($Loader -eq 'neoforge') {
             # Modern NeoForge runs Mojmap names directly. The provider authenticates the target's
@@ -102,7 +98,7 @@ function Resolve-MappedSnippet($Target) {
                 Expected = 'mojmap-client=class-present;mode=client-main'
             }
         }
-        throw "No exact $Loader client mapping profile for Minecraft $version / Loader $($Target.loaderVersion)."
+        throw "No $Loader client mapping profile for Minecraft $version."
     }
     $namespace = if ($null -ne $mappingProfile.sourceNamespaces) {
         [string]@($mappingProfile.sourceNamespaces)[0]

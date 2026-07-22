@@ -9,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Exact Forge friendly-source providers across classic SRG, TSRG1, and official TSRG2. */
+/** Minecraft-version-scoped Forge friendly-source providers across classic SRG and TSRG eras. */
 final class ForgeProvider {
     private static final String ENGINE_VERSION = "forge-mapped-source-asm-3";
     private static final String MAVEN = "https://maven.minecraftforge.net/";
@@ -24,6 +24,7 @@ final class ForgeProvider {
             row.put("loader", "forge");
             row.put("minecraftVersion", profile.version);
             row.put("loaderVersion", profile.loaderVersion);
+            row.put("loaderVersionPolicy", "mapping-provenance-only");
             row.put("sourceNamespace", profile.sourceNamespace);
             row.put("runtimeNamespace", profile.runtimeNamespace);
             row.put("mappingVersion", profile.mappingVersion);
@@ -162,11 +163,6 @@ final class ForgeProvider {
                     + "; requested " + version);
         }
         String loaderVersion = string(target.get("loaderVersion"));
-        if (!profile.loaderVersion.equals(loaderVersion)) {
-            throw new IllegalArgumentException(
-                "Forge " + version + " profile requires Loader " + profile.loaderVersion
-                    + "; target reports " + loaderVersion);
-        }
         String expectedRuntime = "mojmap".equals(profile.runtimeNamespace)
             ? "mojmap" : profile.runtimeNamespace + ':' + version;
         String runtimeNamespace = string(target.get("runtimeNamespace"));
@@ -263,10 +259,12 @@ final class ForgeProvider {
         report.put("minecraftVersion", version);
         report.put("side", side);
         report.put("loaderVersion", loaderVersion);
+        report.put("mappingProfileLoaderVersion", profile.loaderVersion);
+        report.put("loaderVersionPolicy", "mapping-provenance-only");
         report.put("runtimeNamespace", runtimeNamespace);
         report.put("identityProof", authoritativeVersion
-            && !loaderBoundRuntime ? "authoritative-forge-version-loader-and-runtime"
-            : "exact-forge-loader-profile-and-runtime");
+            && !loaderBoundRuntime ? "authoritative-forge-version-and-runtime"
+            : "explicit-forge-version-and-runtime");
         report.put("minecraftVersionConfidence", versionConfidence);
         report.put("mappingPipeline", profile.sourceNamespace + "->" + profile.runtimeNamespace);
         report.put("mappingFormat", profile.mappingFormat);

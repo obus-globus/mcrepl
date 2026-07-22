@@ -148,6 +148,9 @@ Synchronized work is cancellable only while queued. If its timeout expires after
 has begun executing it, the response is HTTP 504 with `executionState=running-result-unknown`; the
 code may still be running and must not be blindly retried. Transport and snippet executors are
 separate, so stuck asynchronous snippets do not consume the authenticated status/stop workers.
+The CLI does not impose a shorter transport timeout on execution requests: it waits for the target's
+structured result or its 120-second synchronized-execution deadline. This also lets startup-agent
+requests survive long resource reloads before the first usable client tick.
 `stop` removes the transformer, retransforms the target, verifies that the mcREPL bridge call is
 absent, and returns its restoration ledger before closing the endpoint.
 
@@ -246,8 +249,10 @@ Vanilla, Fabric, Legacy Fabric, Forge, and NeoForge are all required complete by
 32 pinned old-release profiles and metadata-driven Mojmap policy are reported separately so dynamic
 coverage is visible rather than disguised as a pinned artifact.
 
-Run mapped source against every exact generated Forge target (use `-MinecraftVersion` for a focused
-subset). The report lists any catalog row that lacks an exact current-Loader profile rather than
+Run mapped source against every generated Forge target (use `-MinecraftVersion` for a focused
+subset). Forge naming profiles are scoped to the exact Minecraft version and runtime namespace;
+their pinned Forge build is mapping-artifact provenance, not a requirement that the running Forge
+patch version match it. The report lists any Minecraft version without a mapping profile rather than
 silently omitting it:
 
 ```powershell
@@ -441,7 +446,13 @@ Run the entire generated release acceptance surface with one command and one res
 The client lane runs concurrently with the server work; mapped-server execution finishes before the
 server activation lane reuses those owned server roots. The aggregate verifies 1,904 concrete cases:
 214 mapped-server releases, 845 server activation cases, and 845 client activation cases.
-`-PlanOnly` verifies the same counts without launching a game.
+`-PlanOnly` verifies the same counts without launching a game. A live run holds the tested JAR open
+read-only and verifies its digest again before reporting completion, so a concurrent rebuild cannot
+silently produce mixed-artifact evidence.
+
+Use a legacy-compatible Java 8 for `-ForgeJava8`. Forge 1.16.4's ModLauncher 8 fails before mcREPL
+starts on some newer Java 8 updates; Temurin 8u312 is a known-good matrix fixture. This is separate
+from `-Java8`, which may point at a current Java 8 for Vanilla and Fabric.
 
 For the owned Vanilla client and integrated server:
 

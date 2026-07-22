@@ -167,6 +167,16 @@ public final class Main {
         String path,
         byte[] body,
         String contentType) throws Exception {
+        return request(pid, method, path, body, contentType, 10_000);
+    }
+
+    private static String request(
+        String pid,
+        String method,
+        String path,
+        byte[] body,
+        String contentType,
+        int readTimeoutMillis) throws Exception {
         Properties discovery = awaitDiscovery(pid, 2_000L);
         int queryAt = path.indexOf('?');
         String requestPath = queryAt < 0 ? path : path.substring(0, queryAt);
@@ -181,7 +191,7 @@ public final class Main {
             null).toURL();
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         connection.setConnectTimeout(2_000);
-        connection.setReadTimeout(10_000);
+        connection.setReadTimeout(readTimeoutMillis);
         connection.setRequestMethod(method);
         connection.setRequestProperty("X-MCRepl-Token", discovery.getProperty("token"));
         if (body != null) {
@@ -205,7 +215,8 @@ public final class Main {
             "POST",
             path,
             bytes,
-            archive ? SubmissionArchive.CONTENT_TYPE : "application/octet-stream");
+            archive ? SubmissionArchive.CONTENT_TYPE : "application/octet-stream",
+            0);
     }
 
     private static Properties awaitDiscovery(String pid, long timeoutMillis) throws Exception {

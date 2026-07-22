@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 final class HttpExecutionService {
+    private static final long SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS = 120_000L;
     private final Control control;
     private final AgentOptions options;
     private String token;
@@ -311,9 +312,11 @@ final class HttpExecutionService {
             };
             ExecutionOutcome outcome;
             if ("server-main".equals(executionMode)) {
-                outcome = control.executeServerMain(invocation, 8_000L);
+                outcome = control.executeServerMain(
+                    invocation, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
             } else if ("client-main".equals(executionMode)) {
-                outcome = control.executeClientMain(invocation, 8_000L);
+                outcome = control.executeClientMain(
+                    invocation, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
             } else {
                 outcome = invocation.call();
             }

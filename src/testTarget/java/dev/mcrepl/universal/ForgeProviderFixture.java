@@ -5,7 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.zip.ZipFile;
 
-/** Opt-in exact Forge MCP/SRG generation profiles and offline-cache proof. */
+/** Forge Minecraft-version mapping profiles, loader compatibility, and offline-cache proof. */
 public final class ForgeProviderFixture {
     private ForgeProviderFixture() {}
 
@@ -50,8 +50,17 @@ public final class ForgeProviderFixture {
             "use --source-namespace=mcp", "wrong source namespace");
         rejects(cache, target, "mcp", "1.8.9",
             "target reports 1.7.10", "neighboring requested version");
-        rejects(cache, target("1.8.9", "11.15.1.1722", "forge-srg:1.8.9"), "mcp", null,
-            "requires Loader 11.15.1.2318", "wrong Forge build");
+        MappedSourceProvider.Resolution compatibleLoader = MappedSourceProvider.resolve(
+            target("1.8.9", "11.15.1.1722", "forge-srg:1.8.9"),
+            "mcp", null, cache, true, false, false);
+        check("11.15.1.1722".equals(compatibleLoader.report.get("loaderVersion")),
+            "target Forge build is reported");
+        check("11.15.1.2318".equals(
+            compatibleLoader.report.get("mappingProfileLoaderVersion")),
+            "mapping provenance Forge build is reported");
+        check("mapping-provenance-only".equals(
+            compatibleLoader.report.get("loaderVersionPolicy")),
+            "Forge loader compatibility policy");
         rejects(cache, target("1.12.2", "14.23.5.2859", "mojang-obf:1.12.2:dedicated-server"),
             "mcp", null, "expected runtime namespace forge-srg:1.12.2", "wrong runtime namespace");
         rejects(cache, target("1.20.1", "47.4.10", "forge-official-srg:1.20.1"),
@@ -59,7 +68,7 @@ public final class ForgeProviderFixture {
         MappedSourceProvider.Resolution loaderBound = MappedSourceProvider.resolve(
             target(null, "25.0.223", "forge-srg:unknown", "unknown"),
             "mcp", "1.13.2", cache, true, false, false);
-        check("exact-forge-loader-profile-and-runtime".equals(
+        check("explicit-forge-version-and-runtime".equals(
             loaderBound.report.get("identityProof")), "loader-bound explicit version");
         System.out.println("Forge provider fixtures passed");
     }
