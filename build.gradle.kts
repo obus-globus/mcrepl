@@ -334,6 +334,13 @@ tasks.register<JavaExec>("verifyMixinSelectorRemapper") {
     mainClass.set("dev.mcrepl.universal.MixinSelectorRemapperFixture")
 }
 
+tasks.register<JavaExec>("verifyLateMixinFrames") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.LateMixinFrameFixture")
+}
+
 tasks.register<JavaExec>("inventoryClassApi") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "help"
@@ -497,6 +504,7 @@ tasks.register("prepareMcRepl") {
         tasks.named("verifyUniversalSource"),
         tasks.named("verifyUniversalBundle"),
         tasks.named("verifyMixinSelectorRemapper"),
+        tasks.named("verifyLateMixinFrames"),
         tasks.named("verifyAttachedTargetSnapshot"),
         tasks.named("verifyTargetIdentity"), tasks.named("verifyRuntimeDetector"),
         tasks.named("verifyNameMappings"),

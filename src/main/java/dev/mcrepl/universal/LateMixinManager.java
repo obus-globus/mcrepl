@@ -347,9 +347,13 @@ final class LateMixinManager implements MixinService {
     }
 
     private static byte[] transform(byte[] input, final List<Hook> hooks) {
+        final Map<String, Integer> originalMaxLocals = tailMaxLocals(input, hooks);
         final boolean[] found = new boolean[hooks.size()];
         ClassReader reader = new ClassReader(input);
-        ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+        ClassLoader targetLoader = hooks.get(0).target.getClassLoader();
+        ClassWriter writer = originalMaxLocals.isEmpty()
+            ? new ClassWriter(reader, ClassWriter.COMPUTE_MAXS)
+            : new LoaderAwareClassWriter(reader, targetLoader);
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override
             public MethodVisitor visitMethod(
@@ -369,23 +373,37 @@ final class LateMixinManager implements MixinService {
                     }
                 }
                 if (matching.isEmpty()) return downstream;
+                final List<Hook> tail = new ArrayList<Hook>();
+                for (Hook hook : matching) if ("TAIL".equals(hook.at)) tail.add(hook);
+                final Integer capturedArgumentsLocal = tail.isEmpty()
+                    ? null : originalMaxLocals.get(methodKey(name, descriptor));
+                if (!tail.isEmpty() && capturedArgumentsLocal == null) {
+                    throw new IllegalStateException("target method exposed no max-locals metadata: "
+                        + name + descriptor);
+                }
                 return new MethodVisitor(Opcodes.ASM9, downstream) {
                     @Override
                     public void visitCode() {
                         super.visitCode();
+                        if (capturedArgumentsLocal != null) {
+                            emitArguments(this.mv, tail.get(0).handler.getParameterTypes());
+                            this.mv.visitVarInsn(Opcodes.ASTORE, capturedArgumentsLocal.intValue());
+                        }
                         for (Hook hook : matching) if ("HEAD".equals(hook.at)) emit(this.mv, hook);
                     }
 
                     @Override
                     public void visitInsn(int opcode) {
                         if (opcode == Opcodes.RETURN) {
-                            for (Hook hook : matching) if ("TAIL".equals(hook.at)) emit(this.mv, hook);
+                            for (Hook hook : tail) {
+                                emitCaptured(this.mv, hook, capturedArgumentsLocal.intValue());
+                            }
                         }
                         super.visitInsn(opcode);
                     }
                 };
             }
-        }, 0);
+        }, originalMaxLocals.isEmpty() ? 0 : ClassReader.SKIP_FRAMES);
         for (int index = 0; index < found.length; index++) {
             if (!found[index]) throw new IllegalStateException("target method disappeared: " + hooks.get(index));
         }
@@ -394,7 +412,19 @@ final class LateMixinManager implements MixinService {
 
     private static void emit(MethodVisitor visitor, Hook hook) {
         visitor.visitLdcInsn(Integer.valueOf(hook.id));
-        Class<?>[] parameters = hook.handler.getParameterTypes();
+        emitArguments(visitor, hook.handler.getParameterTypes());
+        visitor.visitMethodInsn(
+            Opcodes.INVOKESTATIC, BRIDGE_OWNER, BRIDGE_METHOD, BRIDGE_DESCRIPTOR, false);
+    }
+
+    private static void emitCaptured(MethodVisitor visitor, Hook hook, int argumentsLocal) {
+        visitor.visitLdcInsn(Integer.valueOf(hook.id));
+        visitor.visitVarInsn(Opcodes.ALOAD, argumentsLocal);
+        visitor.visitMethodInsn(
+            Opcodes.INVOKESTATIC, BRIDGE_OWNER, BRIDGE_METHOD, BRIDGE_DESCRIPTOR, false);
+    }
+
+    private static void emitArguments(MethodVisitor visitor, Class<?>[] parameters) {
         pushInt(visitor, parameters.length);
         visitor.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
         int local = 0;
@@ -407,8 +437,38 @@ final class LateMixinManager implements MixinService {
             visitor.visitInsn(Opcodes.AASTORE);
             local += type.getSize();
         }
-        visitor.visitMethodInsn(
-            Opcodes.INVOKESTATIC, BRIDGE_OWNER, BRIDGE_METHOD, BRIDGE_DESCRIPTOR, false);
+    }
+
+    private static Map<String, Integer> tailMaxLocals(byte[] input, List<Hook> hooks) {
+        final Map<String, Integer> result = new LinkedHashMap<String, Integer>();
+        final Map<String, Boolean> wanted = new LinkedHashMap<String, Boolean>();
+        for (Hook hook : hooks) {
+            if ("TAIL".equals(hook.at)) {
+                wanted.put(methodKey(
+                    hook.targetMethod.getName(), Type.getMethodDescriptor(hook.targetMethod)), Boolean.TRUE);
+            }
+        }
+        if (wanted.isEmpty()) return result;
+        new ClassReader(input).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(
+                int access, final String name, final String descriptor,
+                String signature, String[] exceptions) {
+                final String key = methodKey(name, descriptor);
+                if (!wanted.containsKey(key)) return null;
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMaxs(int maxStack, int maxLocals) {
+                        result.put(key, Integer.valueOf(maxLocals));
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return result;
+    }
+
+    private static String methodKey(String name, String descriptor) {
+        return name + descriptor;
     }
 
     private static void box(MethodVisitor visitor, Type type) {
@@ -584,6 +644,37 @@ final class LateMixinManager implements MixinService {
                     throw new IllegalStateException("Mixin-style transformer did not observe " + target.getName());
                 }
             }
+        }
+    }
+
+    private static final class LoaderAwareClassWriter extends ClassWriter {
+        private final ClassLoader loader;
+
+        LoaderAwareClassWriter(ClassReader reader, ClassLoader loader) {
+            super(reader, ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
+            this.loader = loader;
+        }
+
+        @Override
+        protected String getCommonSuperClass(String leftName, String rightName) {
+            try {
+                Class<?> left = load(leftName);
+                Class<?> right = load(rightName);
+                if (left.isAssignableFrom(right)) return leftName;
+                if (right.isAssignableFrom(left)) return rightName;
+                if (left.isInterface() || right.isInterface()) return "java/lang/Object";
+                do {
+                    left = left.getSuperclass();
+                } while (left != null && !left.isAssignableFrom(right));
+                return left == null ? "java/lang/Object" : Type.getInternalName(left);
+            } catch (Throwable failure) {
+                throw new IllegalStateException("cannot resolve frame merge " + leftName
+                    + " + " + rightName + " through " + loader, failure);
+            }
+        }
+
+        private Class<?> load(String internalName) throws ClassNotFoundException {
+            return Class.forName(internalName.replace('/', '.'), false, loader);
         }
     }
 }
