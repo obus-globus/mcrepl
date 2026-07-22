@@ -79,8 +79,8 @@ final class TargetCandidates {
         if (command == null) return false;
         String value = command.toLowerCase(Locale.ROOT);
         return value.contains("minecraft")
-            || value.contains("org.prismlauncher.entrypoint")
-            || value.contains("org.multimc.entrypoint")
+            || value.contains("prismlauncher")
+            || value.contains("multimc")
             || value.contains("fabric-server-launch")
             || value.contains("knotclient")
             || value.contains("knotserver")

@@ -3,7 +3,9 @@ package dev.mcrepl.universal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Focused non-GUI regression for JVM command classification. */
 public final class InjectorUiDiscoveryFixture {
@@ -14,6 +16,8 @@ public final class InjectorUiDiscoveryFixture {
         expect(true, "net.fabricmc.loader.impl.launch.knot.KnotClient");
         expect(true, "org.prismlauncher.EntryPoint");
         expect(true, "org.multimc.EntryPoint");
+        expect(true, "javaw.exe [parent=C:\\Games\\PrismLauncher\\prismlauncher.exe]");
+        expect(true, "java [parent=/opt/multimc/multimc]");
         expect(true, "cpw.mods.bootstraplauncher.BootstrapLauncher");
         expect(true, "fabric-server-launch.jar nogui");
         expect(true, "-jar server.jar nogui");
@@ -37,6 +41,17 @@ public final class InjectorUiDiscoveryFixture {
             "single wildcard candidate");
         rejectsWildcard(Collections.<TargetCandidates.Candidate>emptyList(), "matched no", "no candidate");
         rejectsWildcard(filtered, "ambiguous", "multiple candidates");
+
+        Map<String, String> commands = new LinkedHashMap<String, String>();
+        commands.put("64720", "C:\\Java\\bin\\javaw.exe");
+        check(JvmDiscovery.needsOperatingSystemFallback(commands),
+            "executable-only ProcessHandle result requires OS fallback");
+        commands.put("64720", "C:\\Java\\bin\\javaw.exe [parent=C:\\Games\\PrismLauncher.exe]");
+        check(JvmDiscovery.needsOperatingSystemFallback(commands),
+            "parent evidence still permits richer OS discovery");
+        commands.put("64720", "C:\\Java\\bin\\javaw.exe org.prismlauncher.EntryPoint");
+        check(!JvmDiscovery.needsOperatingSystemFallback(commands),
+            "complete ProcessHandle command avoids OS fallback");
         System.out.println("PASS: shared UI/CLI JVM candidate discovery fixture");
     }
 

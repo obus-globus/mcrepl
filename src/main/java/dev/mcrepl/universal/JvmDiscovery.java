@@ -29,12 +29,27 @@ final class JvmDiscovery {
             put(found, entry.getKey(), entry.getValue());
         }
         boolean processHandleWorked = discoverWithProcessHandle(found);
-        if (!processHandleWorked) discoverWithOperatingSystem(found);
+        if (!processHandleWorked || needsOperatingSystemFallback(found)) {
+            discoverWithOperatingSystem(found);
+        }
         List<Jvm> result = new ArrayList<Jvm>();
         for (Map.Entry<String, String> entry : found.entrySet()) {
             result.add(new Jvm(entry.getKey(), normalizeCommand(entry.getValue())));
         }
         return result;
+    }
+
+    static boolean needsOperatingSystemFallback(Map<String, String> found) {
+        if (found.isEmpty()) return true;
+        for (String command : found.values()) {
+            String normalized = normalizeCommand(command);
+            if ("(command unavailable)".equals(normalized)
+                || isJavaExecutable(normalized)
+                || normalized.contains(" [parent=")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean discoverWithProcessHandle(Map<String, String> found) {
@@ -45,6 +60,7 @@ final class JvmDiscovery {
             stream = (BaseStream<?, ?>) handleClass.getMethod("allProcesses").invoke(null);
             Method pidMethod = handleClass.getMethod("pid");
             Method infoMethod = handleClass.getMethod("info");
+            Method parentMethod = handleClass.getMethod("parent");
             Method commandMethod = infoClass.getMethod("command");
             Method commandLineMethod = infoClass.getMethod("commandLine");
             for (Object handle : iterable(stream)) {
@@ -53,7 +69,14 @@ final class JvmDiscovery {
                 String executable = optionalString(commandMethod.invoke(info));
                 String commandLine = optionalString(commandLineMethod.invoke(info));
                 if (isJavaExecutable(executable)) {
-                    put(found, pid, commandLine == null ? executable : commandLine);
+                    String discovered = commandLine;
+                    if (discovered == null) {
+                        discovered = executable;
+                        String parent = parentExecutable(
+                            handle, parentMethod, infoMethod, commandMethod);
+                        if (parent != null) discovered += " [parent=" + parent + ']';
+                    }
+                    put(found, pid, discovered);
                 }
             }
             return true;
@@ -63,6 +86,23 @@ final class JvmDiscovery {
             return false;
         } finally {
             if (stream != null) stream.close();
+        }
+    }
+
+    private static String parentExecutable(
+        Object handle,
+        Method parentMethod,
+        Method infoMethod,
+        Method commandMethod) {
+        try {
+            Object rawParent = parentMethod.invoke(handle);
+            if (!(rawParent instanceof Optional<?>)) return null;
+            Optional<?> parent = (Optional<?>) rawParent;
+            if (!parent.isPresent()) return null;
+            Object parentInfo = infoMethod.invoke(parent.get());
+            return optionalString(commandMethod.invoke(parentInfo));
+        } catch (Throwable unavailable) {
+            return null;
         }
     }
 
