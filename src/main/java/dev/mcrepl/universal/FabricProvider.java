@@ -302,6 +302,80 @@ final class FabricProvider {
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
     }
 
+    /** Exact official/intermediary edge reusable independently of the target loader. */
+    static MappedSourceProvider.IntermediaryBridge intermediaryBridge(
+        final String version,
+        final String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        final boolean verbose) throws Exception {
+        Profile profile = Profile.forVersion(version);
+        if (profile.intermediarySha256 == null) {
+            throw new IllegalArgumentException(
+                "Fabric " + version + " has no official->intermediary mapping edge");
+        }
+        final ArtifactCache.Resolved artifact = cache.fetch(
+            "fabric", "intermediary/" + version,
+            new URL("https://maven.fabricmc.net/net/fabricmc/intermediary/" + version
+                + "/intermediary-" + version + ".jar"),
+            "SHA-256", profile.intermediarySha256,
+            ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
+        final NameMappings mappings = NameMappings.parseTinyV1(
+            MappingArtifacts.readTiny(artifact.file, "Fabric"));
+        if (mappings.classCount() == 0 || mappings.methodCount() == 0) {
+            throw new IOException("Fabric Intermediary mappings are empty for " + version);
+        }
+        final MojangProvider.Distribution distribution = MojangProvider.resolveDistribution(
+            version, side, cache, offline, refresh);
+        String key = YARN_ENGINE_VERSION + "\nportable-intermediary\n" + version + '\n' + side + '\n'
+            + ArtifactCache.sha256(distribution.gameJar) + '\n' + artifact.sha256;
+        File intermediaryJar = cache.prepared(key, new ArtifactCache.PreparedBuilder() {
+            @Override
+            public void build(File output) throws Exception {
+                if (verbose) {
+                    System.err.println("[mcrepl] generating portable Fabric intermediary "
+                        + side + " JAR for " + version);
+                }
+                MojangProvider.remapJar(
+                    distribution.gameJar, output,
+                    mappings.namedToObfuscated(ClassHierarchy.fromJar(distribution.gameJar)));
+            }
+        });
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("edge", "official->intermediary");
+        report.put("provider", "fabric");
+        report.put("minecraftVersion", version);
+        report.put("side", side);
+        report.put("artifactSha256", artifact.sha256);
+        report.put("officialJarSha256", ArtifactCache.sha256(distribution.gameJar));
+        report.put("intermediaryJarSha256", ArtifactCache.sha256(intermediaryJar));
+        return new MappedSourceProvider.IntermediaryBridge(
+            distribution.gameJar, intermediaryJar, mappings, report);
+    }
+
+    /** Portable Yarn source names ending in intermediary, with no Fabric runtime required. */
+    static MappedSourceProvider.Resolution resolvePortableYarn(
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        Map<String, Object> target = new LinkedHashMap<String, Object>();
+        target.put("loader", "fabric");
+        target.put("distributionSide", side);
+        target.put("minecraftVersion", version);
+        target.put("minecraftVersionConfidence", "authoritative");
+        target.put("loaderVersion", "mapping-graph");
+        target.put("runtimeNamespace", "intermediary");
+        target.put("runtimeNamespaceRaw", "intermediary");
+        target.put("gameArtifacts", new ArrayList<Object>());
+        Map<String, Object> info = new LinkedHashMap<String, Object>();
+        info.put("target", target);
+        return resolve(info, "yarn", version, cache, offline, refresh, verbose);
+    }
+
     private static boolean reversedYarnColumns(String text, String version) throws IOException {
         int conventional = 0;
         int reversed = 0;

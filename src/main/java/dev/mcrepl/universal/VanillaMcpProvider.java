@@ -16,6 +16,26 @@ final class VanillaMcpProvider {
 
     private VanillaMcpProvider() {}
 
+    /** Builds MCP source names through Mojang official names without binding to a runtime loader. */
+    static MappedSourceProvider.Resolution resolvePortable(
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        Map<String, Object> target = new LinkedHashMap<String, Object>();
+        target.put("loader", "vanilla");
+        target.put("distributionSide", side);
+        target.put("minecraftVersion", version);
+        target.put("minecraftVersionConfidence", "authoritative");
+        target.put("runtimeNamespace", MojangProvider.runtimeNamespace(version, side));
+        target.put("gameArtifacts", new ArrayList<Object>());
+        Map<String, Object> info = new LinkedHashMap<String, Object>();
+        info.put("target", target);
+        return resolve(info, version, cache, offline, refresh, verbose);
+    }
+
     static boolean supportsVersion(String version) {
         return ForgeProvider.supportsMcpVersion(version) || DIRECT_PROFILES.containsKey(version);
     }

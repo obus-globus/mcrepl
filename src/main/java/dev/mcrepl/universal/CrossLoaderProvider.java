@@ -1,0 +1,209 @@
+package dev.mcrepl.universal;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Explicit exact-version mapping-graph routes whose source names are independent of runtime loader. */
+final class CrossLoaderProvider {
+    private CrossLoaderProvider() {}
+
+    static boolean supports(String loader, String sourceNamespace) {
+        return ("fabric".equals(loader) || "legacy-fabric".equals(loader))
+                && "mcp".equals(sourceNamespace)
+            || "forge".equals(loader) && "yarn".equals(sourceNamespace);
+    }
+
+    static List<Map<String, Object>> catalogRoutes() {
+        List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
+        addMcpFabricRoutes(result, FabricProvider.catalogProfiles(), "fabric");
+        addMcpFabricRoutes(result, LegacyFabricProvider.catalogProfiles(), "legacy-fabric");
+        Map<String, Map<String, Object>> fabric = byVersion(FabricProvider.catalogProfiles());
+        for (Map<String, Object> forge : ForgeProvider.catalogProfiles()) {
+            String version = string(forge.get("minecraftVersion"));
+            Map<String, Object> fabricProfile = fabric.get(version);
+            if (fabricProfile == null || !"mojmap".equals(forge.get("sourceNamespace"))) continue;
+            Object rawNamespaces = fabricProfile.get("sourceNamespaces");
+            if (!(rawNamespaces instanceof List) || !((List<?>) rawNamespaces).contains("yarn")) continue;
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("provider", "mapping-graph");
+            row.put("minecraftVersion", version);
+            row.put("loader", "forge");
+            row.put("sourceNamespace", "yarn");
+            row.put("runtimeNamespace", forge.get("runtimeNamespace"));
+            row.put("mappingPipeline", "yarn->intermediary->official->" + forge.get("runtimeNamespace"));
+            result.add(row);
+        }
+        return result;
+    }
+
+    private static void addMcpFabricRoutes(
+        List<Map<String, Object>> result,
+        List<Map<String, Object>> runtimeProfiles,
+        String loader) {
+        for (Map<String, Object> runtime : runtimeProfiles) {
+            String version = string(runtime.get("minecraftVersion"));
+            if (!VanillaMcpProvider.supportsVersion(version)) continue;
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("provider", "mapping-graph");
+            row.put("minecraftVersion", version);
+            row.put("loader", loader);
+            row.put("sourceNamespace", "mcp");
+            row.put("runtimeNamespace", "intermediary");
+            row.put("mappingPipeline", "mcp->srg->official->intermediary");
+            result.add(row);
+        }
+    }
+
+    private static Map<String, Map<String, Object>> byVersion(List<Map<String, Object>> profiles) {
+        Map<String, Map<String, Object>> result = new LinkedHashMap<String, Map<String, Object>>();
+        for (Map<String, Object> profile : profiles) {
+            result.put(string(profile.get("minecraftVersion")), profile);
+        }
+        return result;
+    }
+
+    static MappedSourceProvider.Resolution resolve(
+        Map<String, Object> targetInfo,
+        String sourceNamespace,
+        String requestedVersion,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        Map<String, Object> target = object(targetInfo.get("target"), "target identity");
+        String loader = string(target.get("loader"));
+        String side = string(target.get("distributionSide"));
+        if (!"client".equals(side) && !"dedicated-server".equals(side)) {
+            throw new IllegalArgumentException(
+                "cross-loader mappings require a client or dedicated-server target; detected side=" + side);
+        }
+        String detectedVersion = string(target.get("minecraftVersion"));
+        String version = requestedVersion == null ? detectedVersion : requestedVersion;
+        if (version == null || version.isEmpty()) {
+            throw new IllegalArgumentException(
+                "cross-loader mappings require an exact target version or --minecraft");
+        }
+        if (detectedVersion != null && !detectedVersion.equals(version)) {
+            throw new IllegalArgumentException(
+                "requested Minecraft " + version + " but target reports " + detectedVersion);
+        }
+        if (("fabric".equals(loader) || "legacy-fabric".equals(loader))
+            && "mcp".equals(sourceNamespace)) {
+            return mcpToFabric(
+                targetInfo, target, loader, version, side,
+                cache, offline, refresh, verbose);
+        }
+        if ("forge".equals(loader) && "yarn".equals(sourceNamespace)) {
+            return yarnToForge(
+                targetInfo, version, side, cache, offline, refresh, verbose);
+        }
+        throw new IllegalArgumentException(
+            "no exact cross-loader mapping route from " + sourceNamespace + " to loader " + loader);
+    }
+
+    private static MappedSourceProvider.Resolution mcpToFabric(
+        Map<String, Object> targetInfo,
+        Map<String, Object> target,
+        String loader,
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        if (!"authoritative".equals(string(target.get("minecraftVersionConfidence")))) {
+            throw new IllegalArgumentException(
+                "MCP->" + loader + " requires authoritative target Minecraft metadata");
+        }
+        String loaderVersion = string(target.get("loaderVersion"));
+        if (loaderVersion == null || loaderVersion.isEmpty()) {
+            throw new IllegalArgumentException("MCP->" + loader + " requires loader version evidence");
+        }
+        String runtime = string(target.get("runtimeNamespace"));
+        String rawRuntime = string(target.get("runtimeNamespaceRaw"));
+        if (rawRuntime == null) rawRuntime = runtime;
+        if (!"intermediary".equals(runtime) || !"intermediary".equals(rawRuntime)) {
+            throw new IllegalArgumentException(
+                "MCP->" + loader + " requires intermediary runtime; detected "
+                    + runtime + " (raw=" + rawRuntime + ')');
+        }
+
+        MappedSourceProvider.Resolution source = VanillaMcpProvider.resolvePortable(
+            version, side, cache, offline, refresh, verbose);
+        MappedSourceProvider.IntermediaryBridge bridge = "legacy-fabric".equals(loader)
+            ? LegacyFabricProvider.intermediaryBridge(
+                version, side, cache, offline, refresh, verbose)
+            : FabricProvider.intermediaryBridge(
+                version, side, cache, offline, refresh, verbose);
+        List<MappedSourceProvider.Stage> stages =
+            new ArrayList<MappedSourceProvider.Stage>(source.stages);
+        stages.add(new MappedSourceProvider.Stage(
+            "official-to-intermediary",
+            bridge.officialJar,
+            bridge.officialToIntermediary));
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("provider", "mapping-graph");
+        report.put("sourceNamespace", "mcp");
+        report.put("runtimeLoader", loader);
+        report.put("minecraftVersion", version);
+        report.put("side", side);
+        report.put("loaderVersion", loaderVersion);
+        report.put("runtimeNamespace", runtime);
+        report.put("mappingPipeline", "mcp->srg->official->intermediary");
+        report.put("sourceProfile", source.report);
+        report.put("runtimeBridge", bridge.report);
+        return new MappedSourceProvider.Resolution(source.compileClasspath, stages, report);
+    }
+
+    private static MappedSourceProvider.Resolution yarnToForge(
+        Map<String, Object> targetInfo,
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        MappedSourceProvider.Resolution source = FabricProvider.resolvePortableYarn(
+            version, side, cache, offline, refresh, verbose);
+        MappedSourceProvider.IntermediaryBridge intermediary = FabricProvider.intermediaryBridge(
+            version, side, cache, offline, refresh, verbose);
+        MappedSourceProvider.RuntimeBridge runtime = ForgeProvider.runtimeFromOfficial(
+            targetInfo, version, cache, offline, refresh, verbose);
+        List<MappedSourceProvider.Stage> stages =
+            new ArrayList<MappedSourceProvider.Stage>(source.stages);
+        stages.add(new MappedSourceProvider.Stage(
+            "intermediary-to-official",
+            intermediary.intermediaryJar,
+            intermediary.officialToIntermediary.inverted()));
+        stages.addAll(runtime.stages);
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("provider", "mapping-graph");
+        report.put("sourceNamespace", "yarn");
+        report.put("runtimeLoader", "forge");
+        report.put("minecraftVersion", version);
+        report.put("side", side);
+        report.put("mappingPipeline", stageNames(stages));
+        report.put("sourceProfile", source.report);
+        report.put("intermediaryBridge", intermediary.report);
+        report.put("runtimeBridge", runtime.report);
+        return new MappedSourceProvider.Resolution(source.compileClasspath, stages, report);
+    }
+
+    private static List<String> stageNames(List<MappedSourceProvider.Stage> stages) {
+        List<String> result = new ArrayList<String>();
+        for (MappedSourceProvider.Stage stage : stages) result.add(stage.name);
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> object(Object value, String label) {
+        if (!(value instanceof Map)) throw new IllegalArgumentException(label + " is absent or invalid");
+        return (Map<String, Object>) value;
+    }
+
+    private static String string(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+}

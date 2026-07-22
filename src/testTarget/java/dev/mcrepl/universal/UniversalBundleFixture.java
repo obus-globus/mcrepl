@@ -1,0 +1,153 @@
+package dev.mcrepl.universal;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+
+/** Launchless deterministic-bundle, selector, integrity, and Java-baseline proofs. */
+public final class UniversalBundleFixture {
+    private static final String SOURCE_HASH =
+        "0000000000000000000000000000000000000000000000000000000000000000";
+
+    private UniversalBundleFixture() {}
+
+    public static void main(String[] arguments) throws Exception {
+        UniversalBundle.Variant old = variant(
+            "1.7.10", "forge", "client", "forge-srg:1.7.10", 8, "fixture.Legacy", "legacy");
+        UniversalBundle.Variant modern = variant(
+            "1.21.4", "fabric", "server", "intermediary", 21, "fixture.Modern", "modern");
+        byte[] first = UniversalBundle.pack(SOURCE_HASH, "fixture-catalog", Arrays.asList(modern, old));
+        byte[] second = UniversalBundle.pack(SOURCE_HASH, "fixture-catalog", Arrays.asList(old, modern));
+        check(Arrays.equals(first, second), "bundle bytes are deterministic regardless of input order");
+        check(!new String(first, StandardCharsets.ISO_8859_1).contains("class UniversalFixture"),
+            "bundle does not contain source");
+
+        UniversalBundle.Selected selectedOld = UniversalBundle.select(
+            first, target("1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
+        check("fixture.Legacy".equals(selectedOld.entryClass), "old entry class");
+        check(selectedOld.selector.contains("1.7.10/forge/client"), "old selector report");
+        SubmissionArchive.Decoded decodedOld = SubmissionArchive.decode(selectedOld.submissionArchive, 8);
+        check(decodedOld.classes.containsKey("fixture.Legacy"), "old class selected");
+
+        UniversalBundle.Selected selectedModern = UniversalBundle.select(
+            first, target("1.21.4", "fabric", "dedicated-server", "intermediary", 21));
+        check("fixture.Modern".equals(selectedModern.entryClass), "modern entry class");
+        SubmissionArchive.Decoded decodedModern = SubmissionArchive.decode(
+            selectedModern.submissionArchive, 21);
+        check(decodedModern.classes.containsKey("fixture.Modern"), "modern class selected");
+
+        expectFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.select(first, target(
+                    "1.20.1", "fabric", "client", "intermediary", 17));
+            }
+        }, "no variant");
+        expectFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.select(first, target(
+                    "1.21.4", "fabric", "server", "intermediary", 17));
+            }
+        }, "requires Java 21");
+
+        final byte[] corrupt = first.clone();
+        corrupt[corrupt.length / 2] ^= 1;
+        expectAnyFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.select(corrupt, target(
+                    "1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
+            }
+        });
+        System.out.println("Universal bundle fixture passed: bytes=" + first.length);
+    }
+
+    private static UniversalBundle.Variant variant(
+        String version,
+        String loader,
+        String side,
+        String namespace,
+        int javaFeature,
+        String className,
+        String result) {
+        Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
+        classes.put(className, makeClass(className, javaFeature, result));
+        Map<String, Object> provenance = new LinkedHashMap<String, Object>();
+        provenance.put("mappingPipeline", "fixture");
+        return new UniversalBundle.Variant(
+            version, loader, side, namespace, javaFeature, className, classes, provenance);
+    }
+
+    private static byte[] makeClass(String binaryName, int javaFeature, String result) {
+        int major = javaFeature + 44;
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(major, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+            binaryName.replace('.', '/'), null, "java/lang/Object", null);
+        MethodVisitor constructor = writer.visitMethod(
+            Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        constructor.visitCode();
+        constructor.visitVarInsn(Opcodes.ALOAD, 0);
+        constructor.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        constructor.visitInsn(Opcodes.RETURN);
+        constructor.visitMaxs(1, 1);
+        constructor.visitEnd();
+        MethodVisitor run = writer.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "run", "()Ljava/lang/String;", null, null);
+        run.visitCode();
+        run.visitLdcInsn(result);
+        run.visitInsn(Opcodes.ARETURN);
+        run.visitMaxs(1, 0);
+        run.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static Map<String, Object> target(
+        String version,
+        String loader,
+        String side,
+        String namespace,
+        int javaFeature) {
+        Map<String, Object> target = new LinkedHashMap<String, Object>();
+        target.put("minecraftVersion", version);
+        target.put("loader", loader);
+        target.put("distributionSide", side);
+        target.put("runtimeNamespace", namespace);
+        Map<String, Object> info = new LinkedHashMap<String, Object>();
+        info.put("javaFeature", Integer.valueOf(javaFeature));
+        info.put("target", target);
+        return info;
+    }
+
+    private static void expectFailure(CheckedRunnable action, String text) throws Exception {
+        try {
+            action.run();
+            throw new AssertionError("expected failure containing " + text);
+        } catch (IllegalArgumentException expected) {
+            check(String.valueOf(expected.getMessage()).contains(text),
+                "failure contains " + text + ": " + expected.getMessage());
+        }
+    }
+
+    private static void expectAnyFailure(CheckedRunnable action) throws Exception {
+        try {
+            action.run();
+            throw new AssertionError("expected corrupt bundle failure");
+        } catch (Exception expected) {
+            // Any checked/argument/ZIP integrity failure is correct for deliberately corrupt bytes.
+        }
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private interface CheckedRunnable {
+        void run() throws Exception;
+    }
+}

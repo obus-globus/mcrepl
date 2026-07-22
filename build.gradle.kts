@@ -21,11 +21,12 @@ dependencyLocking {
 
 val loaderStubs by sourceSets.creating
 val hookBridge by sourceSets.creating
+val universalFrontend by sourceSets.creating
 val testTarget by sourceSets.creating
 val testSnippet by sourceSets.creating
 
 sourceSets.main {
-    compileClasspath += loaderStubs.output
+    compileClasspath += loaderStubs.output + universalFrontend.output
 }
 
 dependencies {
@@ -36,16 +37,17 @@ dependencies {
 }
 
 sourceSets.named("testTarget") {
-    compileClasspath += sourceSets.main.get().output + configurations.runtimeClasspath.get()
-    runtimeClasspath += output + compileClasspath + hookBridge.output
+    compileClasspath += sourceSets.main.get().output + universalFrontend.output + configurations.runtimeClasspath.get()
+    runtimeClasspath += output + compileClasspath + hookBridge.output + universalFrontend.output
 }
 
 tasks.named("compileJava") {
-    dependsOn(tasks.named("compileLoaderStubsJava"))
+    dependsOn(tasks.named("compileLoaderStubsJava"), tasks.named("compileUniversalFrontendJava"))
 }
 
 tasks.named("compileTestTargetJava") {
-    dependsOn(tasks.named("compileJava"), tasks.named("hookBridgeClasses"))
+    dependsOn(tasks.named("compileJava"), tasks.named("hookBridgeClasses"),
+        tasks.named("universalFrontendClasses"))
 }
 
 val hookBridgeJar by tasks.registering(Jar::class) {
@@ -57,7 +59,12 @@ val hookBridgeJar by tasks.registering(Jar::class) {
 
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
-    options.release.set(8)
+    if (name == "compileUniversalFrontendJava") {
+        sourceCompatibility = "8"
+        targetCompatibility = "8"
+    } else {
+        options.release.set(8)
+    }
     options.compilerArgs.addAll(listOf("-Xlint:all,-options"))
 }
 
@@ -92,6 +99,7 @@ tasks.shadowJar {
     exclude("module-info.class")
     relocate("org.objectweb.asm", "dev.mcrepl.universal.internal.asm")
     relocate("org.tukaani.xz", "dev.mcrepl.universal.internal.xz")
+    from(universalFrontend.output)
     manifest.inheritFrom(tasks.jar.get().manifest)
 }
 
@@ -305,6 +313,35 @@ tasks.register<JavaExec>("verifySourcePreparation") {
     args(layout.projectDirectory.file("src/testSnippet/java/spike/RuntimeSourceSnippet.java").asFile.absolutePath)
 }
 
+tasks.register<JavaExec>("verifyUniversalSource") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.UniversalSourceFixture")
+}
+
+tasks.register<JavaExec>("verifyUniversalBundle") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.UniversalBundleFixture")
+}
+
+tasks.register<JavaExec>("verifyReleaseCatalog") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.ReleaseCatalogFixture")
+}
+
+tasks.register<JavaExec>("verifyAttachedTargetSnapshot") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.AttachedTargetSnapshotFixture")
+    args(layout.buildDirectory.dir("fixtures").get().asFile.absolutePath)
+}
+
 tasks.register<JavaExec>("verifyTargetIdentity") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -434,6 +471,9 @@ tasks.register("prepareMcRepl") {
         verifyUniversalJar, tasks.named("verifyGateDTransform"), tasks.named("verifyHookCatalog"),
         tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyExplicitDiscovery"),
         tasks.named("verifyAttachBackends"), tasks.named("verifySourcePreparation"),
+        tasks.named("verifyUniversalSource"),
+        tasks.named("verifyUniversalBundle"),
+        tasks.named("verifyAttachedTargetSnapshot"),
         tasks.named("verifyTargetIdentity"), tasks.named("verifyRuntimeDetector"),
         tasks.named("verifyNameMappings"),
         tasks.named("verifyMappingCatalog"), tasks.named("verifyCliHelp"),

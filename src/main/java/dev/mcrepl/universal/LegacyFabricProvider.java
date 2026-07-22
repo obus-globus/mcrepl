@@ -180,6 +180,54 @@ final class LegacyFabricProvider {
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
     }
 
+    /** Exact Legacy Fabric official/intermediary edge for cross-loader source namespaces. */
+    static MappedSourceProvider.IntermediaryBridge intermediaryBridge(
+        final String version,
+        final String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        final boolean verbose) throws Exception {
+        Profile profile = Profile.forVersion(version);
+        final ArtifactCache.Resolved artifact = cache.fetch(
+            "legacy-fabric", "intermediary/" + version,
+            new URL("https://maven.legacyfabric.net/net/legacyfabric/intermediary/" + version
+                + "/intermediary-" + version + ".jar"),
+            "SHA-256", profile.intermediarySha256,
+            ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
+        final NameMappings mappings = NameMappings.parseTinyV1(
+            MappingArtifacts.readTiny(artifact.file, "Legacy Fabric Intermediary"));
+        if (mappings.classCount() == 0 || mappings.methodCount() == 0) {
+            throw new IOException("Legacy Fabric Intermediary mappings are empty for " + version);
+        }
+        final MojangProvider.Distribution distribution = MojangProvider.resolveDistribution(
+            version, side, cache, offline, refresh);
+        String key = ENGINE_VERSION + "\nportable-intermediary\n" + version + '\n' + side + '\n'
+            + ArtifactCache.sha256(distribution.gameJar) + '\n' + artifact.sha256;
+        File intermediaryJar = cache.prepared(key, new ArtifactCache.PreparedBuilder() {
+            @Override
+            public void build(File output) throws Exception {
+                if (verbose) {
+                    System.err.println("[mcrepl] generating portable Legacy Fabric intermediary "
+                        + side + " JAR for " + version);
+                }
+                MojangProvider.remapJar(
+                    distribution.gameJar, output,
+                    mappings.namedToObfuscated(ClassHierarchy.fromJar(distribution.gameJar)));
+            }
+        });
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("edge", "official->intermediary");
+        report.put("provider", "legacy-fabric");
+        report.put("minecraftVersion", version);
+        report.put("side", side);
+        report.put("artifactSha256", artifact.sha256);
+        report.put("officialJarSha256", ArtifactCache.sha256(distribution.gameJar));
+        report.put("intermediaryJarSha256", ArtifactCache.sha256(intermediaryJar));
+        return new MappedSourceProvider.IntermediaryBridge(
+            distribution.gameJar, intermediaryJar, mappings, report);
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> object(Object value, String label) {
         if (!(value instanceof Map)) {

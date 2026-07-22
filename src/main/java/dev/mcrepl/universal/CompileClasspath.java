@@ -34,6 +34,14 @@ final class CompileClasspath {
         scan(userEntries, classes, true);
     }
 
+    /** Models JVM classpath order: target duplicates are first-wins, user additions may not shadow. */
+    static void validateTargetClasspath(List<File> targetEntries, List<File> userEntries)
+        throws Exception {
+        Map<String, Definition> classes = new LinkedHashMap<String, Definition>();
+        scan(targetEntries, classes, false);
+        scan(userEntries, classes, true);
+    }
+
     private static void scan(
         List<File> entries,
         Map<String, Definition> classes,

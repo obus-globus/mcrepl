@@ -25,6 +25,11 @@ final class MappedSourceProvider {
         }
         Map<String, Object> target = (Map<String, Object>) rawTarget;
         String loader = string(target.get("loader"));
+        if (CrossLoaderProvider.supports(loader, sourceNamespace)) {
+            return CrossLoaderProvider.resolve(
+                targetInfo, sourceNamespace, requestedVersion,
+                cache, offline, refresh, verbose);
+        }
         if ("vanilla".equals(loader)) {
             if ("feather".equals(sourceNamespace)) {
                 return VanillaFeatherProvider.resolve(
@@ -95,6 +100,34 @@ final class MappedSourceProvider {
             this.name = name;
             this.sourceHierarchyJar = sourceHierarchyJar;
             this.mappings = mappings;
+        }
+    }
+
+    static final class IntermediaryBridge {
+        final File officialJar;
+        final File intermediaryJar;
+        final NameMappings officialToIntermediary;
+        final Map<String, Object> report;
+
+        IntermediaryBridge(
+            File officialJar,
+            File intermediaryJar,
+            NameMappings officialToIntermediary,
+            Map<String, Object> report) {
+            this.officialJar = officialJar;
+            this.intermediaryJar = intermediaryJar;
+            this.officialToIntermediary = officialToIntermediary;
+            this.report = report;
+        }
+    }
+
+    static final class RuntimeBridge {
+        final List<Stage> stages;
+        final Map<String, Object> report;
+
+        RuntimeBridge(List<Stage> stages, Map<String, Object> report) {
+            this.stages = Collections.unmodifiableList(new ArrayList<Stage>(stages));
+            this.report = report;
         }
     }
 }

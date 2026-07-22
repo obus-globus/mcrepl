@@ -59,6 +59,10 @@ final class ArtifactCache {
         return new File(new File(System.getProperty("user.home", "."), ".cache"), "mcrepl");
     }
 
+    File root() {
+        return root;
+    }
+
     Resolved fetch(
         String provider,
         String logicalId,

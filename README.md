@@ -44,6 +44,9 @@ java -jar mcrepl.jar run <fabric-pid> Example.java --source-namespace=mojmap --m
 java -jar mcrepl.jar run <fabric-1.21.4-pid> Example.java --source-namespace=yarn --mode=server-main
 java -jar mcrepl.jar run <legacy-fabric-pid> Example.java --source-namespace=yarn --mode=server-main
 java -jar mcrepl.jar run <forge-1.7.10-pid> Example.java --source-namespace=mcp --mode=server-main
+java -jar mcrepl.jar check UniversalExample.java
+java -jar mcrepl.jar build UniversalExample.java
+java -jar mcrepl.jar run <pid> UniversalExample.mcrepl --mode=server-main
 java -jar mcrepl.jar mappings status
 java -jar mcrepl.jar mappings status --minecraft=1.12.2 --loader=vanilla
 java -jar mcrepl.jar help run
@@ -59,8 +62,10 @@ entries: 21 MCP and 11 Feather. Later exact Vanilla filters resolve only officia
 metadata, report client/server availability and live-certification state, and do not download the
 game JAR. It accepts `--cache`, `--offline`, and `--refresh`.
 
-`runtime` source uses the target's native namespace and requires game/mod dependencies through
-`--classpath=<paths>`. The first friendly-name provider accepts any exact Vanilla version in the
+`runtime` source uses the target's native namespace. Attached compilation automatically references
+path-backed target game/mod classpath entries and records their paths and hashes as a reusable
+target snapshot; `--classpath=<paths>` adds explicit dependencies. Non-addressable virtual/nested
+loader origins are reported rather than silently omitted. The first friendly-name provider accepts any exact Vanilla version in the
 official manifest that publishes the requested side's Mojmap mappings, plus named 26.1+ identity
 distributions. Six dedicated-server boundaries from 1.14.4 through 26.2 are live-certified; the
 three newest profiles also have client/integrated-server proof. It resolves official Mojang metadata
@@ -100,11 +105,20 @@ an explicit Mojmap identity plan. Every required Forge artifact, userdev-declare
 name overlay is checksum-pinned. This covers the core Minecraft ABI; compile inputs
 are explicitly reported as unpatched, so Forge-added Minecraft members are not yet claimed.
 
+Universal source uses `@ReplTarget`, optional repeatable `@SourceMapping`, and member-level `@Ver`
+annotations from `dev.mcrepl.api`. `check` source-specializes, compiles, and dry-remaps every selected
+stable catalog target without launching Minecraft. `build` performs the same proof and writes a
+deterministic, source-free `.mcrepl` bundle; its default output is beside the `.java` file. The
+built-in catalog currently contains 214 version/loader combinations and treats client and dedicated
+server separately, for 428 possible compile targets. The canonical `.java` remains the maintained
+artifact. See `UNIVERSAL_REPL_SPEC.md` for the source and bundle contract.
+
 NeoForge has its own javafml entrypoint and metadata, runtime/side/version detection, and mod-only
 tick adapters for the original 1.20.2-1.20.4 event layout and the current split server/client tick
-events. All 13 generated NeoForge targets have exact Loader profiles. Mojmap source uses identity on
-the 12 named-runtime releases and an authenticated Mojmap→official→TSRG2 plan on the historical
-Forge-namespace 1.20.1 release. Live server execution passes that 1.20.1 release, the original
+events. The stable release catalog records all 22 available NeoForge/Minecraft combinations. Thirteen
+carry pinned representative Loader profiles; the other named-runtime releases use the same
+authoritative Mojmap identity provider. Mojmap source uses an authenticated
+Mojmap→official→TSRG2 plan on the historical Forge-namespace 1.20.1 release. Live server execution passes that 1.20.1 release, the original
 1.20.2 event layout, and the modern 1.21.4 layout.
 Historical 1.20.1 is identified as NeoForge through its platform-owned compatibility resource while
 continuing to use the event API it actually exposes.

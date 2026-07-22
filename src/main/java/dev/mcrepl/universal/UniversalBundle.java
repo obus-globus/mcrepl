@@ -1,0 +1,539 @@
+package dev.mcrepl.universal;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.CRC32;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+/** Deterministic, source-free universal REPL bundle and JRE-safe target selector. */
+final class UniversalBundle {
+    static final String MANIFEST = "META-INF/mcrepl.json";
+    static final int SCHEMA = 1;
+    static final int MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
+    static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+    static final int MAX_VARIANTS = 4096;
+    static final int MAX_TOTAL_ENTRIES = 65536;
+
+    private UniversalBundle() {}
+
+    static byte[] pack(
+        String sourceSha256,
+        String catalogIdentity,
+        List<Variant> supplied) throws Exception {
+        requireSha256(sourceSha256, "source SHA-256");
+        requireText(catalogIdentity, "catalog identity", 512);
+        if (supplied == null || supplied.isEmpty() || supplied.size() > MAX_VARIANTS) {
+            throw new IllegalArgumentException("bundle variant count is outside 1.." + MAX_VARIANTS);
+        }
+        List<Variant> variants = new ArrayList<Variant>(supplied);
+        Collections.sort(variants, new Comparator<Variant>() {
+            @Override
+            public int compare(Variant left, Variant right) {
+                return left.selectorKey().compareTo(right.selectorKey());
+            }
+        });
+
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        List<Object> manifestVariants = new ArrayList<Object>();
+        String previousSelector = null;
+        for (int index = 0; index < variants.size(); index++) {
+            Variant variant = variants.get(index);
+            String selector = variant.selectorKey();
+            if (selector.equals(previousSelector)) {
+                throw new IllegalArgumentException("duplicate bundle target selector " + selector);
+            }
+            previousSelector = selector;
+            SubmissionArchive.pack(variant.classes);
+
+            String id = String.format(Locale.ROOT, "v%05d", Integer.valueOf(index));
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("id", id);
+            row.put("minecraftVersion", variant.minecraftVersion);
+            row.put("loader", variant.loader);
+            row.put("side", variant.side);
+            if (variant.runtimeNamespace != null) row.put("runtimeNamespace", variant.runtimeNamespace);
+            row.put("minimumJavaFeature", Integer.valueOf(variant.minimumJavaFeature));
+            row.put("entryClass", variant.entryClass);
+            row.put("provenance", variant.provenance);
+
+            List<Object> classes = new ArrayList<Object>();
+            List<String> names = new ArrayList<String>(variant.classes.keySet());
+            Collections.sort(names);
+            for (String name : names) {
+                byte[] bytes = variant.classes.get(name);
+                String path = "variants/" + id + '/' + name.replace('.', '/') + ".class";
+                if (entries.put(path, bytes.clone()) != null) {
+                    throw new IllegalArgumentException("duplicate bundle class path " + path);
+                }
+                Map<String, Object> classRow = new LinkedHashMap<String, Object>();
+                classRow.put("name", name);
+                classRow.put("path", path);
+                classRow.put("size", Integer.valueOf(bytes.length));
+                classRow.put("sha256", sha256(bytes));
+                classes.add(classRow);
+            }
+            row.put("classes", classes);
+            manifestVariants.add(row);
+        }
+
+        Map<String, Object> manifest = new LinkedHashMap<String, Object>();
+        manifest.put("format", "mcrepl-universal");
+        manifest.put("schema", Integer.valueOf(SCHEMA));
+        manifest.put("toolVersion", Bootstrap.VERSION);
+        manifest.put("sourceSha256", sourceSha256);
+        manifest.put("catalogIdentity", catalogIdentity);
+        manifest.put("variants", manifestVariants);
+        byte[] manifestBytes = Json.encode(manifest).getBytes(StandardCharsets.UTF_8);
+        if (manifestBytes.length > MAX_MANIFEST_BYTES) {
+            throw new IllegalArgumentException("bundle manifest exceeds " + MAX_MANIFEST_BYTES + " bytes");
+        }
+        entries.put(MANIFEST, manifestBytes);
+        return zip(entries);
+    }
+
+    static Selected select(byte[] bundle, Map<String, Object> targetInfo) throws Exception {
+        if (bundle == null || bundle.length == 0 || bundle.length > MAX_BUNDLE_BYTES) {
+            throw new IllegalArgumentException("bundle size is outside 1.." + MAX_BUNDLE_BYTES);
+        }
+        Map<String, byte[]> entries = unzip(bundle);
+        byte[] manifestBytes = entries.get(MANIFEST);
+        if (manifestBytes == null) throw new IllegalArgumentException("bundle has no " + MANIFEST);
+        if (manifestBytes.length > MAX_MANIFEST_BYTES) {
+            throw new IllegalArgumentException("bundle manifest exceeds " + MAX_MANIFEST_BYTES + " bytes");
+        }
+        Map<String, Object> manifest = Json.decodeObject(
+            new String(manifestBytes, StandardCharsets.UTF_8));
+        requireEquals("mcrepl-universal", string(manifest.get("format"), "manifest format"),
+            "manifest format");
+        if (number(manifest.get("schema"), "manifest schema") != SCHEMA) {
+            throw new IllegalArgumentException("unsupported bundle schema " + manifest.get("schema"));
+        }
+        requireText(string(manifest.get("toolVersion"), "tool version"), "tool version", 128);
+        requireSha256(string(manifest.get("sourceSha256"), "source SHA-256"), "source SHA-256");
+        requireText(string(manifest.get("catalogIdentity"), "catalog identity"), "catalog identity", 512);
+        List<Object> rows = list(manifest.get("variants"), "manifest variants");
+        if (rows.isEmpty() || rows.size() > MAX_VARIANTS) {
+            throw new IllegalArgumentException("bundle variant count is outside 1.." + MAX_VARIANTS);
+        }
+
+        RuntimeTarget runtime = RuntimeTarget.from(targetInfo);
+        Set<String> referenced = new LinkedHashSet<String>();
+        referenced.add(MANIFEST);
+        List<DecodedVariant> decoded = new ArrayList<DecodedVariant>();
+        Set<String> ids = new LinkedHashSet<String>();
+        Set<String> selectors = new LinkedHashSet<String>();
+        for (Object rawRow : rows) {
+            DecodedVariant variant = DecodedVariant.decode(
+                object(rawRow, "bundle variant"), entries, referenced);
+            if (!ids.add(variant.id)) throw new IllegalArgumentException("duplicate bundle variant id " + variant.id);
+            if (!selectors.add(variant.selectorKey())) {
+                throw new IllegalArgumentException("duplicate bundle target selector " + variant.selectorKey());
+            }
+            decoded.add(variant);
+        }
+        if (!referenced.equals(entries.keySet())) {
+            Set<String> unexpected = new LinkedHashSet<String>(entries.keySet());
+            unexpected.removeAll(referenced);
+            throw new IllegalArgumentException("bundle contains unreferenced entries " + unexpected);
+        }
+
+        DecodedVariant selected = null;
+        List<String> available = new ArrayList<String>();
+        for (DecodedVariant variant : decoded) {
+            available.add(variant.selectorKey());
+            if (!variant.matches(runtime)) continue;
+            if (selected != null) {
+                throw new IllegalArgumentException("bundle target " + runtime
+                    + " ambiguously matches " + selected.selectorKey() + " and " + variant.selectorKey());
+            }
+            selected = variant;
+        }
+        if (selected == null) {
+            throw new IllegalArgumentException("bundle has no variant for " + runtime + "; available=" + available);
+        }
+        if (selected.minimumJavaFeature > runtime.javaFeature) {
+            throw new IllegalArgumentException("bundle variant " + selected.selectorKey()
+                + " requires Java " + selected.minimumJavaFeature + " but target has Java " + runtime.javaFeature);
+        }
+        return new Selected(
+            SubmissionArchive.pack(selected.classes), selected.entryClass, selected.selectorKey(),
+            string(manifest.get("sourceSha256"), "source SHA-256"));
+    }
+
+    private static byte[] zip(Map<String, byte[]> supplied) throws IOException {
+        if (supplied.size() > MAX_TOTAL_ENTRIES) throw new IllegalArgumentException("too many bundle entries");
+        List<String> names = new ArrayList<String>(supplied.keySet());
+        Collections.sort(names);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8);
+        try {
+            for (String name : names) {
+                safeEntryName(name);
+                byte[] value = supplied.get(name);
+                CRC32 crc = new CRC32();
+                crc.update(value);
+                ZipEntry entry = new ZipEntry(name);
+                entry.setMethod(ZipEntry.STORED);
+                entry.setSize(value.length);
+                entry.setCompressedSize(value.length);
+                entry.setCrc(crc.getValue());
+                entry.setTime(315532800000L);
+                zip.putNextEntry(entry);
+                zip.write(value);
+                zip.closeEntry();
+            }
+        } finally {
+            zip.close();
+        }
+        byte[] result = bytes.toByteArray();
+        if (result.length > MAX_BUNDLE_BYTES) {
+            throw new IllegalArgumentException("bundle exceeds " + MAX_BUNDLE_BYTES + " bytes");
+        }
+        return result;
+    }
+
+    private static Map<String, byte[]> unzip(byte[] bundle) throws IOException {
+        Map<String, byte[]> result = new LinkedHashMap<String, byte[]>();
+        ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bundle), StandardCharsets.UTF_8);
+        int expanded = 0;
+        try {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (entry.isDirectory()) throw new IllegalArgumentException("bundle directories are not permitted");
+                if (entry.getMethod() != ZipEntry.STORED) {
+                    throw new IllegalArgumentException("bundle entries must be stored: " + entry.getName());
+                }
+                String name = entry.getName();
+                safeEntryName(name);
+                int maximum = MANIFEST.equals(name) ? MAX_MANIFEST_BYTES : SubmissionArchive.MAX_CLASS_BYTES;
+                byte[] value = readBounded(zip, maximum);
+                expanded += value.length;
+                if (expanded > MAX_BUNDLE_BYTES) throw new IllegalArgumentException("expanded bundle is too large");
+                if (result.put(name, value) != null) {
+                    throw new IllegalArgumentException("duplicate bundle entry " + name);
+                }
+                if (result.size() > MAX_TOTAL_ENTRIES) throw new IllegalArgumentException("too many bundle entries");
+                zip.closeEntry();
+            }
+        } finally {
+            zip.close();
+        }
+        if (result.isEmpty()) throw new IllegalArgumentException("bundle ZIP is empty");
+        return result;
+    }
+
+    private static byte[] readBounded(ZipInputStream input, int maximum) throws IOException {
+        ByteArrayOutputStream result = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = input.read(buffer)) >= 0) {
+            if (result.size() > maximum - read) {
+                throw new IllegalArgumentException("bundle entry exceeds " + maximum + " bytes");
+            }
+            result.write(buffer, 0, read);
+        }
+        return result.toByteArray();
+    }
+
+    private static void safeEntryName(String name) {
+        if (name == null || name.isEmpty() || name.startsWith("/") || name.endsWith("/")
+            || name.indexOf('\\') >= 0 || name.contains("../") || name.contains("/./")
+            || name.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("unsafe bundle entry name " + name);
+        }
+        for (int index = 0; index < name.length(); index++) {
+            char value = name.charAt(index);
+            if (value < 0x20 || value > 0x7e) {
+                throw new IllegalArgumentException("bundle entry names must be printable ASCII");
+            }
+        }
+    }
+
+    private static String sha256(byte[] bytes) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+        StringBuilder result = new StringBuilder(64);
+        for (byte value : digest) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+        return result.toString();
+    }
+
+    private static void requireSha256(String value, String label) {
+        if (value == null || value.length() != 64) throw new IllegalArgumentException(label + " is invalid");
+        for (int index = 0; index < value.length(); index++) {
+            char digit = value.charAt(index);
+            if (!(digit >= '0' && digit <= '9') && !(digit >= 'a' && digit <= 'f')) {
+                throw new IllegalArgumentException(label + " must be lowercase hexadecimal");
+            }
+        }
+    }
+
+    private static void requireText(String value, String label, int maximum) {
+        if (value == null || value.isEmpty() || value.length() > maximum) {
+            throw new IllegalArgumentException(label + " is empty or too long");
+        }
+    }
+
+    private static void requireEquals(String expected, String actual, String label) {
+        if (!expected.equals(actual)) {
+            throw new IllegalArgumentException(label + " is " + actual + ", expected " + expected);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> object(Object value, String label) {
+        if (!(value instanceof Map)) throw new IllegalArgumentException(label + " is absent or invalid");
+        return (Map<String, Object>) value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> list(Object value, String label) {
+        if (!(value instanceof List)) throw new IllegalArgumentException(label + " is absent or invalid");
+        return (List<Object>) value;
+    }
+
+    private static String string(Object value, String label) {
+        if (!(value instanceof String)) throw new IllegalArgumentException(label + " is absent or invalid");
+        return (String) value;
+    }
+
+    private static int number(Object value, String label) {
+        if (!(value instanceof Number)) throw new IllegalArgumentException(label + " is absent or invalid");
+        long number = ((Number) value).longValue();
+        if (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException(label + " is outside integer range");
+        }
+        return (int) number;
+    }
+
+    static final class Variant {
+        final String minecraftVersion;
+        final String loader;
+        final String side;
+        final String runtimeNamespace;
+        final int minimumJavaFeature;
+        final String entryClass;
+        final Map<String, byte[]> classes;
+        final Map<String, Object> provenance;
+
+        Variant(
+            String minecraftVersion,
+            String loader,
+            String side,
+            String runtimeNamespace,
+            int minimumJavaFeature,
+            String entryClass,
+            Map<String, byte[]> classes,
+            Map<String, Object> provenance) {
+            this.minecraftVersion = normalized(minecraftVersion, "Minecraft version");
+            this.loader = normalizeLoader(loader);
+            this.side = normalizeSide(side);
+            this.runtimeNamespace = emptyToNull(runtimeNamespace);
+            if (minimumJavaFeature < 8 || minimumJavaFeature > 100) {
+                throw new IllegalArgumentException("minimum Java feature is invalid: " + minimumJavaFeature);
+            }
+            this.minimumJavaFeature = minimumJavaFeature;
+            this.entryClass = normalized(entryClass, "entry class");
+            if (classes == null || classes.isEmpty()) throw new IllegalArgumentException("variant has no classes");
+            Map<String, byte[]> copy = new LinkedHashMap<String, byte[]>();
+            for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
+                if (entry.getValue() == null) throw new IllegalArgumentException("variant has null class bytes");
+                copy.put(entry.getKey(), entry.getValue().clone());
+            }
+            if (!copy.containsKey(entryClass)) {
+                throw new IllegalArgumentException("variant entry class is absent: " + entryClass);
+            }
+            this.classes = Collections.unmodifiableMap(copy);
+            this.provenance = provenance == null
+                ? Collections.<String, Object>emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<String, Object>(provenance));
+        }
+
+        String selectorKey() {
+            return minecraftVersion + '/' + loader + '/' + side
+                + (runtimeNamespace == null ? "" : '/' + runtimeNamespace);
+        }
+    }
+
+    static final class Selected {
+        final byte[] submissionArchive;
+        final String entryClass;
+        final String selector;
+        final String sourceSha256;
+
+        Selected(byte[] submissionArchive, String entryClass, String selector, String sourceSha256) {
+            this.submissionArchive = submissionArchive.clone();
+            this.entryClass = entryClass;
+            this.selector = selector;
+            this.sourceSha256 = sourceSha256;
+        }
+    }
+
+    private static final class DecodedVariant {
+        final String id;
+        final String minecraftVersion;
+        final String loader;
+        final String side;
+        final String runtimeNamespace;
+        final int minimumJavaFeature;
+        final String entryClass;
+        final Map<String, byte[]> classes;
+
+        DecodedVariant(
+            String id,
+            String minecraftVersion,
+            String loader,
+            String side,
+            String runtimeNamespace,
+            int minimumJavaFeature,
+            String entryClass,
+            Map<String, byte[]> classes) {
+            this.id = id;
+            this.minecraftVersion = minecraftVersion;
+            this.loader = loader;
+            this.side = side;
+            this.runtimeNamespace = runtimeNamespace;
+            this.minimumJavaFeature = minimumJavaFeature;
+            this.entryClass = entryClass;
+            this.classes = classes;
+        }
+
+        static DecodedVariant decode(
+            Map<String, Object> row,
+            Map<String, byte[]> entries,
+            Set<String> referenced) throws Exception {
+            String id = string(row.get("id"), "variant id");
+            if (!id.matches("v[0-9]{5}")) throw new IllegalArgumentException("invalid variant id " + id);
+            String version = normalized(string(row.get("minecraftVersion"), "Minecraft version"),
+                "Minecraft version");
+            String loader = normalizeLoader(string(row.get("loader"), "loader"));
+            String side = normalizeSide(string(row.get("side"), "side"));
+            String namespace = row.containsKey("runtimeNamespace")
+                ? emptyToNull(string(row.get("runtimeNamespace"), "runtime namespace")) : null;
+            int minimumJava = number(row.get("minimumJavaFeature"), "minimum Java feature");
+            if (minimumJava < 8 || minimumJava > 100) {
+                throw new IllegalArgumentException("minimum Java feature is invalid: " + minimumJava);
+            }
+            String entryClass = normalized(string(row.get("entryClass"), "entry class"), "entry class");
+            object(row.get("provenance"), "variant provenance");
+            List<Object> classRows = list(row.get("classes"), "variant classes");
+            if (classRows.isEmpty() || classRows.size() > SubmissionArchive.MAX_CLASSES) {
+                throw new IllegalArgumentException("variant class count is outside 1.."
+                    + SubmissionArchive.MAX_CLASSES);
+            }
+            Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
+            for (Object rawClass : classRows) {
+                Map<String, Object> classRow = object(rawClass, "variant class");
+                String name = normalized(string(classRow.get("name"), "class name"), "class name");
+                String path = string(classRow.get("path"), "class path");
+                safeEntryName(path);
+                String expectedPrefix = "variants/" + id + '/';
+                if (!path.startsWith(expectedPrefix) || !path.endsWith(".class")) {
+                    throw new IllegalArgumentException("class path does not belong to variant " + id + ": " + path);
+                }
+                int size = number(classRow.get("size"), "class size");
+                String expectedHash = string(classRow.get("sha256"), "class SHA-256");
+                requireSha256(expectedHash, "class SHA-256");
+                byte[] bytes = entries.get(path);
+                if (bytes == null) throw new IllegalArgumentException("bundle class entry is absent: " + path);
+                if (!referenced.add(path)) throw new IllegalArgumentException("bundle class path is reused: " + path);
+                if (size != bytes.length) throw new IllegalArgumentException("class size mismatch for " + path);
+                if (!expectedHash.equals(sha256(bytes))) {
+                    throw new IllegalArgumentException("class SHA-256 mismatch for " + path);
+                }
+                if (classes.put(name, bytes) != null) throw new IllegalArgumentException("duplicate class " + name);
+            }
+            if (!classes.containsKey(entryClass)) {
+                throw new IllegalArgumentException("variant entry class is absent: " + entryClass);
+            }
+            SubmissionArchive.pack(classes);
+            return new DecodedVariant(id, version, loader, side, namespace,
+                minimumJava, entryClass, Collections.unmodifiableMap(classes));
+        }
+
+        boolean matches(RuntimeTarget target) {
+            return minecraftVersion.equals(target.minecraftVersion)
+                && loader.equals(target.loader)
+                && side.equals(target.side)
+                && (runtimeNamespace == null || runtimeNamespace.equals(target.runtimeNamespace));
+        }
+
+        String selectorKey() {
+            return minecraftVersion + '/' + loader + '/' + side
+                + (runtimeNamespace == null ? "" : '/' + runtimeNamespace);
+        }
+    }
+
+    private static final class RuntimeTarget {
+        final String minecraftVersion;
+        final String loader;
+        final String side;
+        final String runtimeNamespace;
+        final int javaFeature;
+
+        RuntimeTarget(
+            String minecraftVersion,
+            String loader,
+            String side,
+            String runtimeNamespace,
+            int javaFeature) {
+            this.minecraftVersion = minecraftVersion;
+            this.loader = loader;
+            this.side = side;
+            this.runtimeNamespace = runtimeNamespace;
+            this.javaFeature = javaFeature;
+        }
+
+        static RuntimeTarget from(Map<String, Object> info) {
+            Map<String, Object> target = object(info.get("target"), "target identity");
+            String version = normalized(string(target.get("minecraftVersion"), "target Minecraft version"),
+                "target Minecraft version");
+            String loader = normalizeLoader(string(target.get("loader"), "target loader"));
+            String side = normalizeSide(string(target.get("distributionSide"), "target side"));
+            String namespace = target.get("runtimeNamespace") instanceof String
+                ? emptyToNull((String) target.get("runtimeNamespace")) : null;
+            int javaFeature = number(info.get("javaFeature"), "target Java feature");
+            return new RuntimeTarget(version, loader, side, namespace, javaFeature);
+        }
+
+        @Override
+        public String toString() {
+            return minecraftVersion + '/' + loader + '/' + side + '/'
+                + (runtimeNamespace == null ? "<unknown-namespace>" : runtimeNamespace)
+                + " on Java " + javaFeature;
+        }
+    }
+
+    private static String normalizeLoader(String value) {
+        String result = normalized(value, "loader").toLowerCase(Locale.ROOT);
+        return "none".equals(result) ? "vanilla" : result;
+    }
+
+    private static String normalizeSide(String value) {
+        String result = normalized(value, "side").toLowerCase(Locale.ROOT);
+        return "dedicated-server".equals(result) ? "server" : result;
+    }
+
+    private static String normalized(String value, String label) {
+        if (value == null || value.trim().isEmpty() || value.length() > 512) {
+            throw new IllegalArgumentException(label + " is empty or too long");
+        }
+        return value.trim();
+    }
+
+    private static String emptyToNull(String value) {
+        return value == null || value.trim().isEmpty() ? null : value.trim();
+    }
+}

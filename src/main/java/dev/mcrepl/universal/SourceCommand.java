@@ -2,7 +2,6 @@ package dev.mcrepl.universal;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -16,23 +15,19 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.objectweb.asm.ClassReader;
 
 /** Source preparation commands kept entirely in the CLI process. */
 final class SourceCommand {
-    private static final Pattern PACKAGE = Pattern.compile("(?m)^\\s*package\\s+([\\w.]+)\\s*;");
-
     private SourceCommand() {}
 
     static void usage(boolean execute) {
         System.out.println("Usage: java -jar mcrepl.jar " + (execute ? "run" : "prepare")
-            + " <pid> <source.java>"
+            + " <pid> <" + (execute ? "source.java|bundle.mcrepl" : "source.java") + ">"
             + (execute ? " [options]" : " --out=<classes.jar> [options]"));
         System.out.println();
         System.out.println(execute
-            ? "Compile, optionally remap, and execute a Java source submission."
+            ? "Compile/remap Java source, or select and execute a precompiled universal bundle."
             : "Compile and optionally remap Java source into an mcREPL submission archive.");
         System.out.println();
         System.out.println("Options:");
@@ -71,13 +66,20 @@ final class SourceCommand {
         int targetJava = number(info.get("javaFeature"), "target info javaFeature");
         SourceCompiler.preflight(targetJava, options.release, options.javac);
         MappedSourceProvider.Resolution mapping = null;
+        AttachedTargetSnapshot.Snapshot snapshot = null;
         List<File> compileClasspath = new ArrayList<File>();
+        ArtifactCache cache = new ArtifactCache(
+            options.cache == null ? ArtifactCache.defaultRoot() : options.cache);
         if ("runtime".equals(options.sourceNamespace)) {
-            compileClasspath.addAll(options.classpath);
+            snapshot = AttachedTargetSnapshot.capture(info, options.classpath, cache);
+            compileClasspath.addAll(snapshot.classpath);
+            if (!snapshot.skippedOrigins.isEmpty()) {
+                System.err.println("[mcrepl] warning: " + snapshot.skippedOrigins.size()
+                    + " non-path target classpath origins cannot be used for attached compilation; "
+                    + "snapshot=" + snapshot.abiKey);
+            }
         } else if ("mojmap".equals(options.sourceNamespace) || "yarn".equals(options.sourceNamespace)
             || "mcp".equals(options.sourceNamespace) || "feather".equals(options.sourceNamespace)) {
-            ArtifactCache cache = new ArtifactCache(
-                options.cache == null ? ArtifactCache.defaultRoot() : options.cache);
             mapping = MappedSourceProvider.resolve(
                 info, options.sourceNamespace, options.minecraftVersion,
                 cache, options.offline, options.refresh, options.verbose);
@@ -92,43 +94,28 @@ final class SourceCommand {
         Path temporary = Files.createTempDirectory("mcrepl-prepare-");
         try {
             if (mapping == null) {
-                CompileClasspath.validate(compileClasspath);
+                CompileClasspath.validateTargetClasspath(
+                    snapshot.targetClasspath, snapshot.userClasspath);
             } else {
                 CompileClasspath.validateProviderClasspath(
                     mapping.compileClasspath, options.classpath);
             }
             File output = temporary.resolve("classes").toFile();
-            SourceCompiler.Result compiled = SourceCompiler.compile(
+            SubmissionCompiler.Result prepared = SubmissionCompiler.compile(
                 options.source,
+                options.className,
                 compileClasspath,
                 output,
                 targetJava,
                 options.release,
-                options.javac);
-            String entryClass = options.className == null
-                ? inferEntryClass(options.source) : options.className;
-            if (!compiled.classes.containsKey(entryClass)) {
-                throw new IllegalArgumentException(
-                    "entry class " + entryClass + " was not produced; classes=" + compiled.classes.keySet());
-            }
-            Map<String, byte[]> submissionClasses = compiled.classes;
-            if (mapping != null) {
-                for (MappedSourceProvider.Stage stage : mapping.stages) {
-                    ClassHierarchy hierarchy = ClassHierarchy.fromJar(stage.sourceHierarchyJar);
-                    hierarchy.addAll(submissionClasses.values());
-                    NameMappings.View remapper = stage.mappings.namedToObfuscated(hierarchy);
-                    submissionClasses = remap(submissionClasses, remapper);
-                    entryClass = binary(remapper.map(internal(entryClass)));
-                }
-            }
-            if (!submissionClasses.containsKey(entryClass)) {
-                throw new IllegalArgumentException(
-                    "mapped entry class " + entryClass + " was not produced; classes="
-                        + submissionClasses.keySet());
-            }
-            byte[] archive = SubmissionArchive.pack(submissionClasses);
+                options.javac,
+                mapping);
+            SourceCompiler.Result compiled = prepared.compiler;
+            String entryClass = prepared.entryClass;
+            byte[] archive = SubmissionArchive.pack(prepared.classes);
             String hash = sha256(archive);
-            report(options, compiled, targetJava, archive.length, hash, compileClasspath, mapping);
+            report(options, compiled, targetJava, archive.length, hash,
+                compileClasspath, mapping, snapshot);
             if (execute) {
                 String path = "/exec?class=" + Main.encode(entryClass)
                     + "&method=" + Main.encode(options.method)
@@ -149,6 +136,10 @@ final class SourceCommand {
                 result.put("archiveBytes", Integer.valueOf(archive.length));
                 result.put("sha256", hash);
                 if (mapping != null) result.put("mappingProfile", mapping.report);
+                if (snapshot != null) {
+                    result.put("targetSnapshot", snapshot.abiKey);
+                    result.put("targetSnapshotFile", snapshot.file.getCanonicalPath());
+                }
                 System.out.println(Json.encode(result));
             }
         } finally {
@@ -163,7 +154,8 @@ final class SourceCommand {
         int archiveBytes,
         String hash,
         List<File> compileClasspath,
-        MappedSourceProvider.Resolution mapping) {
+        MappedSourceProvider.Resolution mapping,
+        AttachedTargetSnapshot.Snapshot snapshot) {
         System.err.println("[mcrepl] prepared sourceNamespace=" + options.sourceNamespace
             + " targetJava=" + targetJava
             + " compiler=\"" + compiled.compilerIdentity + "\""
@@ -171,43 +163,18 @@ final class SourceCommand {
             + " classes=" + compiled.classes.size()
             + " archiveBytes=" + archiveBytes
             + " sha256=" + hash);
+        if (snapshot != null) {
+            System.err.println("[mcrepl] targetSnapshot=" + snapshot.abiKey
+                + " file=" + snapshot.file
+                + " targetClasspath=" + snapshot.targetClasspath.size()
+                + " userClasspath=" + snapshot.userClasspath.size());
+        }
         if (options.verbose) {
             System.err.println("[mcrepl] compilerOptions=" + compiled.options);
             System.err.println("[mcrepl] classpath=" + compileClasspath);
             System.err.println("[mcrepl] classes=" + compiled.classes.keySet());
             if (mapping != null) System.err.println("[mcrepl] mappingProfile=" + Json.encode(mapping.report));
         }
-    }
-
-    private static Map<String, byte[]> remap(
-        Map<String, byte[]> classes,
-        NameMappings.View remapper) {
-        Map<String, byte[]> result = new LinkedHashMap<String, byte[]>();
-        for (byte[] original : classes.values()) {
-            byte[] mapped = remapper.remap(original);
-            String name = binary(new ClassReader(mapped).getClassName());
-            if (result.put(name, mapped) != null) {
-                throw new IllegalArgumentException("mapped submission class collision: " + name);
-            }
-        }
-        return result;
-    }
-
-    private static String internal(String binaryName) {
-        return binaryName.replace('.', '/');
-    }
-
-    private static String binary(String internalName) {
-        return internalName.replace('/', '.');
-    }
-
-    private static String inferEntryClass(File source) throws IOException {
-        String text = new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8);
-        Matcher matcher = PACKAGE.matcher(text);
-        String packageName = matcher.find() ? matcher.group(1) : "";
-        String fileName = source.getName();
-        String simpleName = fileName.substring(0, fileName.length() - ".java".length());
-        return packageName.isEmpty() ? simpleName : packageName + "." + simpleName;
     }
 
     private static int number(Object value, String label) {

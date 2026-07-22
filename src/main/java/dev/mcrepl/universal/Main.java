@@ -83,9 +83,15 @@ public final class Main {
                 + "&mode=client-main";
             System.out.println(executionRequest(arguments[1], path, classBytes));
         } else if ("run".equals(command) && arguments.length >= 3) {
-            SourceCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), true);
+            String[] runArguments = java.util.Arrays.copyOfRange(arguments, 1, arguments.length);
+            if (runArguments[1].endsWith(".mcrepl")) BundleCommand.run(runArguments);
+            else SourceCommand.run(runArguments, true);
         } else if ("prepare".equals(command) && arguments.length >= 3) {
             SourceCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), false);
+        } else if ("check".equals(command) && arguments.length >= 2) {
+            UniversalCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), false);
+        } else if ("build".equals(command) && arguments.length >= 2) {
+            UniversalCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), true);
         } else if ("mappings".equals(command) && arguments.length >= 2) {
             MappingCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
         } else if ("stop".equals(command) && arguments.length == 2) {
@@ -281,6 +287,10 @@ public final class Main {
             SourceCommand.usage(false);
         } else if ("mappings".equals(command)) {
             MappingCommand.usage();
+        } else if ("check".equals(command)) {
+            UniversalCommand.usage(false);
+        } else if ("build".equals(command)) {
+            UniversalCommand.usage(true);
         } else if ("exec".equals(command) || "exec-server".equals(command)
             || "exec-client".equals(command)) {
             executionUsage(command);
@@ -346,8 +356,10 @@ public final class Main {
         System.out.println("  exec ...           Execute compiled bytecode asynchronously.");
         System.out.println("  exec-server ...    Execute compiled bytecode on the server main thread.");
         System.out.println("  exec-client ...    Execute compiled bytecode on the client main thread.");
-        System.out.println("  run ...            Compile, optionally remap, and execute Java source.");
+        System.out.println("  run ...            Execute Java source or a precompiled universal bundle.");
         System.out.println("  prepare ...        Compile and optionally remap Java source to an archive.");
+        System.out.println("  check ...          Check universal Java source against every declared stable target.");
+        System.out.println("  build ...          Build universal Java source into a precompiled .mcrepl bundle.");
         System.out.println("  mappings status    Inspect available mapping providers.");
         System.out.println("  stop <pid>         Stop mcREPL and restore installed hooks.");
         System.out.println();

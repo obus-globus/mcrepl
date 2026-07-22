@@ -86,6 +86,18 @@ public final class MappingCatalogFixture {
             check(legacyFabricProfiles.size() == 1, "Legacy Fabric exact filter");
             check("1.10.2+build.604".equals(legacyFabricProfiles.get(0).get("mappingVersion")),
                 "Legacy Fabric mapping default");
+            List<Map<String, Object>> legacyCross =
+                (List<Map<String, Object>>) legacyFabric.get("crossLoaderRoutes");
+            check(legacyCross.size() == 1 && "mcp".equals(legacyCross.get(0).get("sourceNamespace")),
+                "Legacy Fabric exposes cross-loader MCP");
+
+            Map<String, Object> yarnForge = MappingCatalog.status(
+                "1.21.4", "forge", cache, true, false);
+            List<Map<String, Object>> yarnForgeRoutes =
+                (List<Map<String, Object>>) yarnForge.get("crossLoaderRoutes");
+            check(yarnForgeRoutes.size() == 1
+                    && "yarn".equals(yarnForgeRoutes.get(0).get("sourceNamespace")),
+                "Forge exposes cross-loader Yarn");
 
             Map<String, Object> earlyFabric = MappingCatalog.status(
                 "1.14", "fabric", cache, true, false);

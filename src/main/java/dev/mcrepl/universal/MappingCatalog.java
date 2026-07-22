@@ -25,6 +25,7 @@ final class MappingCatalog {
             cacheRoot == null ? ArtifactCache.defaultRoot() : cacheRoot);
         List<Map<String, Object>> profiles = new ArrayList<Map<String, Object>>();
         List<Map<String, Object>> dynamicProviders = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> crossLoaderRoutes = new ArrayList<Map<String, Object>>();
 
         if (loader == null || "vanilla".equals(loader)) {
             addMatching(profiles, VanillaMcpProvider.catalogProfiles(), minecraftVersion);
@@ -50,6 +51,12 @@ final class MappingCatalog {
             addMatching(profiles, NeoForgeProvider.catalogProfiles(), minecraftVersion);
             dynamicProviders.add(NeoForgeProvider.catalogSummary());
         }
+        for (Map<String, Object> route : CrossLoaderProvider.catalogRoutes()) {
+            if ((loader == null || loader.equals(route.get("loader")))
+                && (minecraftVersion == null || minecraftVersion.equals(route.get("minecraftVersion")))) {
+                crossLoaderRoutes.add(route);
+            }
+        }
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("schema", Integer.valueOf(1));
@@ -57,6 +64,7 @@ final class MappingCatalog {
         if (loader != null) result.put("loader", loader);
         result.put("profiles", profiles);
         result.put("dynamicProviders", dynamicProviders);
+        result.put("crossLoaderRoutes", crossLoaderRoutes);
         result.put("matchCount", Integer.valueOf(profiles.size()));
         return result;
     }

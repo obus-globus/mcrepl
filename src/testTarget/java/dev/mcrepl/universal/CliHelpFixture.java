@@ -25,6 +25,14 @@ public final class CliHelpFixture {
         check(prepare.contains("--out=<classes.jar>"), "prepare output");
         check(prepare.contains("--offline"), "prepare offline option");
 
+        String checkHelp = capture("check", "--help");
+        check(checkHelp.equals(capture("help", "check")), "universal check help aliases");
+        check(checkHelp.contains("every declared stable target"), "universal check scope");
+        check(checkHelp.contains("runtime is attached-only"), "universal mapping boundary");
+        String build = capture("build", "--help");
+        check(build.equals(capture("help", "build")), "universal build help aliases");
+        check(build.contains("default: source path with .mcrepl extension"), "bundle output default");
+
         String exec = capture("help", "exec-server");
         check(exec.equals(capture("exec-server", "--help")), "exec help aliases");
         check(exec.contains("[method]"), "positional method");

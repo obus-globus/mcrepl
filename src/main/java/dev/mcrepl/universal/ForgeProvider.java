@@ -45,6 +45,56 @@ final class ForgeProvider {
         return profile != null && "mcp".equals(profile.sourceNamespace);
     }
 
+    static String canonicalSourceNamespace(String version) {
+        Profile profile = PROFILES.get(version);
+        if (profile == null) {
+            throw new IllegalArgumentException("the Forge provider has no exact profile for " + version);
+        }
+        return profile.sourceNamespace;
+    }
+
+    /** Validates the Forge target and returns only the official-name-to-runtime graph tail. */
+    static MappedSourceProvider.RuntimeBridge runtimeFromOfficial(
+        Map<String, Object> targetInfo,
+        String version,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        Profile profile = PROFILES.get(version);
+        if (profile == null) {
+            throw new IllegalArgumentException("the Forge provider has no exact profile for " + version);
+        }
+        if (!"mojmap".equals(profile.sourceNamespace)) {
+            throw new IllegalArgumentException(
+                "Yarn->Forge cross-loader mapping requires an official-name Forge profile; "
+                    + version + " uses " + profile.sourceNamespace);
+        }
+        MappedSourceProvider.Resolution canonical = resolve(
+            targetInfo, profile.sourceNamespace, version, cache, offline, refresh, verbose);
+        List<MappedSourceProvider.Stage> result = new ArrayList<MappedSourceProvider.Stage>();
+        for (MappedSourceProvider.Stage stage : canonical.stages) {
+            if ("official-to-forge-srg".equals(stage.name)) result.add(stage);
+        }
+        if (result.isEmpty()) {
+            if (!"identity".equals(profile.mappingFormat)) {
+                throw new IllegalArgumentException(
+                    "Forge " + version + " exposes no official-to-runtime mapping edge");
+            }
+            Map<String, Object> target = object(targetInfo.get("target"), "target identity");
+            String side = string(target.get("distributionSide"));
+            MojangProvider.Resolution mojmap = MojangProvider.resolveOfficial(
+                version, side, cache, offline, refresh, verbose);
+            result.add(new MappedSourceProvider.Stage(
+                "official-to-mojmap", mojmap.runtimeGameJar, mojmap.mappings.inverted()));
+        }
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("provider", "forge");
+        report.put("edge", "official->" + profile.runtimeNamespace);
+        report.put("canonicalProfile", canonical.report);
+        return new MappedSourceProvider.RuntimeBridge(result, report);
+    }
+
     /** Resolves the pinned MCP/SRG inputs without imposing a Forge runtime target. */
     static McpProfile resolveMcpProfile(
         String version,
