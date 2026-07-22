@@ -82,7 +82,8 @@ and a later abilities sync can clear the change.
 source file and typed API branches to draw player AABBs across the same complete client catalog.
 Re-running it toggles the transaction off; `stop` also removes it and verifies restoration. The
 1.21.11+/26.2 branch uses Vanilla's always-on-top gizmos, while classic releases use an immediate
-always-on-top line pass and intermediate releases use Vanilla's line renderer:
+always-on-top line pass. Intermediate releases retain Vanilla's line format, shaders, and batching
+but use a no-depth render state/pipeline, so every branch remains visible through terrain:
 
 ```text
 java -jar mcrepl.jar check repls/PlayerESP.java --minecraft=1.21.4

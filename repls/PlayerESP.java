@@ -5,7 +5,10 @@ import dev.mcrepl.api.mixin.At;
 import dev.mcrepl.api.mixin.Inject;
 import dev.mcrepl.api.mixin.Mixin;
 import dev.mcrepl.api.mixin.Mixins;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Toggles a red three-dimensional bounding box around every other client-side player.
@@ -141,6 +144,108 @@ public final class PlayerESP {
         }
     }
 
+    /**
+     * Keeps Minecraft's native line format, shader, batching, and cleanup while changing only
+     * depth testing. RenderType still owned its render-state transitions through 1.21.4.
+     */
+    @Ver(versions = "[1.15,1.21.4]")
+    private static final class NoDepthLineType$renderState {
+        static final net.minecraft.client.renderer.RenderType INSTANCE = create();
+
+        private static net.minecraft.client.renderer.RenderType create() {
+            final net.minecraft.client.renderer.RenderType base =
+                net.minecraft.client.renderer.RenderType.lines();
+            return new net.minecraft.client.renderer.RenderType(
+                "mcrepl_esp_lines",
+                base.format(),
+                base.mode(),
+                base.bufferSize(),
+                false,
+                false,
+                new Runnable() {
+                    public void run() {
+                        base.setupRenderState();
+                        com.mojang.blaze3d.systems.RenderSystem.disableDepthTest();
+                    }
+                },
+                new Runnable() {
+                    public void run() {
+                        base.clearRenderState();
+                    }
+                }) {};
+        }
+    }
+
+    /**
+     * Since 1.21.5, depth state belongs to the immutable RenderPipeline. Clone the native line
+     * pipeline structurally so shader changes remain Mojang-owned, then replace only depth state.
+     */
+    @Ver(versions = "[1.21.5,1.21.10]")
+    private static final class NoDepthLineType$renderPipeline {
+        static final net.minecraft.client.renderer.RenderType INSTANCE = create();
+
+        private static net.minecraft.client.renderer.RenderType create() {
+            try {
+                com.mojang.blaze3d.pipeline.RenderPipeline basePipeline =
+                    net.minecraft.client.renderer.RenderPipelines.LINES;
+                com.mojang.blaze3d.pipeline.RenderPipeline.Snippet lineSnippet =
+                    new com.mojang.blaze3d.pipeline.RenderPipeline.Snippet(
+                        Optional.of(basePipeline.getVertexShader()),
+                        Optional.of(basePipeline.getFragmentShader()),
+                        Optional.of(basePipeline.getShaderDefines()),
+                        Optional.of(basePipeline.getSamplers()),
+                        Optional.of(basePipeline.getUniforms()),
+                        basePipeline.getBlendFunction(),
+                        Optional.of(com.mojang.blaze3d.platform.DepthTestFunction.NO_DEPTH_TEST),
+                        Optional.of(basePipeline.getPolygonMode()),
+                        Optional.of(Boolean.valueOf(basePipeline.isCull())),
+                        Optional.of(Boolean.valueOf(basePipeline.isWriteColor())),
+                        Optional.of(Boolean.valueOf(basePipeline.isWriteAlpha())),
+                        Optional.of(Boolean.FALSE),
+                        Optional.of(basePipeline.getColorLogic()),
+                        Optional.of(basePipeline.getVertexFormat()),
+                        Optional.of(basePipeline.getVertexFormatMode()));
+                com.mojang.blaze3d.pipeline.RenderPipeline pipeline =
+                    com.mojang.blaze3d.pipeline.RenderPipeline.builder(lineSnippet)
+                        .withLocation("pipeline/mcrepl_esp_lines")
+                        .build();
+                net.minecraft.client.renderer.RenderType baseType =
+                    net.minecraft.client.renderer.RenderType.lines();
+
+                // CompositeRenderType is package-private. Select its stable typed constructor
+                // and copy its exact state without depending on reflection or mapping names.
+                for (Constructor<?> constructor : baseType.getClass().getDeclaredConstructors()) {
+                    Class<?>[] parameters = constructor.getParameterTypes();
+                    if (parameters.length == 6
+                        && parameters[4] == com.mojang.blaze3d.pipeline.RenderPipeline.class) {
+                        Object state = null;
+                        for (Field field : baseType.getClass().getDeclaredFields()) {
+                            if (field.getType() == parameters[5]) {
+                                field.setAccessible(true);
+                                state = field.get(baseType);
+                                break;
+                            }
+                        }
+                        if (state == null) {
+                            throw new IllegalStateException("Minecraft line RenderType state not found");
+                        }
+                        constructor.setAccessible(true);
+                        return (net.minecraft.client.renderer.RenderType) constructor.newInstance(
+                            "mcrepl_esp_lines",
+                            Integer.valueOf(baseType.bufferSize()),
+                            Boolean.FALSE,
+                            Boolean.FALSE,
+                            pipeline,
+                            state);
+                    }
+                }
+                throw new IllegalStateException("Minecraft line RenderType constructor not found");
+            } catch (ReflectiveOperationException exception) {
+                throw new ExceptionInInitializerError(exception);
+            }
+        }
+    }
+
     @Ver(versions = "1.7.10")
     private static void renderPlayers$feather1710(
         net.minecraft.entity.Entity camera,
@@ -251,7 +356,7 @@ public final class PlayerESP {
         net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
         if (minecraft.level == null || minecraft.player == null) return;
         com.mojang.blaze3d.vertex.VertexConsumer lines =
-            buffers.getBuffer(net.minecraft.client.renderer.RenderType.lines());
+            buffers.getBuffer(NoDepthLineType.INSTANCE);
         for (net.minecraft.world.entity.player.Player player : minecraft.level.players()) {
             if (player == minecraft.player) continue;
             net.minecraft.client.renderer.LevelRenderer.renderLineBox(
@@ -272,7 +377,7 @@ public final class PlayerESP {
         net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
         if (minecraft.level == null || minecraft.player == null) return;
         com.mojang.blaze3d.vertex.VertexConsumer lines =
-            buffers.getBuffer(net.minecraft.client.renderer.RenderType.lines());
+            buffers.getBuffer(NoDepthLineType.INSTANCE);
         for (net.minecraft.world.entity.player.Player player : minecraft.level.players()) {
             if (player == minecraft.player) continue;
             net.minecraft.client.renderer.ShapeRenderer.renderLineBox(
@@ -293,7 +398,7 @@ public final class PlayerESP {
         net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
         if (minecraft.level == null || minecraft.player == null) return;
         com.mojang.blaze3d.vertex.VertexConsumer lines =
-            buffers.getBuffer(net.minecraft.client.renderer.RenderType.lines());
+            buffers.getBuffer(NoDepthLineType.INSTANCE);
         for (net.minecraft.world.entity.player.Player player : minecraft.level.players()) {
             if (player == minecraft.player) continue;
             net.minecraft.client.renderer.ShapeRenderer.renderLineBox(
