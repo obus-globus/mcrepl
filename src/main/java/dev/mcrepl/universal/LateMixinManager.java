@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -28,8 +29,11 @@ import org.objectweb.asm.Type;
 /** General reversible post-load-safe Mixin subset used by submitted REPLs. */
 final class LateMixinManager implements MixinService {
     private static final String BRIDGE_OWNER = "dev/mcrepl/universal/hook/HookBridge";
-    private static final String BRIDGE_METHOD = "invoke";
-    private static final String BRIDGE_DESCRIPTOR = "(I[Ljava/lang/Object;)V";
+    private static final String BRIDGE_METHOD = "bootstrap";
+    private static final String BRIDGE_DESCRIPTOR = "(Ljava/lang/invoke/MethodHandles$Lookup;"
+        + "Ljava/lang/String;Ljava/lang/invoke/MethodType;I)Ljava/lang/invoke/CallSite;";
+    private static final Handle BRIDGE_BOOTSTRAP = new Handle(
+        Opcodes.H_INVOKESTATIC, BRIDGE_OWNER, BRIDGE_METHOD, BRIDGE_DESCRIPTOR, false);
 
     private final Control control;
     private final LateMixinDispatcher dispatcher = new LateMixinDispatcher();
@@ -227,7 +231,7 @@ final class LateMixinManager implements MixinService {
         Map<Class<?>, byte[]> baselines = capture(instrumentation, targets);
         for (Class<?> target : targets) {
             byte[] output = transform(baselines.get(target), byTarget.get(target));
-            StructuralVerifier.verifyMethodBodyOnly(baselines.get(target), output);
+            StructuralVerifier.verifyMethodBodyOnly(baselines.get(target), output, Opcodes.V1_7);
         }
 
         TransactionTransformer transformer = new TransactionTransformer(byTarget);
@@ -351,10 +355,23 @@ final class LateMixinManager implements MixinService {
         final boolean[] found = new boolean[hooks.size()];
         ClassReader reader = new ClassReader(input);
         ClassLoader targetLoader = hooks.get(0).target.getClassLoader();
-        ClassWriter writer = originalMaxLocals.isEmpty()
+        final boolean upgradeVersion = classMajor(input) < Opcodes.V1_7;
+        final boolean recomputeFrames = upgradeVersion || !originalMaxLocals.isEmpty();
+        ClassWriter writer = !recomputeFrames
             ? new ClassWriter(reader, ClassWriter.COMPUTE_MAXS)
             : new LoaderAwareClassWriter(reader, targetLoader);
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public void visit(
+                int version,
+                int access,
+                String name,
+                String signature,
+                String superName,
+                String[] interfaces) {
+                super.visit(Math.max(version, Opcodes.V1_7), access, name, signature, superName, interfaces);
+            }
+
             @Override
             public MethodVisitor visitMethod(
                 int access,
@@ -386,8 +403,10 @@ final class LateMixinManager implements MixinService {
                     public void visitCode() {
                         super.visitCode();
                         if (capturedArgumentsLocal != null) {
-                            emitArguments(this.mv, tail.get(0).handler.getParameterTypes());
-                            this.mv.visitVarInsn(Opcodes.ASTORE, capturedArgumentsLocal.intValue());
+                            copyArguments(
+                                this.mv,
+                                tail.get(0).handler.getParameterTypes(),
+                                capturedArgumentsLocal.intValue());
                         }
                         for (Hook hook : matching) if ("HEAD".equals(hook.at)) emit(this.mv, hook);
                     }
@@ -403,7 +422,7 @@ final class LateMixinManager implements MixinService {
                     }
                 };
             }
-        }, originalMaxLocals.isEmpty() ? 0 : ClassReader.SKIP_FRAMES);
+        }, recomputeFrames ? ClassReader.SKIP_FRAMES : 0);
         for (int index = 0; index < found.length; index++) {
             if (!found[index]) throw new IllegalStateException("target method disappeared: " + hooks.get(index));
         }
@@ -411,32 +430,42 @@ final class LateMixinManager implements MixinService {
     }
 
     private static void emit(MethodVisitor visitor, Hook hook) {
-        visitor.visitLdcInsn(Integer.valueOf(hook.id));
-        emitArguments(visitor, hook.handler.getParameterTypes());
-        visitor.visitMethodInsn(
-            Opcodes.INVOKESTATIC, BRIDGE_OWNER, BRIDGE_METHOD, BRIDGE_DESCRIPTOR, false);
+        emitArguments(visitor, hook.handler.getParameterTypes(), 0);
+        visitor.visitInvokeDynamicInsn(
+            "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
+            Integer.valueOf(hook.id));
     }
 
     private static void emitCaptured(MethodVisitor visitor, Hook hook, int argumentsLocal) {
-        visitor.visitLdcInsn(Integer.valueOf(hook.id));
-        visitor.visitVarInsn(Opcodes.ALOAD, argumentsLocal);
-        visitor.visitMethodInsn(
-            Opcodes.INVOKESTATIC, BRIDGE_OWNER, BRIDGE_METHOD, BRIDGE_DESCRIPTOR, false);
+        emitArguments(visitor, hook.handler.getParameterTypes(), argumentsLocal);
+        visitor.visitInvokeDynamicInsn(
+            "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
+            Integer.valueOf(hook.id));
     }
 
-    private static void emitArguments(MethodVisitor visitor, Class<?>[] parameters) {
-        pushInt(visitor, parameters.length);
-        visitor.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
-        int local = 0;
-        for (int index = 0; index < parameters.length; index++) {
-            Type type = Type.getType(parameters[index]);
-            visitor.visitInsn(Opcodes.DUP);
-            pushInt(visitor, index);
+    private static void emitArguments(MethodVisitor visitor, Class<?>[] parameters, int firstLocal) {
+        int local = firstLocal;
+        for (Class<?> parameter : parameters) {
+            Type type = Type.getType(parameter);
             visitor.visitVarInsn(type.getOpcode(Opcodes.ILOAD), local);
-            box(visitor, type);
-            visitor.visitInsn(Opcodes.AASTORE);
             local += type.getSize();
         }
+    }
+
+    private static void copyArguments(MethodVisitor visitor, Class<?>[] parameters, int firstCopyLocal) {
+        int local = 0;
+        int copy = firstCopyLocal;
+        for (Class<?> parameter : parameters) {
+            Type type = Type.getType(parameter);
+            visitor.visitVarInsn(type.getOpcode(Opcodes.ILOAD), local);
+            visitor.visitVarInsn(type.getOpcode(Opcodes.ISTORE), copy);
+            local += type.getSize();
+            copy += type.getSize();
+        }
+    }
+
+    private static int classMajor(byte[] bytes) {
+        return ((bytes[6] & 0xff) << 8) | (bytes[7] & 0xff);
     }
 
     private static Map<String, Integer> tailMaxLocals(byte[] input, List<Hook> hooks) {
@@ -471,31 +500,6 @@ final class LateMixinManager implements MixinService {
         return name + descriptor;
     }
 
-    private static void box(MethodVisitor visitor, Type type) {
-        switch (type.getSort()) {
-            case Type.BOOLEAN: valueOf(visitor, "java/lang/Boolean", "(Z)Ljava/lang/Boolean;"); break;
-            case Type.BYTE: valueOf(visitor, "java/lang/Byte", "(B)Ljava/lang/Byte;"); break;
-            case Type.CHAR: valueOf(visitor, "java/lang/Character", "(C)Ljava/lang/Character;"); break;
-            case Type.SHORT: valueOf(visitor, "java/lang/Short", "(S)Ljava/lang/Short;"); break;
-            case Type.INT: valueOf(visitor, "java/lang/Integer", "(I)Ljava/lang/Integer;"); break;
-            case Type.FLOAT: valueOf(visitor, "java/lang/Float", "(F)Ljava/lang/Float;"); break;
-            case Type.LONG: valueOf(visitor, "java/lang/Long", "(J)Ljava/lang/Long;"); break;
-            case Type.DOUBLE: valueOf(visitor, "java/lang/Double", "(D)Ljava/lang/Double;"); break;
-            default: break;
-        }
-    }
-
-    private static void valueOf(MethodVisitor visitor, String owner, String descriptor) {
-        visitor.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "valueOf", descriptor, false);
-    }
-
-    private static void pushInt(MethodVisitor visitor, int value) {
-        if (value >= -1 && value <= 5) visitor.visitInsn(Opcodes.ICONST_0 + value);
-        else if (value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE) visitor.visitIntInsn(Opcodes.BIPUSH, value);
-        else if (value >= Short.MIN_VALUE && value <= Short.MAX_VALUE) visitor.visitIntInsn(Opcodes.SIPUSH, value);
-        else visitor.visitLdcInsn(Integer.valueOf(value));
-    }
-
     private static boolean containsHook(byte[] bytes, final int hookId) {
         final boolean[] found = new boolean[1];
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
@@ -503,25 +507,18 @@ final class LateMixinManager implements MixinService {
             public MethodVisitor visitMethod(
                 int access, String name, String descriptor, String signature, String[] exceptions) {
                 return new MethodVisitor(Opcodes.ASM9) {
-                    private boolean sawId;
-
                     @Override
-                    public void visitLdcInsn(Object value) {
-                        if (value instanceof Integer && ((Integer) value).intValue() >= 1000) {
-                            sawId = ((Integer) value).intValue() == hookId;
-                        }
-                    }
-
-                    @Override
-                    public void visitMethodInsn(
-                        int opcode, String owner, String name, String descriptor, boolean isInterface) {
-                        if (sawId && opcode == Opcodes.INVOKESTATIC && BRIDGE_OWNER.equals(owner)
-                            && BRIDGE_METHOD.equals(name) && BRIDGE_DESCRIPTOR.equals(descriptor)) {
-                            found[0] = true;
-                        }
-                        if (opcode == Opcodes.INVOKESTATIC && BRIDGE_OWNER.equals(owner)
-                            && BRIDGE_METHOD.equals(name) && BRIDGE_DESCRIPTOR.equals(descriptor)) {
-                            sawId = false;
+                    public void visitInvokeDynamicInsn(
+                        String name, String descriptor, Handle bootstrap, Object... arguments) {
+                        if (BRIDGE_OWNER.equals(bootstrap.getOwner())
+                            && BRIDGE_METHOD.equals(bootstrap.getName())
+                            && BRIDGE_DESCRIPTOR.equals(bootstrap.getDesc())) {
+                            for (Object argument : arguments) {
+                                if (argument instanceof Integer
+                                    && ((Integer) argument).intValue() == hookId) {
+                                    found[0] = true;
+                                }
+                            }
                         }
                     }
                 };
@@ -628,7 +625,7 @@ final class LateMixinManager implements MixinService {
             if (matching == null || classfileBuffer == null) return null;
             try {
                 byte[] output = LateMixinManager.transform(classfileBuffer, matching);
-                StructuralVerifier.verifyMethodBodyOnly(classfileBuffer, output);
+                StructuralVerifier.verifyMethodBodyOnly(classfileBuffer, output, Opcodes.V1_7);
                 outputs.put(classBeingRedefined, output);
                 return output;
             } catch (Throwable transformFailure) {

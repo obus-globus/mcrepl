@@ -14,9 +14,14 @@ final class StructuralVerifier {
     private StructuralVerifier() {}
 
     static void verifyMethodBodyOnly(byte[] baseline, byte[] candidate) {
+        verifyMethodBodyOnly(baseline, candidate, 0);
+    }
+
+    static void verifyMethodBodyOnly(byte[] baseline, byte[] candidate, int minimumVersion) {
         Shape before = read(baseline);
         Shape after = read(candidate);
-        require(before.version == after.version, "class-file version changed");
+        require(Math.max(before.version, minimumVersion) == after.version,
+            "class-file version changed outside the permitted minimum upgrade");
         require(before.access == after.access, "class access changed");
         require(equal(before.name, after.name), "class name changed");
         require(equal(before.superName, after.superName), "superclass changed");

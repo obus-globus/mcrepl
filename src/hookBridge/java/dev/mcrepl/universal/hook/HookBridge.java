@@ -2,6 +2,11 @@ package dev.mcrepl.universal.hook;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.invoke.CallSite;
+import java.lang.invoke.ConstantCallSite;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 
 /** Bootstrap-visible class referenced by transformed game bytecode. It links only to JDK classes. */
 public final class HookBridge {
@@ -12,8 +17,21 @@ public final class HookBridge {
     private static volatile Object cachedClientDispatcher;
     private static volatile Method cachedClientDrain;
     private static volatile Object cachedMixinDispatcher;
-    private static volatile Method cachedMixinInvoke;
+    private static volatile Method cachedMixinLink;
     private static volatile boolean reportedFailure;
+
+    private static final MethodHandle NO_OP;
+
+    static {
+        try {
+            NO_OP = MethodHandles.lookup().findStatic(
+                HookBridge.class, "noOp", MethodType.methodType(Void.TYPE));
+        } catch (NoSuchMethodException failure) {
+            throw new ExceptionInInitializerError(failure);
+        } catch (IllegalAccessException failure) {
+            throw new ExceptionInInitializerError(failure);
+        }
+    }
 
     private HookBridge() {}
 
@@ -25,23 +43,40 @@ public final class HookBridge {
         invoke("drainClient", false);
     }
 
-    public static void invoke(int hookId, Object[] arguments) {
+    /** Links a transformed game call site once, after which the JVM invokes its typed target directly. */
+    public static CallSite bootstrap(
+        MethodHandles.Lookup lookup,
+        String name,
+        MethodType type,
+        int hookId) {
         try {
             Object dispatcher = System.getProperties().get(MIXIN_DISPATCHER_KEY);
-            if (dispatcher == null) return;
-            Method method = cachedMixinInvoke;
+            if (dispatcher == null) return noOp(type);
+            Method method = cachedMixinLink;
             if (dispatcher != cachedMixinDispatcher || method == null) {
-                method = dispatcher.getClass().getMethod("invoke", Integer.TYPE, Object[].class);
+                method = dispatcher.getClass().getMethod("link", Integer.TYPE, MethodType.class);
                 cachedMixinDispatcher = dispatcher;
-                cachedMixinInvoke = method;
+                cachedMixinLink = method;
             }
-            method.invoke(dispatcher, Integer.valueOf(hookId), arguments);
+            Object linked = method.invoke(dispatcher, Integer.valueOf(hookId), type);
+            if (!(linked instanceof CallSite)) {
+                throw new IllegalStateException("Mixin dispatcher returned no CallSite for hook " + hookId);
+            }
+            return (CallSite) linked;
         } catch (InvocationTargetException failure) {
             reportOnce(failure.getCause() == null ? failure : failure.getCause());
+            return noOp(type);
         } catch (Throwable failure) {
             reportOnce(failure);
+            return noOp(type);
         }
     }
+
+    private static ConstantCallSite noOp(MethodType type) {
+        return new ConstantCallSite(MethodHandles.dropArguments(NO_OP, 0, type.parameterList()));
+    }
+
+    private static void noOp() {}
 
     private static void invoke(String methodName, boolean server) {
         try {

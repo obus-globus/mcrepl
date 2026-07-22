@@ -57,6 +57,22 @@ val hookBridgeJar by tasks.registering(Jar::class) {
     from(hookBridge.output)
 }
 
+val classVersionUpgradeProbeAgentJar by tasks.registering(Jar::class) {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    archiveFileName.set("class-version-upgrade-probe-agent.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("probe"))
+    from(testTarget.output) {
+        include("dev/mcrepl/universal/ClassVersionUpgradeProbe*.class")
+    }
+    manifest {
+        attributes(
+            "Manifest-Version" to "1.0",
+            "Premain-Class" to "dev.mcrepl.universal.ClassVersionUpgradeProbe",
+            "Can-Retransform-Classes" to "true"
+        )
+    }
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     if (name == "compileUniversalFrontendJava") {
@@ -339,6 +355,20 @@ tasks.register<JavaExec>("verifyLateMixinFrames") {
     group = "verification"
     classpath = sourceSets["testTarget"].runtimeClasspath
     mainClass.set("dev.mcrepl.universal.LateMixinFrameFixture")
+}
+
+tasks.register<JavaExec>("verifyClassVersionUpgrade") {
+    dependsOn(classVersionUpgradeProbeAgentJar)
+    group = "verification"
+    description = "Proves on a Java 8 VM that retransformation may promote class major 50 to 51 for indy."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.ClassVersionUpgradeProbe")
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(8))
+    })
+    doFirst {
+        jvmArgs("-javaagent:${classVersionUpgradeProbeAgentJar.get().archiveFile.get().asFile.absolutePath}")
+    }
 }
 
 tasks.register<JavaExec>("inventoryClassApi") {

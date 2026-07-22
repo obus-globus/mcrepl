@@ -1,8 +1,14 @@
 package dev.mcrepl.universal;
 
 import java.lang.reflect.Method;
+import java.lang.invoke.CallSite;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodType;
 import java.util.Collections;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -11,10 +17,12 @@ import org.objectweb.asm.Opcodes;
 public final class LateMixinFrameFixture {
     private static final String BINARY_NAME = "fixture.OptimizedTailTarget";
     private static final String INTERNAL_NAME = "fixture/OptimizedTailTarget";
+    private static int dispatchCount;
+    private static double dispatchedValue;
 
     private LateMixinFrameFixture() {}
 
-    public static void main(String[] arguments) throws Exception {
+    public static void main(String[] arguments) throws Throwable {
         byte[] original = targetBytes();
         ByteLoader originalLoader = new ByteLoader();
         Class<?> target = originalLoader.define(BINARY_NAME, original);
@@ -33,18 +41,24 @@ public final class LateMixinFrameFixture {
         transform.setAccessible(true);
         byte[] transformed = (byte[]) transform.invoke(null, original, Collections.singletonList(hook));
 
+        check(classMajor(original) == Opcodes.V1_6, "fixture starts as Java 6 bytecode");
+        check(classMajor(transformed) == Opcodes.V1_7,
+            "typed hook promotes old bytecode to the minimum invokedynamic version");
+        verifyTypedCallSite(transformed);
+
         ByteLoader transformedLoader = new ByteLoader();
-        transformedLoader.define("dev.mcrepl.universal.hook.HookBridge", bridgeBytes());
         Class<?> verified = transformedLoader.define(BINARY_NAME, transformed);
         Object instance = verified.getDeclaredConstructor().newInstance();
         verified.getDeclaredMethod("render", Object.class, Object.class, Double.TYPE)
             .invoke(instance, new Object(), new Object(), Double.valueOf(1.0D));
-        System.out.println("Late Mixin TAIL frame fixture passed: bytes=" + transformed.length);
+        verifyDispatcherLink();
+        System.out.println("Late Mixin typed TAIL/frame/version fixture passed: bytes="
+            + transformed.length);
     }
 
     private static byte[] targetBytes() {
         ClassWriter writer = new ClassWriter(0);
-        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+        writer.visit(Opcodes.V1_6, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
             INTERNAL_NAME, null, "java/lang/Object", null);
 
         MethodVisitor constructor = writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
@@ -89,22 +103,69 @@ public final class LateMixinFrameFixture {
         return writer.toByteArray();
     }
 
-    private static byte[] bridgeBytes() {
-        ClassWriter writer = new ClassWriter(0);
-        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
-            "dev/mcrepl/universal/hook/HookBridge", null, "java/lang/Object", null);
-        MethodVisitor invoke = writer.visitMethod(
-            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
-            "invoke",
-            "(I[Ljava/lang/Object;)V",
-            null,
-            null);
-        invoke.visitCode();
-        invoke.visitInsn(Opcodes.RETURN);
-        invoke.visitMaxs(0, 2);
-        invoke.visitEnd();
-        writer.visitEnd();
-        return writer.toByteArray();
+    private static void verifyTypedCallSite(byte[] bytes) {
+        final int[] dynamicCalls = new int[1];
+        final int[] arrays = new int[1];
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(
+                int access, String name, String descriptor, String signature, String[] exceptions) {
+                if (!"render".equals(name)) return null;
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitInvokeDynamicInsn(
+                        String callName, String callDescriptor, Handle bootstrap, Object... arguments) {
+                        check("mcrepl$hook".equals(callName), "typed hook call-site name");
+                        check(("(L" + INTERNAL_NAME
+                            + ";Ljava/lang/Object;Ljava/lang/Object;D)V").equals(callDescriptor),
+                            "typed hook descriptor retains receiver and primitive argument");
+                        check("dev/mcrepl/universal/hook/HookBridge".equals(bootstrap.getOwner()),
+                            "typed hook uses bootstrap-visible linker");
+                        dynamicCalls[0]++;
+                    }
+
+                    @Override
+                    public void visitTypeInsn(int opcode, String type) {
+                        if (opcode == Opcodes.ANEWARRAY) arrays[0]++;
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        check(dynamicCalls[0] == 1, "one typed TAIL call site was emitted");
+        check(arrays[0] == 0, "typed TAIL capture allocates no argument array");
+    }
+
+    private static void verifyDispatcherLink() throws Throwable {
+        LateMixinDispatcher dispatcher = new LateMixinDispatcher();
+        Method handler = LateMixinFrameFixture.class.getDeclaredMethod(
+            "record", Object.class, Object.class, Double.TYPE);
+        handler.setAccessible(true);
+        dispatcher.register(4321, handler);
+        MethodType type = MethodType.methodType(
+            Void.TYPE, Object.class, Object.class, Double.TYPE);
+        CallSite site = dispatcher.link(4321, type);
+        MethodHandle invoker = site.dynamicInvoker();
+        invoker.invokeExact((Object) "left", (Object) "right", 42.5D);
+        check(dispatchCount == 1 && dispatchedValue == 42.5D,
+            "constant call site invokes the exact typed handler");
+        check(site.getTarget().type().equals(type), "constant call site preserves exact type");
+        dispatcher.close();
+    }
+
+    private static void record(Object left, Object right, double value) {
+        if (!"left".equals(left) || !"right".equals(right)) {
+            throw new AssertionError("typed dispatch corrupted reference arguments");
+        }
+        dispatchCount++;
+        dispatchedValue = value;
+    }
+
+    private static int classMajor(byte[] bytes) {
+        return ((bytes[6] & 0xff) << 8) | (bytes[7] & 0xff);
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
     }
 
     private static final class ByteLoader extends ClassLoader {
