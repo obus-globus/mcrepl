@@ -1,7 +1,5 @@
 package dev.mcrepl.universal;
 
-import java.util.Properties;
-
 /** Fast verification for native resource integrity, platform routing, and backend selection. */
 public final class AttachBackendFixture {
     private AttachBackendFixture() {}
@@ -16,13 +14,6 @@ public final class AttachBackendFixture {
         expectResource("FreeBSD", "amd64", null);
 
         Jattach.verifyBundledResources();
-
-        Properties same = new Properties();
-        same.setProperty("java.specification.version", String.valueOf(RuntimeDetector.javaFeature()));
-        if (Attacher.isCrossJava(same)) throw new AssertionError("current Java was classified as cross-Java");
-        Properties different = new Properties();
-        different.setProperty("java.specification.version", RuntimeDetector.javaFeature() == 8 ? "25" : "1.8");
-        if (!Attacher.isCrossJava(different)) throw new AssertionError("different Java was not cross-Java");
 
         String self = ProcessIds.current();
         boolean discoveredSelf = false;

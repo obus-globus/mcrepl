@@ -6,7 +6,6 @@ import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 
 /** Reflective adapter for the optional JDK Attach API. This class has no static jdk.attach linkage. */
 final class JdkAttacher {
@@ -20,15 +19,6 @@ final class JdkAttacher {
             return true;
         } catch (Throwable unavailable) {
             return false;
-        }
-    }
-
-    static Properties systemProperties(String pid) throws Exception {
-        Object machine = attach(pid);
-        try {
-            return (Properties) invokeVirtualMachine(machine, "getSystemProperties", new Class<?>[0]);
-        } finally {
-            detach(machine);
         }
     }
 

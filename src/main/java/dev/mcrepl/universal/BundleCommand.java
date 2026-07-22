@@ -10,7 +10,6 @@ final class BundleCommand {
 
     static void run(String[] arguments) throws Exception {
         if (arguments.length < 2) throw new IllegalArgumentException("run bundle requires <pid|+> <file.mcrepl>");
-        String pid = arguments[0];
         File bundleFile = new File(arguments[1]);
         if (!bundleFile.isFile() || !bundleFile.getName().endsWith(".mcrepl")) {
             throw new IllegalArgumentException("universal bundle not found: " + bundleFile);
@@ -29,9 +28,10 @@ final class BundleCommand {
         if (bundleFile.length() <= 0L || bundleFile.length() > UniversalBundle.MAX_BUNDLE_BYTES) {
             throw new IllegalArgumentException("bundle size is outside 1.." + UniversalBundle.MAX_BUNDLE_BYTES);
         }
-        Map<String, Object> info = Json.decodeObject(Main.request(pid, "GET", "/info", null));
-        UniversalBundle.Selected selected = UniversalBundle.select(
-            Files.readAllBytes(bundleFile.toPath()), info);
+        String pid = TargetCandidates.resolveActivePid(arguments[0]);
+        Map<String, Object> info = Json.decodeObject(Main.request(pid, "GET", "/target", null));
+        byte[] bundle = Files.readAllBytes(bundleFile.toPath());
+        UniversalBundle.Selected selected = UniversalBundle.select(bundle, info);
         System.err.println("[mcrepl] selected universal target=" + selected.selector
             + " sourceSha256=" + selected.sourceSha256);
         String path = "/exec?class=" + Main.encode(selected.entryClass)

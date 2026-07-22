@@ -11,6 +11,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Base64;
 import java.util.jar.Attributes;
@@ -57,10 +58,6 @@ public final class Main {
             return;
         }
         String command = arguments[0];
-        if (takesPid(command) && arguments.length >= 2) {
-            arguments = arguments.clone();
-            arguments[1] = TargetCandidates.resolvePid(arguments[1]);
-        }
         if ("ui".equals(command) && arguments.length == 1) {
             launchUi();
         } else if ("candidates".equals(command)) {
@@ -68,26 +65,29 @@ public final class Main {
         } else if ("inspect".equals(command)) {
             inspect();
         } else if ("attach".equals(command) && arguments.length == 2) {
-            attach(arguments[1], CONSOLE_PROGRESS);
+            attach(TargetCandidates.resolvePid(arguments[1]), CONSOLE_PROGRESS);
         } else if ("info".equals(command) && arguments.length == 2) {
-            System.out.println(request(arguments[1], "GET", "/info", null));
+            System.out.println(request(TargetCandidates.resolveActivePid(arguments[1]), "GET", "/info", null));
         } else if ("exec".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
             String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method);
-            System.out.println(executionRequest(arguments[1], path, classBytes));
+            System.out.println(executionRequest(
+                TargetCandidates.resolveActivePid(arguments[1]), path, classBytes));
         } else if ("exec-server".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
             String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method)
                 + "&mode=server-main";
-            System.out.println(executionRequest(arguments[1], path, classBytes));
+            System.out.println(executionRequest(
+                TargetCandidates.resolveActivePid(arguments[1]), path, classBytes));
         } else if ("exec-client".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
             String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method)
                 + "&mode=client-main";
-            System.out.println(executionRequest(arguments[1], path, classBytes));
+            System.out.println(executionRequest(
+                TargetCandidates.resolveActivePid(arguments[1]), path, classBytes));
         } else if ("run".equals(command) && arguments.length >= 3) {
             String[] runArguments = java.util.Arrays.copyOfRange(arguments, 1, arguments.length);
             if (runArguments[1].endsWith(".mcrepl")) BundleCommand.run(runArguments);
@@ -101,7 +101,8 @@ public final class Main {
         } else if ("mappings".equals(command) && arguments.length >= 2) {
             MappingCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
         } else if ("stop".equals(command) && arguments.length == 2) {
-            System.out.println(request(arguments[1], "POST", "/stop", new byte[0]));
+            System.out.println(request(
+                TargetCandidates.resolveActivePid(arguments[1]), "POST", "/stop", new byte[0]));
         } else {
             usage();
             System.exit(2);
@@ -136,6 +137,7 @@ public final class Main {
     }
 
     static String attach(String pid, ProgressListener progress) throws Exception {
+        long started = System.nanoTime();
         String token = randomToken();
         File discoveryFile = Discovery.file(pid).getCanonicalFile();
         Discovery.delete(discoveryFile);
@@ -147,24 +149,40 @@ public final class Main {
                 listener.message(message);
             }
         };
-        Properties targetProperties = Attacher.systemProperties(pid, log);
         String encodedDiscovery = Base64.getUrlEncoder().withoutPadding().encodeToString(
             discoveryFile.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
         Attacher.loadAgent(pid, jar,
-            "port=0,token=" + token + ",discovery64=" + encodedDiscovery, targetProperties, log);
+            "port=0,token=" + token + ",discovery64=" + encodedDiscovery, log);
+        long agentLoaded = System.nanoTime();
         Properties discovery = awaitDiscovery(discoveryFile, pid, token, 10_000L);
+        long discovered = System.nanoTime();
         if (!token.equals(discovery.getProperty("token"))) {
             throw new IllegalStateException("discovery token differs from the attach token");
         }
         progress.message("attached pid=" + pid + " jar=" + jar.getCanonicalPath());
         progress.message("discovery=" + discoveryFile.getCanonicalPath());
-        String info = request(pid, "GET", "/info", null);
+        String info = request(pid, "GET", "/target", null);
+        long inspected = System.nanoTime();
+        progress.message("attach timing loadAgentMs=" + elapsedMillis(started, agentLoaded)
+            + " discoveryMs=" + elapsedMillis(agentLoaded, discovered)
+            + " targetMs=" + elapsedMillis(discovered, inspected)
+            + " totalMs=" + elapsedMillis(started, inspected));
         progress.message(info);
         return info;
     }
 
     static String request(String pid, String method, String path, byte[] body) throws Exception {
         return request(pid, method, path, body, "application/octet-stream");
+    }
+
+    static boolean ping(String pid) {
+        try {
+            Map<String, Object> response = Json.decodeObject(request(
+                pid, "GET", "/ping", null, "application/octet-stream", 250));
+            return Boolean.TRUE.equals(response.get("ok")) && pid.equals(String.valueOf(response.get("pid")));
+        } catch (Exception unavailable) {
+            return false;
+        }
     }
 
     static String request(
@@ -293,6 +311,10 @@ public final class Main {
         return result.toString();
     }
 
+    private static long elapsedMillis(long start, long end) {
+        return Math.round((end - start) / 1_000_000.0d);
+    }
+
     private static boolean isHelp(String argument) {
         return "help".equals(argument) || "--help".equals(argument) || "-h".equals(argument);
     }
@@ -386,14 +408,4 @@ public final class Main {
         System.out.println("Run 'java -jar mcrepl.jar help <command>' or '<command> --help' for details.");
     }
 
-    private static boolean takesPid(String command) {
-        return "attach".equals(command)
-            || "info".equals(command)
-            || "exec".equals(command)
-            || "exec-server".equals(command)
-            || "exec-client".equals(command)
-            || "run".equals(command)
-            || "prepare".equals(command)
-            || "stop".equals(command);
-    }
 }

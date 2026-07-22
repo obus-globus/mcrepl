@@ -33,6 +33,16 @@ final class TargetCandidates {
         return resolveAutomatic(filtered(list(), false));
     }
 
+    static String resolveActivePid(String supplied) {
+        if (!"+".equals(supplied)) return supplied;
+        List<Candidate> active = new ArrayList<Candidate>();
+        for (String pid : Discovery.recordedPids()) {
+            if (Main.ping(pid)) active.add(new Candidate(pid, "mcREPL discovery record", false, true));
+        }
+        if (!active.isEmpty()) return resolveAutomatic(active);
+        return resolvePid(supplied);
+    }
+
     static String resolveAutomatic(List<Candidate> candidates) {
         if (candidates.size() == 1) return candidates.get(0).pid;
         if (candidates.isEmpty()) {

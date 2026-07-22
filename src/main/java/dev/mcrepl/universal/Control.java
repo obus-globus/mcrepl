@@ -28,6 +28,7 @@ public final class Control implements DynamicMBean {
     private volatile ClassLoader activationLoader;
     private volatile HttpExecutionService service;
     private volatile String lastArguments;
+    private volatile Map<String, Object> cachedTargetSelection;
 
     Control(String rendezvous) {
         this.rendezvous = rendezvous;
@@ -42,9 +43,11 @@ public final class Control implements DynamicMBean {
         if (mode != null && !mode.isEmpty()) activationModes.add(mode);
         if (arguments != null) lastArguments = arguments;
         if (suppliedInstrumentation != null) instrumentation = suppliedInstrumentation;
+        boolean loaderChanged = suppliedActivationLoader != null && suppliedActivationLoader != activationLoader;
         if (suppliedActivationLoader != null && (mode == null || mode.contains("mod") || activationLoader == null)) {
             activationLoader = suppliedActivationLoader;
         }
+        if (loaderChanged || (mode != null && mode.contains("mod"))) cachedTargetSelection = null;
 
         mainThreadDispatcher.installRendezvous();
 
@@ -120,9 +123,10 @@ public final class Control implements DynamicMBean {
     }
 
     <T> T executeServerMain(Callable<T> callable, long timeoutMillis) throws Exception {
-        serverHookManager.refresh(instrumentation);
+        boolean loaderOwned = mainThreadDispatcher.hasObservedServerDrain() || hasLoaderModActivation();
+        if (!loaderOwned) serverHookManager.refresh(instrumentation);
         if (!serverHookManager.isAvailable() && !mainThreadDispatcher.hasObservedServerDrain()
-            && !hasLoaderModActivation()) {
+            && !loaderOwned) {
             throw new IllegalStateException("server-main execution unavailable: "
                 + serverHookManager.snapshot().get("detail"));
         }
@@ -130,9 +134,10 @@ public final class Control implements DynamicMBean {
     }
 
     <T> T executeClientMain(Callable<T> callable, long timeoutMillis) throws Exception {
-        clientHookManager.refresh(instrumentation);
+        boolean loaderOwned = mainThreadDispatcher.hasObservedClientDrain() || hasLoaderModActivation();
+        if (!loaderOwned) clientHookManager.refresh(instrumentation);
         if (!clientHookManager.isAvailable() && !mainThreadDispatcher.hasObservedClientDrain()
-            && !hasLoaderModActivation()) {
+            && !loaderOwned) {
             throw new IllegalStateException("client-main execution unavailable: "
                 + clientHookManager.snapshot().get("detail"));
         }
@@ -147,10 +152,6 @@ public final class Control implements DynamicMBean {
     }
 
     public synchronized Map<String, Object> snapshot() {
-        // Client distributions load MinecraftServer only when an integrated world starts.
-        // Keep discovery truthful after that boundary, even before the first server-main request.
-        serverHookManager.refresh(instrumentation);
-        clientHookManager.refresh(instrumentation);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("ok", Boolean.TRUE);
         result.put("version", Bootstrap.VERSION);
@@ -160,7 +161,8 @@ public final class Control implements DynamicMBean {
         result.put("activationModes", activationModes());
         result.put("instrumentation", Boolean.valueOf(instrumentation != null));
         if (lastArguments != null) result.put("agentArgumentsPresent", Boolean.TRUE);
-        result.putAll(RuntimeDetector.detect(instrumentation, activationLoader));
+        Map<String, Object> detection = RuntimeDetector.detect(instrumentation, activationLoader);
+        result.putAll(detection);
         Map<String, Object> mainThread = new LinkedHashMap<String, Object>();
         Map<String, Object> serverHook = serverHookManager.snapshot();
         mainThread.put("state", serverHook.get("state"));
@@ -192,6 +194,7 @@ public final class Control implements DynamicMBean {
             Boolean.TRUE.equals(mainThread.get("clientMainAvailable")),
             mainThreadDispatcher.hasObservedServerDrain(),
             mainThreadDispatcher.hasObservedClientDrain());
+        cacheTargetSelection(result);
         result.put("minecraftVersion", target.get("minecraftVersion"));
         result.put("runtimeNamespace", target.get("runtimeNamespace"));
         result.put("mainThread", mainThread);
@@ -200,6 +203,82 @@ public final class Control implements DynamicMBean {
             result.put("endpoint", current.endpoint());
             result.put("service", current.snapshot());
         }
+        return result;
+    }
+
+    synchronized Map<String, Object> targetSelection() {
+        Map<String, Object> cached = cachedTargetSelection;
+        if (cached != null) return copyTargetSelection(cached);
+        Map<String, Object> detection = RuntimeDetector.detectCompact(instrumentation, activationLoader);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> target = (Map<String, Object>) detection.get("target");
+        Map<String, Object> serverHook = serverHookManager.snapshot();
+        Map<String, Object> clientHook = clientHookManager.snapshot();
+        TargetIdentity.addRuntimeState(
+            target,
+            serverHook,
+            clientHook,
+            serverHookManager.isAvailable(),
+            clientHookManager.isAvailable(),
+            mainThreadDispatcher.hasObservedServerDrain(),
+            mainThreadDispatcher.hasObservedClientDrain());
+        cacheTargetSelection(detection);
+        cached = cachedTargetSelection;
+        return cached == null ? compactTargetSelection(detection) : copyTargetSelection(cached);
+    }
+
+    synchronized Map<String, Object> executionSnapshot() {
+        Map<String, Object> result = targetSelection();
+        result.put("version", Bootstrap.VERSION);
+        result.put("pid", ProcessIds.current());
+        result.put("activationModes", activationModes());
+        result.put("instrumentation", Boolean.valueOf(instrumentation != null));
+        Map<String, Object> mainThread = new LinkedHashMap<String, Object>();
+        Map<String, Object> serverHook = serverHookManager.snapshot();
+        Map<String, Object> clientHook = clientHookManager.snapshot();
+        mainThread.put("state", serverHook.get("state"));
+        mainThread.put("detail", serverHook.get("detail"));
+        mainThread.put("serverMainAvailable", Boolean.valueOf(serverHookManager.isAvailable()));
+        mainThread.put("ledger", serverHook.get("ledger"));
+        mainThread.put("clientHook", clientHook);
+        mainThread.put("clientMainAvailable", Boolean.valueOf(clientHookManager.isAvailable()));
+        mainThread.putAll(mainThreadDispatcher.snapshot());
+        result.put("mainThread", mainThread);
+        return result;
+    }
+
+    private void cacheTargetSelection(Map<String, Object> detection) {
+        Map<String, Object> compact = compactTargetSelection(detection);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> target = (Map<String, Object>) compact.get("target");
+        if (target.get("minecraftVersion") != null
+            && target.get("distributionSide") != null
+            && target.get("runtimeNamespace") != null) {
+            cachedTargetSelection = compact;
+        }
+    }
+
+    private static Map<String, Object> compactTargetSelection(Map<String, Object> detection) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> target = (Map<String, Object>) detection.get("target");
+        Map<String, Object> compactTarget = new LinkedHashMap<String, Object>();
+        compactTarget.put("minecraftVersion", target.get("minecraftVersion"));
+        compactTarget.put("loader", target.get("loader"));
+        compactTarget.put("distributionSide", target.get("distributionSide"));
+        compactTarget.put("runtimeNamespace", target.get("runtimeNamespace"));
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("ok", Boolean.TRUE);
+        result.put("protocol", Integer.valueOf(Bootstrap.PROTOCOL));
+        result.put("javaFeature", detection.get("javaFeature"));
+        result.put("target", compactTarget);
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> copyTargetSelection(Map<String, Object> source) {
+        Map<String, Object> result = new LinkedHashMap<String, Object>(source);
+        result.put("target", new LinkedHashMap<String, Object>(
+            (Map<String, Object>) source.get("target")));
         return result;
     }
 

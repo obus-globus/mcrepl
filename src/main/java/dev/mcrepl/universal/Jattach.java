@@ -7,7 +7,6 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -18,7 +17,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.concurrent.TimeUnit;
@@ -75,23 +73,6 @@ final class Jattach {
         if (agentReturn[0] == Integer.MIN_VALUE) {
             log.message("jattach delivered the load command without reporting an agent return code");
         }
-    }
-
-    static Properties systemProperties(String pid) throws Exception {
-        File binary = extractBinary();
-        final StringBuilder output = new StringBuilder();
-        int exit = run(new String[] {
-            binary.getAbsolutePath(), pid, "jcmd", "VM.system_properties"
-        }, new LineConsumer() {
-            @Override
-            public void accept(String line) {
-                output.append(line).append('\n');
-            }
-        });
-        if (exit != 0) throw new IllegalStateException("jattach property query exited with code " + exit);
-        Properties result = new Properties();
-        result.load(new StringReader(output.toString()));
-        return result;
     }
 
     static String resourceFor(String osName, String architecture) {

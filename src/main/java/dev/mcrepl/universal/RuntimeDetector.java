@@ -15,6 +15,19 @@ final class RuntimeDetector {
     }
 
     static Map<String, Object> detect(Instrumentation instrumentation, ClassLoader preferredLoader) {
+        return detect(instrumentation, preferredLoader, true);
+    }
+
+    static Map<String, Object> detectCompact(
+        Instrumentation instrumentation,
+        ClassLoader preferredLoader) {
+        return detect(instrumentation, preferredLoader, false);
+    }
+
+    private static Map<String, Object> detect(
+        Instrumentation instrumentation,
+        ClassLoader preferredLoader,
+        boolean includeOrigins) {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("javaVersion", System.getProperty("java.version"));
         result.put("javaFeature", Integer.valueOf(javaFeature()));
@@ -28,7 +41,8 @@ final class RuntimeDetector {
             if (reportedLoader == null) reportedLoader = ClassLoader.getSystemClassLoader();
         }
         Map<String, Object> target = TargetIdentity.detect(
-            instrumentation, reportedLoader, detection.loader, detection.side, detection.minecraft);
+            instrumentation, reportedLoader, detection.loader, detection.side, detection.minecraft,
+            includeOrigins);
         result.put("minecraft", Boolean.valueOf(detection.minecraft));
         result.put("loader", detection.loader);
         result.put("side", detection.side);

@@ -47,8 +47,11 @@ public final class InjectorUiDiscoveryFixture {
         check(JvmDiscovery.needsOperatingSystemFallback(commands),
             "executable-only ProcessHandle result requires OS fallback");
         commands.put("64720", "C:\\Java\\bin\\javaw.exe [parent=C:\\Games\\PrismLauncher.exe]");
+        check(!JvmDiscovery.needsOperatingSystemFallback(commands),
+            "recognized launcher parent avoids slow OS discovery");
+        commands.put("64720", "C:\\Java\\bin\\javaw.exe [parent=C:\\Windows\\explorer.exe]");
         check(JvmDiscovery.needsOperatingSystemFallback(commands),
-            "parent evidence still permits richer OS discovery");
+            "unrecognized parent still requests richer OS discovery");
         commands.put("64720", "C:\\Java\\bin\\javaw.exe org.prismlauncher.EntryPoint");
         check(!JvmDiscovery.needsOperatingSystemFallback(commands),
             "complete ProcessHandle command avoids OS fallback");

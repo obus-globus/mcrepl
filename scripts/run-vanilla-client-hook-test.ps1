@@ -216,6 +216,9 @@ if ($null -ne $loaderProfile -and [bool]$loaderProfile.gameArgumentsComplete) {
 
 $process = $null
 $serviceStopped = $false
+$attachDurationMs = $null
+$attachTiming = $null
+$executionDurationMs = $null
 try {
     $stdout = Join-Path $logs "client.$Activation.out.log"
     $stderr = Join-Path $logs "client.$Activation.err.log"
@@ -226,10 +229,23 @@ try {
     Wait-ForClient $process $stdout $stderr
     if ($usesMod) { Wait-ForModActivation $process $stdout $stderr }
     if ($Activation -in @('agent-only', 'mod-then-agent')) {
-        [void](Invoke-Cli @('attach', [string]$process.Id))
+        $attachWatch = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            $attachOutput = Invoke-Cli @('attach', [string]$process.Id)
+            $attachTiming = @($attachOutput -split "`n" | Where-Object { $_ -like 'attach timing *' }) |
+                Select-Object -Last 1
+        } finally {
+            $attachWatch.Stop()
+            $attachDurationMs = [Math]::Round($attachWatch.Elapsed.TotalMilliseconds, 1)
+        }
     }
-
-    $execution = Invoke-ClientMainProbe $process
+    $executionWatch = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $execution = Invoke-ClientMainProbe $process
+    } finally {
+        $executionWatch.Stop()
+        $executionDurationMs = [Math]::Round($executionWatch.Elapsed.TotalMilliseconds, 1)
+    }
     if (-not $execution.ok -or $execution.executionMode -ne 'client-main' -or
         $execution.result -notmatch '^client-main;current=(Client thread|Render thread|main);mode=client-main$') {
         throw "Client-main execution failed: $($execution | ConvertTo-Json -Depth 6 -Compress)"
@@ -310,6 +326,9 @@ try {
         version = $Version
         activation = $Activation
         pid = $process.Id
+        attachDurationMs = $attachDurationMs
+        attachTiming = $attachTiming
+        executionDurationMs = $executionDurationMs
         plan = $info.mainThread.clientHook.plan
         execution = $execution
         mappedExecution = $mappedExecution
@@ -317,8 +336,9 @@ try {
         restoration = $stop
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath `
         (Join-Path $logs "last-$Activation.json") -Encoding UTF8
-    Write-Host "PASS: $Loader-client-$Version activation=$Activation plan=$($info.mainThread.clientHook.plan)"
-    Write-Host "clientMain=$($execution.result) hookRestore=PASS"
+    Write-Host "PASS: $Loader-client-$Version activation=$Activation attachMs=$attachDurationMs plan=$($info.mainThread.clientHook.plan)"
+    if ($attachTiming) { Write-Host $attachTiming }
+    Write-Host "clientMainMs=$executionDurationMs clientMain=$($execution.result) hookRestore=PASS"
 }
 finally {
     if ($null -ne $process -and -not $process.HasExited) {

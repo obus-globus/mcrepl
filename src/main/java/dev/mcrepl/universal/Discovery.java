@@ -5,6 +5,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -14,8 +15,10 @@ import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.UserPrincipal;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 
@@ -34,6 +37,30 @@ final class Discovery {
 
     static boolean exists(File file) {
         return file != null && file.isFile();
+    }
+
+    static List<String> recordedPids() {
+        List<String> result = new ArrayList<String>();
+        Path directory = new File(System.getProperty("java.io.tmpdir"), DIRECTORY).toPath();
+        if (!Files.isDirectory(directory)) return result;
+        try {
+            DirectoryStream<Path> records = Files.newDirectoryStream(directory, "*.properties");
+            try {
+                for (Path record : records) {
+                    String name = record.getFileName().toString();
+                    String pid = name.substring(0, name.length() - ".properties".length());
+                    if (!pid.matches("[0-9]+")) continue;
+                    try {
+                        Properties values = read(record.toFile());
+                        if (pid.equals(values.getProperty("pid"))) result.add(pid);
+                    } catch (IOException ignored) {}
+                }
+            } finally {
+                records.close();
+            }
+        } catch (IOException ignored) {}
+        Collections.sort(result);
+        return result;
     }
 
     static void write(Control control, int port, String token) throws IOException {

@@ -176,12 +176,12 @@ raw-class execution remain JRE-capable. See the reviewed
 [`MAPPED_SOURCE_CLI_SPEC.md`](MAPPED_SOURCE_CLI_SPEC.md) and current
 [`MAPPED_SOURCE_CLI_RESULTS.md`](MAPPED_SOURCE_CLI_RESULTS.md).
 
-The injector does not require a JDK. It uses the JDK Attach API reflectively when available and
-appropriate, otherwise it extracts the current platform's bundled, checksum-pinned jattach 2.2
-binary. This supports plain JRE launchers and cross-Java attachment without relaunching through the
-target runtime. It still respects HotSpot's normal attach permissions and cannot override an
-explicitly disabled attach mechanism. Discovery records are stored under the per-user temporary
-`mcrepl` directory.
+The injector does not require a JDK. It first uses the JDK Attach API reflectively when available,
+including across Java generations, and falls back to the current platform's bundled,
+checksum-pinned jattach 2.2 binary when that API is absent or fails. This supports plain JRE
+launchers and cross-Java attachment without relaunching through the target runtime. It still
+respects HotSpot's normal attach permissions and cannot override an explicitly disabled attach
+mechanism. Discovery records are stored under the per-user temporary `mcrepl` directory.
 
 Each attach rotates the bearer token and supplies an explicit discovery path to the target, so
 injector and game may use different `java.io.tmpdir` values. Discovery updates use owner-only POSIX
@@ -196,6 +196,9 @@ separate, so stuck asynchronous snippets do not consume the authenticated status
 The CLI does not impose a shorter transport timeout on execution requests: it waits for the target's
 structured result or its 120-second synchronized-execution deadline. This also lets startup-agent
 requests survive long resource reloads before the first usable client tick.
+Attach and asynchronous execution do not transform Minecraft classes. A server-main or client-main
+hook is selected and installed lazily by the first request for that lane, then reused by later
+requests.
 `stop` removes the transformer, retransforms the target, verifies that the mcREPL bridge call is
 absent, and returns its restoration ledger before closing the endpoint.
 
@@ -248,7 +251,7 @@ Run the corresponding obfuscated client plus dynamically loaded integrated-serve
   -Java C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
 ```
 
-Run the focused plain-JRE and cross-Java native attach matrix:
+Run the focused plain-JRE and cross-Java attach matrix:
 
 ```powershell
 .\scripts\run-jre-attach-test.ps1 `

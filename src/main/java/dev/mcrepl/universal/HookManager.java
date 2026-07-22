@@ -5,10 +5,13 @@ import java.lang.instrument.IllegalClassFormatException;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Installs one exact-evidence hook transaction and owns its restoration ledger. */
@@ -41,11 +44,38 @@ final class HookManager {
         Map<Class<?>, byte[]> baselines = new IdentityHashMap<Class<?>, byte[]>();
         List<Match> matches = new ArrayList<Match>();
         List<String> loadedNames = new ArrayList<String>();
+        Map<String, List<Class<?>>> loadedByName;
         try {
-            for (HookPlan candidate : plans) {
-                for (Class<?> loaded : findLoaded(supplied, candidate.targetClassName)) {
+            loadedByName = indexLoadedTargets(supplied);
+            IdentityHashMap<Class<?>, Boolean> seen = new IdentityHashMap<Class<?>, Boolean>();
+            List<Class<?>> modifiable = new ArrayList<Class<?>>();
+            for (List<Class<?>> loadedTargets : loadedByName.values()) {
+                for (Class<?> loaded : loadedTargets) {
                     String description = describe(loaded);
                     if (!loadedNames.contains(description)) loadedNames.add(description);
+                    if (supplied.isModifiableClass(loaded) && seen.put(loaded, Boolean.TRUE) == null) {
+                        modifiable.add(loaded);
+                    }
+                }
+            }
+            if (loadedNames.isEmpty()) {
+                state = "waiting";
+                detail = "target class is not loaded: " + targetNames();
+                return;
+            }
+            if (modifiable.isEmpty()) {
+                state = "unsupported";
+                detail = "loaded target class is not modifiable: " + loadedNames;
+                return;
+            }
+            if (modifiable.size() == 1) {
+                install(supplied, modifiable.get(0), null);
+                return;
+            }
+            for (HookPlan candidate : plans) {
+                List<Class<?>> loadedTargets = loadedByName.get(candidate.targetClassName);
+                if (loadedTargets == null) continue;
+                for (Class<?> loaded : loadedTargets) {
                     if (!supplied.isModifiableClass(loaded)) continue;
                     byte[] baseline = baselines.get(loaded);
                     if (baseline == null) {
@@ -58,16 +88,6 @@ final class HookManager {
         } catch (Throwable failure) {
             state = "failed";
             detail = failure.getClass().getName() + ": " + String.valueOf(failure.getMessage());
-            return;
-        }
-        if (loadedNames.isEmpty()) {
-            state = "waiting";
-            detail = "target class is not loaded: " + targetNames();
-            return;
-        }
-        if (baselines.isEmpty()) {
-            state = "unsupported";
-            detail = "loaded target class is not modifiable: " + loadedNames;
             return;
         }
         if (matches.isEmpty()) {
@@ -92,10 +112,15 @@ final class HookManager {
         if (match == null) throw new IllegalStateException("selected hook evidence disappeared");
         HookPlan plan = match.plan;
         Class<?> loadedTarget = match.target;
+        install(supplied, loadedTarget, plan);
+    }
 
+    private void install(Instrumentation supplied, Class<?> loadedTarget, HookPlan knownPlan) {
         try {
             BootstrapBridge.install(supplied);
-            ComposingTransformer published = new ComposingTransformer(loadedTarget, plan);
+            ComposingTransformer published = knownPlan == null
+                ? new ComposingTransformer(loadedTarget, plansFor(loadedTarget))
+                : new ComposingTransformer(loadedTarget, knownPlan);
             supplied.addTransformer(published, true);
             boolean committed = false;
             try {
@@ -107,6 +132,8 @@ final class HookManager {
                         "hook transformer rejected the live class bytes", transformFailure);
                     throw new IllegalStateException("hook transformer did not observe the target retransformation");
                 }
+                HookPlan plan = published.plan();
+                if (plan == null) throw new IllegalStateException("hook transformer selected no exact plan");
 
                 ledger.installed(plan, loadedTarget, publishedBytes.input, publishedBytes.output);
                 instrumentation = supplied;
@@ -118,9 +145,12 @@ final class HookManager {
             } finally {
                 if (!committed) {
                     supplied.removeTransformer(published);
-                    try { supplied.retransformClasses(loadedTarget); } catch (Throwable ignored) {}
+                    if (published.latest() != null) {
+                        try { supplied.retransformClasses(loadedTarget); } catch (Throwable ignored) {}
+                    }
                 }
             }
+            HookPlan plan = published.plan();
             state = "installed";
             detail = plan.id;
             System.out.println("[mcrepl] installed " + lane + " hook plan=" + plan.id
@@ -130,6 +160,13 @@ final class HookManager {
             detail = failure.getClass().getName() + ": " + String.valueOf(failure.getMessage());
             System.err.println("[mcrepl] " + lane + " hook unavailable: " + detail);
         }
+    }
+
+    private List<HookPlan> plansFor(Class<?> loadedTarget) {
+        List<HookPlan> result = new ArrayList<HookPlan>();
+        String name = loadedTarget.getName();
+        for (HookPlan plan : plans) if (name.equals(plan.targetClassName)) result.add(plan);
+        return result;
     }
 
     private String targetNames() {
@@ -226,12 +263,21 @@ final class HookManager {
         return result;
     }
 
-    private static List<Class<?>> findLoaded(Instrumentation instrumentation, String name) {
-        List<Class<?>> matches = new ArrayList<Class<?>>();
+    private Map<String, List<Class<?>>> indexLoadedTargets(Instrumentation instrumentation) {
+        Set<String> targetNames = new HashSet<String>();
+        for (HookPlan plan : plans) targetNames.add(plan.targetClassName);
+        Map<String, List<Class<?>>> result = new HashMap<String, List<Class<?>>>();
         for (Class<?> loaded : instrumentation.getAllLoadedClasses()) {
-            if (name.equals(loaded.getName())) matches.add(loaded);
+            String name = loaded.getName();
+            if (!targetNames.contains(name)) continue;
+            List<Class<?>> matches = result.get(name);
+            if (matches == null) {
+                matches = new ArrayList<Class<?>>();
+                result.put(name, matches);
+            }
+            matches.add(loaded);
         }
-        return matches;
+        return result;
     }
 
     private static String describe(Class<?> loaded) {
@@ -267,13 +313,20 @@ final class HookManager {
 
     private static final class ComposingTransformer implements ClassFileTransformer {
         private final Class<?> target;
-        private final HookPlan plan;
+        private final List<HookPlan> candidates;
+        private volatile HookPlan plan;
         private volatile Transformation latest;
         private volatile Throwable failure;
 
         ComposingTransformer(Class<?> target, HookPlan plan) {
             this.target = target;
+            this.candidates = null;
             this.plan = plan;
+        }
+
+        ComposingTransformer(Class<?> target, List<HookPlan> candidates) {
+            this.target = target;
+            this.candidates = new ArrayList<HookPlan>(candidates);
         }
 
         @Override
@@ -286,17 +339,32 @@ final class HookManager {
             if (classBeingRedefined != target || classfileBuffer == null) return null;
             try {
                 byte[] input = classfileBuffer.clone();
-                if (plan.hasBridgeCall(input)) {
+                HookPlan selected = plan;
+                if (selected == null) {
+                    List<HookPlan> matches = new ArrayList<HookPlan>();
+                    for (HookPlan candidate : candidates) {
+                        if (candidate.matches(input)) matches.add(candidate);
+                    }
+                    selected = selectUniqueStrongestPlan(matches);
+                    if (selected == null) {
+                        failure = new IllegalStateException(matches.isEmpty()
+                            ? "no exact hook shape matched"
+                            : "ambiguous strongest exact hook evidence");
+                        return null;
+                    }
+                    plan = selected;
+                }
+                if (selected.hasBridgeCall(input)) {
                     latest = new Transformation(input, input);
                     failure = null;
                     return null;
                 }
-                if (!plan.matches(input)) {
+                if (!selected.matches(input)) {
                     failure = new IllegalStateException(
-                        "live bytes no longer match exact hook plan " + plan.id);
+                        "live bytes no longer match exact hook plan " + selected.id);
                     return null;
                 }
-                byte[] output = plan.prepare(input);
+                byte[] output = selected.prepare(input);
                 StructuralVerifier.verifyMethodBodyOnly(input, output);
                 latest = new Transformation(input, output);
                 failure = null;
@@ -313,6 +381,10 @@ final class HookManager {
 
         Throwable failure() {
             return failure;
+        }
+
+        HookPlan plan() {
+            return plan;
         }
     }
 

@@ -57,6 +57,7 @@ final class SourceCommand {
 
     static void run(String[] arguments, boolean execute) throws Exception {
         Options options = Options.parse(arguments, execute);
+        options.pid = TargetCandidates.resolveActivePid(options.pid);
         Map<String, Object> info = Json.decodeObject(Main.request(options.pid, "GET", "/info", null));
         int protocol = number(info.get("protocol"), "target info protocol");
         if (protocol < Bootstrap.PROTOCOL) {

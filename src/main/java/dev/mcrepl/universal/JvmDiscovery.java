@@ -45,7 +45,8 @@ final class JvmDiscovery {
             String normalized = normalizeCommand(command);
             if ("(command unavailable)".equals(normalized)
                 || isJavaExecutable(normalized)
-                || normalized.contains(" [parent=")) {
+                || (normalized.contains(" [parent=")
+                    && !TargetCandidates.isLikelyMinecraftCommand(normalized))) {
                 return true;
             }
         }

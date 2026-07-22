@@ -58,13 +58,24 @@ final class TargetIdentity {
         String detectedLoader,
         String detectedSide,
         boolean minecraftDetected) {
+        return detect(
+            instrumentation, gameLoader, detectedLoader, detectedSide, minecraftDetected, true);
+    }
+
+    static Map<String, Object> detect(
+        Instrumentation instrumentation,
+        ClassLoader gameLoader,
+        String detectedLoader,
+        String detectedSide,
+        boolean minecraftDetected,
+        boolean includeOrigins) {
         Probe probe = new Probe(detectedLoader, detectedSide, minecraftDetected);
         if ("fabric".equals(detectedLoader)) probeFabric(gameLoader, probe);
         if ("forge".equals(detectedLoader)) probeForge(gameLoader, probe);
         if ("neoforge".equals(detectedLoader)) probeNeoForge(gameLoader, probe);
         probeMinecraftVersion(gameLoader, probe);
         probeRuntimeSymbols(instrumentation, gameLoader, probe);
-        probeOrigins(instrumentation, gameLoader, probe);
+        if (includeOrigins) probeOrigins(instrumentation, gameLoader, probe);
         probe.classifyLegacyFabric();
         return probe.toMap();
     }
@@ -384,7 +395,14 @@ final class TargetIdentity {
         ClassLoader loader,
         Probe probe) {
         Class<?> server = loaded(instrumentation, "net.minecraft.server.MinecraftServer", loader);
-        if (server == null) return;
+        if (server == null) {
+            if ("none".equals(probe.loader) && probe.minecraftVersion != null) {
+                probe.setRuntimeNamespace(
+                    "mojang-obf:" + probe.minecraftVersion + ":" + probe.distributionSide,
+                    "Vanilla runtime has no named MinecraftServer symbols");
+            }
+            return;
+        }
         Set<String> methods = new LinkedHashSet<String>();
         try {
             for (Method method : server.getDeclaredMethods()) methods.add(method.getName());

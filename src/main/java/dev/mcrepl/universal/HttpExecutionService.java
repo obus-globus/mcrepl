@@ -54,6 +54,8 @@ final class HttpExecutionService {
             new ArrayBlockingQueue<Runnable>(32), new DaemonThreadFactory("mcrepl-exec"),
             new ThreadPoolExecutor.AbortPolicy());
         created.setExecutor(createdTransport);
+        created.createContext("/ping", new PingHandler());
+        created.createContext("/target", new TargetHandler());
         created.createContext("/info", new InfoHandler());
         created.createContext("/exec", new ExecHandler());
         created.createContext("/stop", new StopHandler());
@@ -158,6 +160,41 @@ final class HttpExecutionService {
                     return;
                 }
                 send(exchange, 200, control.snapshot());
+            } finally {
+                exchange.close();
+            }
+        }
+    }
+
+    private final class PingHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            try {
+                if (!authenticate(exchange)) return;
+                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "GET required"));
+                    return;
+                }
+                send(exchange, 200, map(
+                    "ok", Boolean.TRUE,
+                    "pid", ProcessIds.current(),
+                    "protocol", Integer.valueOf(Bootstrap.PROTOCOL)));
+            } finally {
+                exchange.close();
+            }
+        }
+    }
+
+    private final class TargetHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            try {
+                if (!authenticate(exchange)) return;
+                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "GET required"));
+                    return;
+                }
+                send(exchange, 200, control.targetSelection());
             } finally {
                 exchange.close();
             }
@@ -349,9 +386,9 @@ final class HttpExecutionService {
         Map<String, Object> context = new LinkedHashMap<String, Object>();
         context.put("instrumentation", control.instrumentation());
         context.put("activationModes", control.activationModes());
-        // Keep snippet-visible identity identical to authenticated /info, including exact hook-profile
-        // refinement and dynamic client/integrated-server lane evidence.
-        context.put("runtime", control.snapshot());
+        // Execution needs current identity and lane state, not the expensive compile-origin inventory
+        // exposed by /info for attached source compilation.
+        context.put("runtime", control.executionSnapshot());
         context.put("executionMode", executionMode);
         return context;
     }
