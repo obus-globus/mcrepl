@@ -34,6 +34,8 @@ final class UniversalCommand {
         System.out.println("Options:");
         if (build) {
             System.out.println("  --out=<bundle.mcrepl>  Output; default: source path with .mcrepl extension.");
+        } else {
+            System.out.println("  --minecraft=<version> Check only one exact Minecraft version across its loaders.");
         }
         System.out.println("  --class=<binary-name>  Entry class; inferred from the source file by default.");
         System.out.println("  --javac=<path>         External javac executable.");
@@ -53,6 +55,17 @@ final class UniversalCommand {
         UniversalSource universal = UniversalSource.parse(options.source);
         ReleaseCatalog catalog = ReleaseCatalog.load();
         List<ReleaseCatalog.Target> targets = catalog.matching(universal.descriptor());
+        if (options.minecraftVersion != null) {
+            List<ReleaseCatalog.Target> filtered = new ArrayList<ReleaseCatalog.Target>();
+            for (ReleaseCatalog.Target target : targets) {
+                if (options.minecraftVersion.equals(target.minecraftVersion)) filtered.add(target);
+            }
+            targets = filtered;
+            if (targets.isEmpty()) {
+                throw new IllegalArgumentException("no declared stable target for Minecraft "
+                    + options.minecraftVersion);
+            }
+        }
         ArtifactCache cache = new ArtifactCache(
             options.cache == null ? ArtifactCache.defaultRoot() : options.cache);
         Path temporary = Files.createTempDirectory("mcrepl-universal-");
@@ -75,6 +88,8 @@ final class UniversalCommand {
                         cache, options.offline, options.refresh, options.verbose);
                     CompileClasspath.validateProviderClasspath(
                         mapping.compileClasspath, java.util.Collections.<File>emptyList());
+                    List<File> compilerClasspath = new ArrayList<File>(mapping.compileClasspath);
+                    MixinFrontend.addCompilerClasspath(compilerClasspath);
 
                     Path targetDirectory = temporary.resolve(String.format(
                         Locale.ROOT, "target-%05d", Integer.valueOf(index)));
@@ -85,7 +100,7 @@ final class UniversalCommand {
                     SubmissionCompiler.Result prepared = SubmissionCompiler.compile(
                         specializedFile,
                         options.className,
-                        mapping.compileClasspath,
+                        compilerClasspath,
                         targetDirectory.resolve("classes").toFile(),
                         target.javaFeature,
                         Integer.valueOf(target.javaFeature),
@@ -107,6 +122,7 @@ final class UniversalCommand {
                             prepared.compiler.release,
                             prepared.entryClass,
                             prepared.classes,
+                            prepared.requirements,
                             provenance));
                     }
                     if (options.verbose) {
@@ -218,6 +234,7 @@ final class UniversalCommand {
         String className;
         File javac;
         File cache;
+        String minecraftVersion;
         boolean offline;
         boolean refresh;
         boolean verbose;
@@ -238,6 +255,12 @@ final class UniversalCommand {
                     result.javac = new File(argument.substring(8)).getCanonicalFile();
                 } else if (argument.startsWith("--cache=")) {
                     result.cache = new File(argument.substring(8)).getCanonicalFile();
+                } else if (argument.startsWith("--minecraft=")) {
+                    if (build) throw new IllegalArgumentException("--minecraft applies to check, not build");
+                    result.minecraftVersion = argument.substring("--minecraft=".length());
+                    if (result.minecraftVersion.trim().isEmpty()) {
+                        throw new IllegalArgumentException("--minecraft requires an exact version");
+                    }
                 } else if ("--offline".equals(argument)) {
                     result.offline = true;
                 } else if ("--refresh".equals(argument)) {

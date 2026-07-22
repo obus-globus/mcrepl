@@ -22,6 +22,7 @@ public final class Control implements DynamicMBean {
     private final String rendezvous;
     private final Set<String> activationModes = new LinkedHashSet<String>();
     private final MainThreadDispatcher mainThreadDispatcher = new MainThreadDispatcher();
+    private final LateMixinManager lateMixinManager = new LateMixinManager(this);
     private final HookManager serverHookManager = new HookManager(HookPlan.serverPlans(), "server-main");
     private final HookManager clientHookManager = new HookManager(HookPlan.clientPlans(), "client-main");
     private volatile Instrumentation instrumentation;
@@ -94,11 +95,14 @@ public final class Control implements DynamicMBean {
 
     synchronized Map<String, Object> restoreHooksForStop() {
         mainThreadDispatcher.close();
+        boolean mixinsRestored = lateMixinManager.stopAll();
         boolean serverRestored = serverHookManager.stop();
         boolean clientRestored = clientHookManager.stop();
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("ok", Boolean.valueOf(serverRestored && clientRestored));
-        result.put("restorationVerified", Boolean.valueOf(serverRestored && clientRestored));
+        result.put("ok", Boolean.valueOf(mixinsRestored && serverRestored && clientRestored));
+        result.put("restorationVerified", Boolean.valueOf(
+            mixinsRestored && serverRestored && clientRestored));
+        result.put("mixins", lateMixinManager.snapshot());
         result.put("serverHook", serverHookManager.snapshot());
         result.put("clientHook", clientHookManager.snapshot());
         return result;
@@ -120,6 +124,10 @@ public final class Control implements DynamicMBean {
 
     public synchronized List<String> activationModes() {
         return new ArrayList<String>(activationModes);
+    }
+
+    LateMixinManager lateMixinManager() {
+        return lateMixinManager;
     }
 
     <T> T executeServerMain(Callable<T> callable, long timeoutMillis) throws Exception {
@@ -198,6 +206,7 @@ public final class Control implements DynamicMBean {
         result.put("minecraftVersion", target.get("minecraftVersion"));
         result.put("runtimeNamespace", target.get("runtimeNamespace"));
         result.put("mainThread", mainThread);
+        result.put("mixins", lateMixinManager.snapshot());
         HttpExecutionService current = service;
         if (current != null) {
             result.put("endpoint", current.endpoint());
@@ -208,7 +217,7 @@ public final class Control implements DynamicMBean {
 
     synchronized Map<String, Object> targetSelection() {
         Map<String, Object> cached = cachedTargetSelection;
-        if (cached != null) return copyTargetSelection(cached);
+        if (cached != null) return withCapabilities(cached);
         Map<String, Object> detection = RuntimeDetector.detectCompact(instrumentation, activationLoader);
         @SuppressWarnings("unchecked")
         Map<String, Object> target = (Map<String, Object>) detection.get("target");
@@ -224,7 +233,7 @@ public final class Control implements DynamicMBean {
             mainThreadDispatcher.hasObservedClientDrain());
         cacheTargetSelection(detection);
         cached = cachedTargetSelection;
-        return cached == null ? compactTargetSelection(detection) : copyTargetSelection(cached);
+        return withCapabilities(cached == null ? compactTargetSelection(detection) : cached);
     }
 
     synchronized Map<String, Object> executionSnapshot() {
@@ -244,6 +253,7 @@ public final class Control implements DynamicMBean {
         mainThread.put("clientMainAvailable", Boolean.valueOf(clientHookManager.isAvailable()));
         mainThread.putAll(mainThreadDispatcher.snapshot());
         result.put("mainThread", mainThread);
+        result.put("mixins", lateMixinManager.snapshot());
         return result;
     }
 
@@ -279,6 +289,15 @@ public final class Control implements DynamicMBean {
         Map<String, Object> result = new LinkedHashMap<String, Object>(source);
         result.put("target", new LinkedHashMap<String, Object>(
             (Map<String, Object>) source.get("target")));
+        return result;
+    }
+
+    private Map<String, Object> withCapabilities(Map<String, Object> source) {
+        Map<String, Object> result = copyTargetSelection(source);
+        Map<String, Object> capabilities = new LinkedHashMap<String, Object>();
+        capabilities.put("instrumentation", Boolean.valueOf(instrumentation != null));
+        capabilities.put("mixinApi", Integer.valueOf(ExecutionRequirements.MIXIN_API_VERSION));
+        result.put("capabilities", capabilities);
         return result;
     }
 

@@ -17,9 +17,11 @@ public final class UniversalBundleFixture {
 
     public static void main(String[] arguments) throws Exception {
         UniversalBundle.Variant old = variant(
-            "1.7.10", "forge", "client", "forge-srg:1.7.10", 8, "fixture.Legacy", "legacy");
+            "1.7.10", "forge", "client", "forge-srg:1.7.10", 8,
+            "fixture.Legacy", "legacy", false);
         UniversalBundle.Variant modern = variant(
-            "1.21.4", "fabric", "server", "intermediary", 21, "fixture.Modern", "modern");
+            "1.21.4", "fabric", "server", "intermediary", 21,
+            "fixture.Modern", "modern", true);
         byte[] first = UniversalBundle.pack(SOURCE_HASH, "fixture-catalog", Arrays.asList(modern, old));
         byte[] second = UniversalBundle.pack(SOURCE_HASH, "fixture-catalog", Arrays.asList(old, modern));
         check(Arrays.equals(first, second), "bundle bytes are deterministic regardless of input order");
@@ -39,6 +41,8 @@ public final class UniversalBundleFixture {
         SubmissionArchive.Decoded decodedModern = SubmissionArchive.decode(
             selectedModern.submissionArchive, 21);
         check(decodedModern.classes.containsKey("fixture.Modern"), "modern class selected");
+        check(selectedModern.requirements.instrumentation && selectedModern.requirements.mixinApi == 1,
+            "Mixin variant preserves exact execution requirements");
 
         expectFailure(new CheckedRunnable() {
             @Override
@@ -74,13 +78,15 @@ public final class UniversalBundleFixture {
         String namespace,
         int javaFeature,
         String className,
-        String result) {
+        String result,
+        boolean mixin) {
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
         classes.put(className, makeClass(className, javaFeature, result));
         Map<String, Object> provenance = new LinkedHashMap<String, Object>();
         provenance.put("mappingPipeline", "fixture");
         return new UniversalBundle.Variant(
-            version, loader, side, namespace, javaFeature, className, classes, provenance);
+            version, loader, side, namespace, javaFeature, className, classes,
+            mixin ? new ExecutionRequirements(true, 1) : ExecutionRequirements.NONE, provenance);
     }
 
     private static byte[] makeClass(String binaryName, int javaFeature, String result) {

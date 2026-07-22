@@ -5,11 +5,13 @@ agent, a late-attached Java agent, a CLI, or a graphical injector. It targets Va
 Forge, and NeoForge runtimes from the legacy Java 8 era through the current 26.2 generation without
 bundling a Minecraft mapping set or emulating a loader API.
 
-The JAR provides authenticated loopback execution, raw-class submission, and independent
-`exec-client` and `exec-server` synchronized execution modes. Instrumentation activations select an
-exact runtime tick shape and apply a method-body-only transformation through a bootstrap-visible,
-JDK-only bridge. Mod-only Fabric uses loader-provided Mixin, while mod-only Forge uses its native tick
-event bus. Submitted code targets the real game namespace and class loader directly.
+The JAR provides authenticated loopback execution, raw-class submission, independent `exec-client`
+and `exec-server` synchronized execution modes, and reversible post-load Mixin-style hooks.
+Instrumentation activations select exact runtime shapes and apply method-body-only transformations
+through a bootstrap-visible, JDK-only bridge. Mod-only Fabric uses loader-provided Mixin for its tick
+adapter, while mod-only Forge uses its native tick event bus; a submitted hook REPL automatically
+upgrades either mod-only endpoint through the Java agent. Submitted code targets the real game
+namespace and class loader directly.
 
 ## Build and run
 
@@ -48,6 +50,7 @@ java -jar mcrepl.jar run <fabric-1.21.4-pid> Example.java --source-namespace=yar
 java -jar mcrepl.jar run <legacy-fabric-pid> Example.java --source-namespace=yarn --mode=server-main
 java -jar mcrepl.jar run <forge-1.7.10-pid> Example.java --source-namespace=mcp --mode=server-main
 java -jar mcrepl.jar check UniversalExample.java
+java -jar mcrepl.jar check UniversalExample.java --minecraft=1.21.4
 java -jar mcrepl.jar build UniversalExample.java
 java -jar mcrepl.jar run <pid> UniversalExample.mcrepl --mode=server-main
 java -jar mcrepl.jar mappings status
@@ -74,6 +77,24 @@ java -jar mcrepl.jar run <pid> repls/EnableFlight.mcrepl --mode=client-main
 
 It changes only the local allow-flight ability and sends no packet. The server remains authoritative
 and a later abilities sync can clear the change.
+
+[`repls/PlayerESP.java`](repls/PlayerESP.java) demonstrates persistent post-load hooks. It uses one
+source file and typed API branches to draw player AABBs across the same complete client catalog.
+Re-running it toggles the transaction off; `stop` also removes it and verifies restoration. The
+1.21.11+/26.2 branch uses Vanilla's always-on-top gizmos, while classic releases use an immediate
+always-on-top line pass and intermediate releases use Vanilla's line renderer:
+
+```text
+java -jar mcrepl.jar check repls/PlayerESP.java --minecraft=1.21.4
+java -jar mcrepl.jar build repls/PlayerESP.java
+java -jar mcrepl.jar run <pid> repls/PlayerESP.mcrepl --mode=client-main
+```
+
+Its `dev.mcrepl.api.mixin` annotations intentionally implement a small post-classload-safe subset,
+not arbitrary Sponge Mixin compatibility. Initial hooks are static `void` handlers targeting an
+exact concrete instance `void` method at `HEAD` or `TAIL`. Handlers remain in the submitted child
+class loader; transformed game classes call them through the bootstrap bridge. See
+[`POST_LOAD_MIXIN_SPEC.md`](POST_LOAD_MIXIN_SPEC.md).
 
 Every command supports command-specific help through `help <command>` or `<command> --help` (`-h`
 also works). `help mappings status` documents the mapping catalog filters.
@@ -142,7 +163,8 @@ are explicitly reported as unpatched, so Forge-added Minecraft members are not y
 
 Universal source uses `@ReplTarget`, optional repeatable `@SourceMapping`, and member-level `@Ver`
 annotations from `dev.mcrepl.api`. `check` source-specializes, compiles, and dry-remaps every selected
-stable catalog target without launching Minecraft. `build` performs the same proof and writes a
+stable catalog target without launching Minecraft; `--minecraft=<exact-version>` narrows `check` to
+that version across all available loaders for a fast boundary loop. `build` performs the same proof and writes a
 deterministic, source-free `.mcrepl` bundle; its default output is beside the `.java` file. The
 built-in catalog currently contains 214 version/loader combinations and treats client and dedicated
 server separately, for 428 possible compile targets. The canonical `.java` remains the maintained
@@ -196,11 +218,18 @@ separate, so stuck asynchronous snippets do not consume the authenticated status
 The CLI does not impose a shorter transport timeout on execution requests: it waits for the target's
 structured result or its 120-second synchronized-execution deadline. This also lets startup-agent
 requests survive long resource reloads before the first usable client tick.
-Attach and asynchronous execution do not transform Minecraft classes. A server-main or client-main
-hook is selected and installed lazily by the first request for that lane, then reused by later
-requests.
-`stop` removes the transformer, retransforms the target, verifies that the mcREPL bridge call is
-absent, and returns its restoration ledger before closing the endpoint.
+Ordinary attach and asynchronous submissions do not transform Minecraft classes. A synchronized
+server-main or client-main hook is selected and installed lazily by the first request for that lane,
+then reused by later requests. A submission using mcREPL Mixins explicitly opts into post-load class
+retransformation. `stop` removes every mcREPL transformer, retransforms the affected targets,
+verifies that its bridge calls are absent, and returns the restoration ledger before closing the
+endpoint.
+
+Run the focused mod-only capability-upgrade and post-load-hook lifecycle proof:
+
+```powershell
+.\scripts\run-late-mixin-upgrade-test.ps1 -Java C:\path\to\current-jdk\bin\java.exe
+```
 
 ## Verification
 

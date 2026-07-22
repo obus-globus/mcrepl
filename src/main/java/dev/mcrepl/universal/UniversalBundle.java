@@ -22,7 +22,7 @@ import java.util.zip.ZipOutputStream;
 /** Deterministic, source-free universal REPL bundle and JRE-safe target selector. */
 final class UniversalBundle {
     static final String MANIFEST = "META-INF/mcrepl.json";
-    static final int SCHEMA = 1;
+    static final int SCHEMA = 2;
     static final int MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
     static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
     static final int MAX_VARIANTS = 4096;
@@ -68,6 +68,7 @@ final class UniversalBundle {
             if (variant.runtimeNamespace != null) row.put("runtimeNamespace", variant.runtimeNamespace);
             row.put("minimumJavaFeature", Integer.valueOf(variant.minimumJavaFeature));
             row.put("entryClass", variant.entryClass);
+            row.put("requirements", variant.requirements.manifest());
             row.put("provenance", variant.provenance);
 
             List<Object> classes = new ArrayList<Object>();
@@ -171,7 +172,7 @@ final class UniversalBundle {
         }
         return new Selected(
             SubmissionArchive.pack(selected.classes), selected.entryClass, selected.selectorKey(),
-            string(manifest.get("sourceSha256"), "source SHA-256"));
+            string(manifest.get("sourceSha256"), "source SHA-256"), selected.requirements);
     }
 
     private static byte[] zip(Map<String, byte[]> supplied) throws IOException {
@@ -326,6 +327,7 @@ final class UniversalBundle {
         final int minimumJavaFeature;
         final String entryClass;
         final Map<String, byte[]> classes;
+        final ExecutionRequirements requirements;
         final Map<String, Object> provenance;
 
         Variant(
@@ -336,6 +338,7 @@ final class UniversalBundle {
             int minimumJavaFeature,
             String entryClass,
             Map<String, byte[]> classes,
+            ExecutionRequirements requirements,
             Map<String, Object> provenance) {
             this.minecraftVersion = normalized(minecraftVersion, "Minecraft version");
             this.loader = normalizeLoader(loader);
@@ -356,6 +359,7 @@ final class UniversalBundle {
                 throw new IllegalArgumentException("variant entry class is absent: " + entryClass);
             }
             this.classes = Collections.unmodifiableMap(copy);
+            this.requirements = requirements == null ? ExecutionRequirements.NONE : requirements;
             this.provenance = provenance == null
                 ? Collections.<String, Object>emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<String, Object>(provenance));
@@ -372,12 +376,19 @@ final class UniversalBundle {
         final String entryClass;
         final String selector;
         final String sourceSha256;
+        final ExecutionRequirements requirements;
 
-        Selected(byte[] submissionArchive, String entryClass, String selector, String sourceSha256) {
+        Selected(
+            byte[] submissionArchive,
+            String entryClass,
+            String selector,
+            String sourceSha256,
+            ExecutionRequirements requirements) {
             this.submissionArchive = submissionArchive.clone();
             this.entryClass = entryClass;
             this.selector = selector;
             this.sourceSha256 = sourceSha256;
+            this.requirements = requirements;
         }
     }
 
@@ -390,6 +401,7 @@ final class UniversalBundle {
         final int minimumJavaFeature;
         final String entryClass;
         final Map<String, byte[]> classes;
+        final ExecutionRequirements requirements;
 
         DecodedVariant(
             String id,
@@ -399,7 +411,8 @@ final class UniversalBundle {
             String runtimeNamespace,
             int minimumJavaFeature,
             String entryClass,
-            Map<String, byte[]> classes) {
+            Map<String, byte[]> classes,
+            ExecutionRequirements requirements) {
             this.id = id;
             this.minecraftVersion = minecraftVersion;
             this.loader = loader;
@@ -408,6 +421,7 @@ final class UniversalBundle {
             this.minimumJavaFeature = minimumJavaFeature;
             this.entryClass = entryClass;
             this.classes = classes;
+            this.requirements = requirements;
         }
 
         static DecodedVariant decode(
@@ -427,6 +441,7 @@ final class UniversalBundle {
                 throw new IllegalArgumentException("minimum Java feature is invalid: " + minimumJava);
             }
             String entryClass = normalized(string(row.get("entryClass"), "entry class"), "entry class");
+            ExecutionRequirements requirements = ExecutionRequirements.decode(row.get("requirements"));
             object(row.get("provenance"), "variant provenance");
             List<Object> classRows = list(row.get("classes"), "variant classes");
             if (classRows.isEmpty() || classRows.size() > SubmissionArchive.MAX_CLASSES) {
@@ -460,7 +475,7 @@ final class UniversalBundle {
             }
             SubmissionArchive.pack(classes);
             return new DecodedVariant(id, version, loader, side, namespace,
-                minimumJava, entryClass, Collections.unmodifiableMap(classes));
+                minimumJava, entryClass, Collections.unmodifiableMap(classes), requirements);
         }
 
         boolean matches(RuntimeTarget target) {

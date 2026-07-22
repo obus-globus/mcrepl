@@ -233,6 +233,18 @@ final class HttpExecutionService {
                 SubmissionArchive.Decoded submission = archive
                     ? SubmissionArchive.decode(bytes, RuntimeDetector.javaFeature())
                     : SubmissionArchive.single(className, bytes, RuntimeDetector.javaFeature());
+                ExecutionRequirements requirements = ExecutionRequirements.fromClasses(submission.classes);
+                java.util.List<String> missing = requirements.missingFrom(control.targetSelection());
+                if (!missing.isEmpty()) {
+                    Map<String, Object> response = map(
+                        "ok", Boolean.FALSE,
+                        "code", "capability-required",
+                        "missing", missing,
+                        "requirements", requirements.manifest(),
+                        "upgrade", "attach the mcREPL agent to this PID and retry");
+                    send(exchange, 409, response);
+                    return;
+                }
                 if (!submission.classes.containsKey(className)) {
                     send(exchange, 400, map(
                         "ok", Boolean.FALSE,
@@ -385,6 +397,7 @@ final class HttpExecutionService {
     private Map<String, Object> context(String executionMode) {
         Map<String, Object> context = new LinkedHashMap<String, Object>();
         context.put("instrumentation", control.instrumentation());
+        context.put("mixins", control.lateMixinManager());
         context.put("activationModes", control.activationModes());
         // Execution needs current identity and lane state, not the expensive compile-origin inventory
         // exposed by /info for attached source compilation.
@@ -489,11 +502,14 @@ final class HttpExecutionService {
     }
 
     private static final class SubmissionClassLoader extends ClassLoader {
+        private static final String MCREPL_API_PREFIX = "dev.mcrepl.api.";
         private final Map<String, byte[]> definitions;
+        private final ClassLoader apiLoader;
 
         SubmissionClassLoader(ClassLoader parent, Map<String, byte[]> definitions) {
             super(parent);
             this.definitions = definitions;
+            this.apiLoader = HttpExecutionService.class.getClassLoader();
         }
 
         Class<?> loadSubmitted(String name) throws ClassNotFoundException {
@@ -507,6 +523,9 @@ final class HttpExecutionService {
         protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
             synchronized (getClassLoadingLock(name)) {
                 Class<?> loaded = findLoadedClass(name);
+                if (loaded == null && name.startsWith(MCREPL_API_PREFIX)) {
+                    loaded = Class.forName(name, false, apiLoader);
+                }
                 if (loaded == null && definitions.containsKey(name)) loaded = findClass(name);
                 if (loaded == null) loaded = super.loadClass(name, false);
                 if (resolve) resolveClass(loaded);

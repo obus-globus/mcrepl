@@ -1,0 +1,589 @@
+package dev.mcrepl.universal;
+
+import dev.mcrepl.api.mixin.At;
+import dev.mcrepl.api.mixin.Inject;
+import dev.mcrepl.api.mixin.Mixin;
+import dev.mcrepl.api.mixin.MixinService;
+import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.security.ProtectionDomain;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
+/** General reversible post-load-safe Mixin subset used by submitted REPLs. */
+final class LateMixinManager implements MixinService {
+    private static final String BRIDGE_OWNER = "dev/mcrepl/universal/hook/HookBridge";
+    private static final String BRIDGE_METHOD = "invoke";
+    private static final String BRIDGE_DESCRIPTOR = "(I[Ljava/lang/Object;)V";
+
+    private final Control control;
+    private final LateMixinDispatcher dispatcher = new LateMixinDispatcher();
+    private final AtomicInteger nextHookId = new AtomicInteger(1000);
+    private final Map<String, Transaction> transactions = new LinkedHashMap<String, Transaction>();
+
+    LateMixinManager(Control control) {
+        this.control = control;
+    }
+
+    @Override
+    public synchronized Object toggle(Class<?>... definitions) throws Exception {
+        Parsed parsed = parse(definitions);
+        Transaction existing = transactions.get(parsed.logicalKey);
+        if (existing != null && existing.signature.equals(parsed.signature)) {
+            removeTransaction(existing);
+            return report("disabled", parsed, existing);
+        }
+        boolean replaced = existing != null;
+        if (existing != null) removeTransaction(existing);
+        Transaction installed;
+        try {
+            installed = install(parsed);
+        } catch (Throwable replacementFailure) {
+            if (existing != null) {
+                try {
+                    Transaction restored = install(new Parsed(
+                        existing.logicalKey, existing.signature, existing.hooks));
+                    transactions.put(existing.logicalKey, restored);
+                } catch (Throwable restorationFailure) {
+                    replacementFailure.addSuppressed(restorationFailure);
+                    throw new IllegalStateException("failed to replace Mixin-style transaction "
+                        + existing.logicalKey + " and failed to restore its previous version",
+                        replacementFailure);
+                }
+            }
+            if (replacementFailure instanceof Exception) throw (Exception) replacementFailure;
+            if (replacementFailure instanceof Error) throw (Error) replacementFailure;
+            throw new IllegalStateException("failed to install Mixin-style transaction",
+                replacementFailure);
+        }
+        transactions.put(parsed.logicalKey, installed);
+        return report(replaced ? "replaced" : "enabled", parsed, installed);
+    }
+
+    @Override
+    public synchronized Object remove(Class<?>... definitions) throws Exception {
+        Parsed parsed = parse(definitions);
+        Transaction existing = transactions.get(parsed.logicalKey);
+        if (existing == null) return report("not-installed", parsed, null);
+        removeTransaction(existing);
+        return report("disabled", parsed, existing);
+    }
+
+    synchronized boolean stopAll() {
+        List<Transaction> installed = new ArrayList<Transaction>(transactions.values());
+        Collections.reverse(installed);
+        boolean restored = true;
+        for (Transaction transaction : installed) {
+            try {
+                removeTransaction(transaction);
+            } catch (Throwable failure) {
+                restored = false;
+                System.err.println("[mcrepl] failed to restore Mixin-style transaction "
+                    + transaction.logicalKey + ": " + failure);
+            }
+        }
+        if (restored) dispatcher.close();
+        return restored;
+    }
+
+    synchronized Map<String, Object> snapshot() {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("api", Integer.valueOf(ExecutionRequirements.MIXIN_API_VERSION));
+        result.put("transactions", Integer.valueOf(transactions.size()));
+        List<Object> rows = new ArrayList<Object>();
+        for (Transaction transaction : transactions.values()) {
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("key", transaction.logicalKey);
+            row.put("signature", transaction.signature);
+            row.put("hooks", Integer.valueOf(transaction.hooks.size()));
+            row.put("targets", Integer.valueOf(transaction.targets.size()));
+            rows.add(row);
+        }
+        result.put("installed", rows);
+        return result;
+    }
+
+    private Parsed parse(Class<?>[] supplied) {
+        if (supplied == null || supplied.length == 0) {
+            throw new IllegalArgumentException("at least one @Mixin definition is required");
+        }
+        List<Class<?>> definitions = new ArrayList<Class<?>>(Arrays.asList(supplied.clone()));
+        Collections.sort(definitions, new Comparator<Class<?>>() {
+            @Override
+            public int compare(Class<?> left, Class<?> right) {
+                return left.getName().compareTo(right.getName());
+            }
+        });
+        List<Hook> hooks = new ArrayList<Hook>();
+        StringBuilder logical = new StringBuilder();
+        StringBuilder signature = new StringBuilder();
+        for (Class<?> definition : definitions) {
+            if (definition == null) throw new IllegalArgumentException("@Mixin definition is null");
+            if (logical.length() != 0) logical.append(';');
+            logical.append(definition.getName());
+            Mixin mixin = definition.getAnnotation(Mixin.class);
+            if (mixin == null) throw new IllegalArgumentException(definition.getName() + " has no @Mixin");
+            Class<?> target = mixin.value();
+            Method[] methods = definition.getDeclaredMethods();
+            Arrays.sort(methods, new Comparator<Method>() {
+                @Override
+                public int compare(Method left, Method right) {
+                    int name = left.getName().compareTo(right.getName());
+                    return name != 0 ? name
+                        : Type.getMethodDescriptor(left).compareTo(Type.getMethodDescriptor(right));
+                }
+            });
+            int found = 0;
+            for (Method handler : methods) {
+                Inject inject = handler.getAnnotation(Inject.class);
+                if (inject == null) continue;
+                found++;
+                Hook hook = validate(target, handler, inject);
+                hooks.add(hook);
+                signature.append('|').append(hook.signature());
+            }
+            if (found == 0) throw new IllegalArgumentException(definition.getName() + " declares no @Inject handlers");
+        }
+        return new Parsed(logical.toString(), signature.toString(), hooks);
+    }
+
+    private Hook validate(Class<?> target, Method handler, Inject inject) {
+        int access = handler.getModifiers();
+        if (!Modifier.isStatic(access) || handler.getReturnType() != Void.TYPE) {
+            throw new IllegalArgumentException(handler + " must be static and return void");
+        }
+        Class<?>[] handlerArguments = handler.getParameterTypes();
+        if (handlerArguments.length == 0 || handlerArguments[0] != target) {
+            throw new IllegalArgumentException(handler + " must receive " + target.getName()
+                + " as its first parameter");
+        }
+        Class<?>[] targetArguments = Arrays.copyOfRange(handlerArguments, 1, handlerArguments.length);
+        Method targetMethod;
+        try {
+            targetMethod = target.getDeclaredMethod(inject.method(), targetArguments);
+        } catch (NoSuchMethodException missing) {
+            throw new IllegalArgumentException("target method is absent: " + target.getName() + '#'
+                + inject.method() + Arrays.toString(targetArguments), missing);
+        }
+        int targetAccess = targetMethod.getModifiers();
+        if (Modifier.isStatic(targetAccess) || Modifier.isAbstract(targetAccess)
+            || Modifier.isNative(targetAccess) || targetMethod.getReturnType() != Void.TYPE) {
+            throw new IllegalArgumentException("initial mcREPL @Inject requires a concrete instance void method: "
+                + targetMethod);
+        }
+        At at = inject.at();
+        String point = at == null ? "" : at.value().trim().toUpperCase(java.util.Locale.ROOT);
+        if (!"HEAD".equals(point) && !"TAIL".equals(point)) {
+            throw new IllegalArgumentException("unsupported mcREPL @At(" + point + ") on " + handler);
+        }
+        try {
+            handler.setAccessible(true);
+        } catch (RuntimeException inaccessible) {
+            throw new IllegalArgumentException("cannot make Mixin handler accessible: " + handler, inaccessible);
+        }
+        return new Hook(nextHookId.getAndIncrement(), handler.getDeclaringClass(), target,
+            targetMethod, handler, point);
+    }
+
+    private Transaction install(Parsed parsed) throws Exception {
+        Instrumentation instrumentation = control.instrumentation();
+        if (instrumentation == null) {
+            throw new IllegalStateException("post-load Mixins require Instrumentation; attach the mcREPL agent");
+        }
+        if (!instrumentation.isRetransformClassesSupported()) {
+            throw new IllegalStateException("target JVM does not support class retransformation");
+        }
+        dispatcher.installRendezvous();
+        BootstrapBridge.install(instrumentation);
+
+        IdentityHashMap<Class<?>, List<Hook>> byTarget = group(parsed.hooks);
+        Class<?>[] targets = byTarget.keySet().toArray(new Class<?>[byTarget.size()]);
+        Arrays.sort(targets, new Comparator<Class<?>>() {
+            @Override
+            public int compare(Class<?> left, Class<?> right) {
+                return left.getName().compareTo(right.getName());
+            }
+        });
+        for (Class<?> target : targets) {
+            if (!instrumentation.isModifiableClass(target)) {
+                throw new IllegalStateException("Mixin target is not modifiable: " + target.getName());
+            }
+        }
+        Map<Class<?>, byte[]> baselines = capture(instrumentation, targets);
+        for (Class<?> target : targets) {
+            byte[] output = transform(baselines.get(target), byTarget.get(target));
+            StructuralVerifier.verifyMethodBodyOnly(baselines.get(target), output);
+        }
+
+        TransactionTransformer transformer = new TransactionTransformer(byTarget);
+        for (Hook hook : parsed.hooks) dispatcher.register(hook.id, hook.handler);
+        instrumentation.addTransformer(transformer, true);
+        try {
+            instrumentation.retransformClasses(targets);
+            transformer.requireSuccess(targets);
+            return new Transaction(parsed.logicalKey, parsed.signature, parsed.hooks,
+                Arrays.asList(targets), instrumentation, transformer);
+        } catch (Throwable publicationFailure) {
+            Throwable restorationFailure = null;
+            if (!instrumentation.removeTransformer(transformer)) {
+                restorationFailure = new IllegalStateException(
+                    "Instrumentation did not remove failed Mixin-style transformer " + parsed.logicalKey);
+            }
+            try {
+                instrumentation.retransformClasses(targets);
+            } catch (Throwable failedRetransform) {
+                if (restorationFailure == null) restorationFailure = failedRetransform;
+                else restorationFailure.addSuppressed(failedRetransform);
+            } finally {
+                for (Hook hook : parsed.hooks) dispatcher.unregister(hook.id);
+            }
+            if (restorationFailure != null) {
+                publicationFailure.addSuppressed(restorationFailure);
+                throw new IllegalStateException("failed to install Mixin-style transaction "
+                    + parsed.logicalKey + " and failed to restore its targets", publicationFailure);
+            }
+            if (publicationFailure instanceof Exception) throw (Exception) publicationFailure;
+            if (publicationFailure instanceof Error) throw (Error) publicationFailure;
+            throw new IllegalStateException("failed to install Mixin-style transaction "
+                + parsed.logicalKey, publicationFailure);
+        }
+    }
+
+    private void removeTransaction(Transaction transaction) throws Exception {
+        if (!transaction.instrumentation.removeTransformer(transaction.transformer)) {
+            throw new IllegalStateException("Instrumentation did not remove Mixin-style transformer "
+                + transaction.logicalKey);
+        }
+        Class<?>[] targets = transaction.targets.toArray(new Class<?>[transaction.targets.size()]);
+        try {
+            transaction.instrumentation.retransformClasses(targets);
+            Map<Class<?>, byte[]> restored = capture(transaction.instrumentation, targets);
+            for (byte[] bytes : restored.values()) {
+                for (Hook hook : transaction.hooks) {
+                    if (containsHook(bytes, hook.id)) {
+                        throw new IllegalStateException("hook " + hook.id
+                            + " remains after transformer removal");
+                    }
+                }
+            }
+        } catch (Throwable restorationFailure) {
+            try {
+                transaction.transformer.beginPass();
+                transaction.instrumentation.addTransformer(transaction.transformer, true);
+                transaction.instrumentation.retransformClasses(targets);
+                transaction.transformer.requireSuccess(targets);
+            } catch (Throwable rollbackFailure) {
+                restorationFailure.addSuppressed(rollbackFailure);
+                throw new IllegalStateException("failed to remove Mixin-style transaction "
+                    + transaction.logicalKey + " and failed to restore it", restorationFailure);
+            }
+            throw new IllegalStateException("failed to remove Mixin-style transaction "
+                + transaction.logicalKey + "; the transaction was restored", restorationFailure);
+        }
+        for (Hook hook : transaction.hooks) dispatcher.unregister(hook.id);
+        transactions.remove(transaction.logicalKey);
+    }
+
+    private static IdentityHashMap<Class<?>, List<Hook>> group(List<Hook> hooks) {
+        IdentityHashMap<Class<?>, List<Hook>> result = new IdentityHashMap<Class<?>, List<Hook>>();
+        for (Hook hook : hooks) {
+            List<Hook> targetHooks = result.get(hook.target);
+            if (targetHooks == null) {
+                targetHooks = new ArrayList<Hook>();
+                result.put(hook.target, targetHooks);
+            }
+            targetHooks.add(hook);
+        }
+        return result;
+    }
+
+    private static Map<Class<?>, byte[]> capture(
+        Instrumentation instrumentation,
+        final Class<?>[] targets) throws Exception {
+        final IdentityHashMap<Class<?>, byte[]> captured = new IdentityHashMap<Class<?>, byte[]>();
+        final IdentityHashMap<Class<?>, Boolean> wanted = new IdentityHashMap<Class<?>, Boolean>();
+        for (Class<?> target : targets) wanted.put(target, Boolean.TRUE);
+        ClassFileTransformer capture = new ClassFileTransformer() {
+            @Override
+            public byte[] transform(
+                ClassLoader loader,
+                String className,
+                Class<?> classBeingRedefined,
+                ProtectionDomain protectionDomain,
+                byte[] classfileBuffer) {
+                if (wanted.containsKey(classBeingRedefined) && classfileBuffer != null) {
+                    captured.put(classBeingRedefined, classfileBuffer.clone());
+                }
+                return null;
+            }
+        };
+        instrumentation.addTransformer(capture, true);
+        try {
+            instrumentation.retransformClasses(targets);
+        } finally {
+            instrumentation.removeTransformer(capture);
+        }
+        for (Class<?> target : targets) {
+            if (!captured.containsKey(target)) {
+                throw new IllegalStateException("Instrumentation exposed no bytes for " + target.getName());
+            }
+        }
+        return captured;
+    }
+
+    private static byte[] transform(byte[] input, final List<Hook> hooks) {
+        final boolean[] found = new boolean[hooks.size()];
+        ClassReader reader = new ClassReader(input);
+        ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+        reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public MethodVisitor visitMethod(
+                int access,
+                String name,
+                String descriptor,
+                String signature,
+                String[] exceptions) {
+                MethodVisitor downstream = super.visitMethod(access, name, descriptor, signature, exceptions);
+                final List<Hook> matching = new ArrayList<Hook>();
+                for (int index = 0; index < hooks.size(); index++) {
+                    Hook hook = hooks.get(index);
+                    if (hook.targetMethod.getName().equals(name)
+                        && Type.getMethodDescriptor(hook.targetMethod).equals(descriptor)) {
+                        matching.add(hook);
+                        found[index] = true;
+                    }
+                }
+                if (matching.isEmpty()) return downstream;
+                return new MethodVisitor(Opcodes.ASM9, downstream) {
+                    @Override
+                    public void visitCode() {
+                        super.visitCode();
+                        for (Hook hook : matching) if ("HEAD".equals(hook.at)) emit(this.mv, hook);
+                    }
+
+                    @Override
+                    public void visitInsn(int opcode) {
+                        if (opcode == Opcodes.RETURN) {
+                            for (Hook hook : matching) if ("TAIL".equals(hook.at)) emit(this.mv, hook);
+                        }
+                        super.visitInsn(opcode);
+                    }
+                };
+            }
+        }, 0);
+        for (int index = 0; index < found.length; index++) {
+            if (!found[index]) throw new IllegalStateException("target method disappeared: " + hooks.get(index));
+        }
+        return writer.toByteArray();
+    }
+
+    private static void emit(MethodVisitor visitor, Hook hook) {
+        visitor.visitLdcInsn(Integer.valueOf(hook.id));
+        Class<?>[] parameters = hook.handler.getParameterTypes();
+        pushInt(visitor, parameters.length);
+        visitor.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+        int local = 0;
+        for (int index = 0; index < parameters.length; index++) {
+            Type type = Type.getType(parameters[index]);
+            visitor.visitInsn(Opcodes.DUP);
+            pushInt(visitor, index);
+            visitor.visitVarInsn(type.getOpcode(Opcodes.ILOAD), local);
+            box(visitor, type);
+            visitor.visitInsn(Opcodes.AASTORE);
+            local += type.getSize();
+        }
+        visitor.visitMethodInsn(
+            Opcodes.INVOKESTATIC, BRIDGE_OWNER, BRIDGE_METHOD, BRIDGE_DESCRIPTOR, false);
+    }
+
+    private static void box(MethodVisitor visitor, Type type) {
+        switch (type.getSort()) {
+            case Type.BOOLEAN: valueOf(visitor, "java/lang/Boolean", "(Z)Ljava/lang/Boolean;"); break;
+            case Type.BYTE: valueOf(visitor, "java/lang/Byte", "(B)Ljava/lang/Byte;"); break;
+            case Type.CHAR: valueOf(visitor, "java/lang/Character", "(C)Ljava/lang/Character;"); break;
+            case Type.SHORT: valueOf(visitor, "java/lang/Short", "(S)Ljava/lang/Short;"); break;
+            case Type.INT: valueOf(visitor, "java/lang/Integer", "(I)Ljava/lang/Integer;"); break;
+            case Type.FLOAT: valueOf(visitor, "java/lang/Float", "(F)Ljava/lang/Float;"); break;
+            case Type.LONG: valueOf(visitor, "java/lang/Long", "(J)Ljava/lang/Long;"); break;
+            case Type.DOUBLE: valueOf(visitor, "java/lang/Double", "(D)Ljava/lang/Double;"); break;
+            default: break;
+        }
+    }
+
+    private static void valueOf(MethodVisitor visitor, String owner, String descriptor) {
+        visitor.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "valueOf", descriptor, false);
+    }
+
+    private static void pushInt(MethodVisitor visitor, int value) {
+        if (value >= -1 && value <= 5) visitor.visitInsn(Opcodes.ICONST_0 + value);
+        else if (value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE) visitor.visitIntInsn(Opcodes.BIPUSH, value);
+        else if (value >= Short.MIN_VALUE && value <= Short.MAX_VALUE) visitor.visitIntInsn(Opcodes.SIPUSH, value);
+        else visitor.visitLdcInsn(Integer.valueOf(value));
+    }
+
+    private static boolean containsHook(byte[] bytes, final int hookId) {
+        final boolean[] found = new boolean[1];
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(
+                int access, String name, String descriptor, String signature, String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9) {
+                    private boolean sawId;
+
+                    @Override
+                    public void visitLdcInsn(Object value) {
+                        if (value instanceof Integer && ((Integer) value).intValue() >= 1000) {
+                            sawId = ((Integer) value).intValue() == hookId;
+                        }
+                    }
+
+                    @Override
+                    public void visitMethodInsn(
+                        int opcode, String owner, String name, String descriptor, boolean isInterface) {
+                        if (sawId && opcode == Opcodes.INVOKESTATIC && BRIDGE_OWNER.equals(owner)
+                            && BRIDGE_METHOD.equals(name) && BRIDGE_DESCRIPTOR.equals(descriptor)) {
+                            found[0] = true;
+                        }
+                        if (opcode == Opcodes.INVOKESTATIC && BRIDGE_OWNER.equals(owner)
+                            && BRIDGE_METHOD.equals(name) && BRIDGE_DESCRIPTOR.equals(descriptor)) {
+                            sawId = false;
+                        }
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return found[0];
+    }
+
+    private static Map<String, Object> report(String status, Parsed parsed, Transaction transaction) {
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("status", status);
+        result.put("key", parsed.logicalKey);
+        result.put("hooks", Integer.valueOf(transaction == null ? parsed.hooks.size() : transaction.hooks.size()));
+        return result;
+    }
+
+    private static final class Parsed {
+        final String logicalKey;
+        final String signature;
+        final List<Hook> hooks;
+
+        Parsed(String logicalKey, String signature, List<Hook> hooks) {
+            this.logicalKey = logicalKey;
+            this.signature = signature;
+            this.hooks = hooks;
+        }
+    }
+
+    private static final class Hook {
+        final int id;
+        final Class<?> definition;
+        final Class<?> target;
+        final Method targetMethod;
+        final Method handler;
+        final String at;
+
+        Hook(int id, Class<?> definition, Class<?> target, Method targetMethod, Method handler, String at) {
+            this.id = id;
+            this.definition = definition;
+            this.target = target;
+            this.targetMethod = targetMethod;
+            this.handler = handler;
+            this.at = at;
+        }
+
+        String signature() {
+            return definition.getName() + '>' + target.getName() + '#' + targetMethod.getName()
+                + Type.getMethodDescriptor(targetMethod) + '@' + at + ':' + handler.getName()
+                + Type.getMethodDescriptor(handler);
+        }
+
+        @Override
+        public String toString() {
+            return signature();
+        }
+    }
+
+    private static final class Transaction {
+        final String logicalKey;
+        final String signature;
+        final List<Hook> hooks;
+        final List<Class<?>> targets;
+        final Instrumentation instrumentation;
+        final TransactionTransformer transformer;
+
+        Transaction(
+            String logicalKey,
+            String signature,
+            List<Hook> hooks,
+            List<Class<?>> targets,
+            Instrumentation instrumentation,
+            TransactionTransformer transformer) {
+            this.logicalKey = logicalKey;
+            this.signature = signature;
+            this.hooks = new ArrayList<Hook>(hooks);
+            this.targets = new ArrayList<Class<?>>(targets);
+            this.instrumentation = instrumentation;
+            this.transformer = transformer;
+        }
+    }
+
+    private static final class TransactionTransformer implements ClassFileTransformer {
+        private final IdentityHashMap<Class<?>, List<Hook>> hooks;
+        private final IdentityHashMap<Class<?>, byte[]> outputs = new IdentityHashMap<Class<?>, byte[]>();
+        private volatile Throwable failure;
+
+        TransactionTransformer(IdentityHashMap<Class<?>, List<Hook>> hooks) {
+            this.hooks = hooks;
+        }
+
+        synchronized void beginPass() {
+            outputs.clear();
+            failure = null;
+        }
+
+        @Override
+        public synchronized byte[] transform(
+            ClassLoader loader,
+            String className,
+            Class<?> classBeingRedefined,
+            ProtectionDomain protectionDomain,
+            byte[] classfileBuffer) {
+            List<Hook> matching = hooks.get(classBeingRedefined);
+            if (matching == null || classfileBuffer == null) return null;
+            try {
+                byte[] output = LateMixinManager.transform(classfileBuffer, matching);
+                StructuralVerifier.verifyMethodBodyOnly(classfileBuffer, output);
+                outputs.put(classBeingRedefined, output);
+                return output;
+            } catch (Throwable transformFailure) {
+                failure = transformFailure;
+                return null;
+            }
+        }
+
+        synchronized void requireSuccess(Class<?>[] targets) {
+            if (failure != null) throw new IllegalStateException("Mixin-style transform failed", failure);
+            for (Class<?> target : targets) {
+                if (!outputs.containsKey(target)) {
+                    throw new IllegalStateException("Mixin-style transformer did not observe " + target.getName());
+                }
+            }
+        }
+    }
+}

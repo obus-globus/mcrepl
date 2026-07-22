@@ -32,6 +32,8 @@ final class BundleCommand {
         Map<String, Object> info = Json.decodeObject(Main.request(pid, "GET", "/target", null));
         byte[] bundle = Files.readAllBytes(bundleFile.toPath());
         UniversalBundle.Selected selected = UniversalBundle.select(bundle, info);
+        Map<String, Object> capable = CapabilityNegotiation.ensure(pid, selected.requirements, info);
+        if (capable != info) selected = UniversalBundle.select(bundle, capable);
         System.err.println("[mcrepl] selected universal target=" + selected.selector
             + " sourceSha256=" + selected.sourceSha256);
         String path = "/exec?class=" + Main.encode(selected.entryClass)

@@ -327,6 +327,22 @@ tasks.register<JavaExec>("verifyUniversalBundle") {
     mainClass.set("dev.mcrepl.universal.UniversalBundleFixture")
 }
 
+tasks.register<JavaExec>("verifyMixinSelectorRemapper") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.MixinSelectorRemapperFixture")
+}
+
+tasks.register<JavaExec>("inventoryClassApi") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "help"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.ClassApiInventory")
+    val supplied = providers.gradleProperty("apiArgs").orNull
+    if (supplied != null) args(supplied.split(','))
+}
+
 tasks.register<JavaExec>("verifyReleaseCatalog") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -480,6 +496,7 @@ tasks.register("prepareMcRepl") {
         tasks.named("verifyAttachBackends"), tasks.named("verifySourcePreparation"),
         tasks.named("verifyUniversalSource"),
         tasks.named("verifyUniversalBundle"),
+        tasks.named("verifyMixinSelectorRemapper"),
         tasks.named("verifyAttachedTargetSnapshot"),
         tasks.named("verifyTargetIdentity"), tasks.named("verifyRuntimeDetector"),
         tasks.named("verifyNameMappings"),

@@ -102,6 +102,7 @@ final class SourceCommand {
                 CompileClasspath.validateProviderClasspath(
                     mapping.compileClasspath, options.classpath);
             }
+            MixinFrontend.addCompilerClasspath(compileClasspath);
             File output = temporary.resolve("classes").toFile();
             SubmissionCompiler.Result prepared = SubmissionCompiler.compile(
                 options.source,
@@ -119,6 +120,9 @@ final class SourceCommand {
             report(options, compiled, targetJava, archive.length, hash,
                 compileClasspath, mapping, snapshot);
             if (execute) {
+                Map<String, Object> target = Json.decodeObject(
+                    Main.request(options.pid, "GET", "/target", null));
+                CapabilityNegotiation.ensure(options.pid, prepared.requirements, target);
                 String path = "/exec?class=" + Main.encode(entryClass)
                     + "&method=" + Main.encode(options.method)
                     + "&mode=" + Main.encode(options.mode);

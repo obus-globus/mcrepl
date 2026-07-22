@@ -34,6 +34,8 @@ final class SubmissionCompiler {
                 "entry class " + entryClass + " was not produced; classes=" + compiled.classes.keySet());
         }
         Map<String, byte[]> classes = compiled.classes;
+        ExecutionRequirements requirements = ExecutionRequirements.fromClasses(classes);
+        if (requirements.mixinApi > 0) MixinCompileValidator.validate(classes, classpath);
         if (mapping != null) {
             for (MappedSourceProvider.Stage stage : mapping.stages) {
                 ClassHierarchy hierarchy = ClassHierarchy.fromJar(stage.sourceHierarchyJar);
@@ -47,7 +49,7 @@ final class SubmissionCompiler {
             throw new IllegalArgumentException(
                 "mapped entry class " + entryClass + " was not produced; classes=" + classes.keySet());
         }
-        return new Result(classes, entryClass, compiled);
+        return new Result(classes, entryClass, compiled, requirements);
     }
 
     static String inferEntryClass(File source) throws IOException {
@@ -64,7 +66,8 @@ final class SubmissionCompiler {
         NameMappings.View remapper) {
         Map<String, byte[]> result = new LinkedHashMap<String, byte[]>();
         for (byte[] original : classes.values()) {
-            byte[] mapped = remapper.remap(original);
+            byte[] selectors = MixinSelectorRemapper.remap(original, remapper);
+            byte[] mapped = remapper.remap(selectors);
             String name = binary(new ClassReader(mapped).getClassName());
             if (result.put(name, mapped) != null) {
                 throw new IllegalArgumentException("mapped submission class collision: " + name);
@@ -85,14 +88,17 @@ final class SubmissionCompiler {
         final Map<String, byte[]> classes;
         final String entryClass;
         final SourceCompiler.Result compiler;
+        final ExecutionRequirements requirements;
 
         Result(
             Map<String, byte[]> classes,
             String entryClass,
-            SourceCompiler.Result compiler) {
+            SourceCompiler.Result compiler,
+            ExecutionRequirements requirements) {
             this.classes = classes;
             this.entryClass = entryClass;
             this.compiler = compiler;
+            this.requirements = requirements;
         }
     }
 }

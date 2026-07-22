@@ -24,7 +24,7 @@ public final class Main {
         void message(String message);
     }
 
-    private static final ProgressListener CONSOLE_PROGRESS = new ProgressListener() {
+    static final ProgressListener CONSOLE_PROGRESS = new ProgressListener() {
         @Override
         public void message(String message) {
             System.out.println(message);
@@ -140,6 +140,8 @@ public final class Main {
         long started = System.nanoTime();
         String token = randomToken();
         File discoveryFile = Discovery.file(pid).getCanonicalFile();
+        byte[] previousDiscovery = discoveryFile.isFile()
+            ? Files.readAllBytes(discoveryFile.toPath()) : null;
         Discovery.delete(discoveryFile);
         File jar = ownJar();
         final ProgressListener listener = progress;
@@ -151,8 +153,15 @@ public final class Main {
         };
         String encodedDiscovery = Base64.getUrlEncoder().withoutPadding().encodeToString(
             discoveryFile.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
-        Attacher.loadAgent(pid, jar,
-            "port=0,token=" + token + ",discovery64=" + encodedDiscovery, log);
+        try {
+            Attacher.loadAgent(pid, jar,
+                "port=0,token=" + token + ",discovery64=" + encodedDiscovery, log);
+        } catch (Exception attachFailure) {
+            if (previousDiscovery != null && !discoveryFile.exists()) {
+                Files.write(discoveryFile.toPath(), previousDiscovery);
+            }
+            throw attachFailure;
+        }
         long agentLoaded = System.nanoTime();
         Properties discovery = awaitDiscovery(discoveryFile, pid, token, 10_000L);
         long discovered = System.nanoTime();
