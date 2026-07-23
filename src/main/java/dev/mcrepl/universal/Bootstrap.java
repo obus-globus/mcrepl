@@ -16,8 +16,8 @@ import javax.management.ObjectName;
 
 /** Java-agent and cross-loader bootstrap. This class intentionally uses JDK-only types. */
 public final class Bootstrap {
-    static final String VERSION = "0.4.5";
-    static final int PROTOCOL = 5;
+    static final String VERSION = "0.4.6";
+    static final int PROTOCOL = 6;
     static final String OBJECT_NAME = "dev.mcrepl.universal:type=Control";
     static final String FALLBACK_KEY = "dev.mcrepl.universal.control.v1";
 

@@ -69,6 +69,10 @@ java -jar mcrepl.jar help run
 java -jar mcrepl.jar exec-server --help
 ```
 
+Bundle execution waits up to 30 seconds when an attached JVM is recognizably still starting.
+Provisional identities such as `1.21.3/vanilla/unknown` are never cached or used for variant
+selection; a timeout reports the stable `target-not-ready` marker and the last observed identity.
+
 An entry file is still the whole project for a small REPL. For a larger one, the same command
 automatically discovers Java sidecars below `<entry-name>/src/` and opaque resources below
 `<entry-name>/resources/`:

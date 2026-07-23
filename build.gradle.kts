@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.mcrepl"
-version = "0.4.5"
+version = "0.4.6"
 
 repositories {
     mavenCentral()
@@ -601,6 +601,13 @@ tasks.register<JavaExec>("verifyRuntimeDetector") {
     mainClass.set("dev.mcrepl.universal.RuntimeDetectorFixture")
 }
 
+tasks.register<JavaExec>("verifyTargetReadiness") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.TargetReadinessFixture")
+}
+
 tasks.register<JavaExec>("verifyNameMappings") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -733,6 +740,7 @@ tasks.register("prepareMcRepl") {
         tasks.named("verifyInstalledReplLifecycle"),
         tasks.named("verifyAttachedTargetSnapshot"),
         tasks.named("verifyTargetIdentity"), tasks.named("verifyRuntimeDetector"),
+        tasks.named("verifyTargetReadiness"),
         tasks.named("verifyNameMappings"),
         tasks.named("verifyMappingCatalog"), tasks.named("verifyMappingGraph"),
         tasks.named("verifyCliHelp"),

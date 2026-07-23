@@ -29,14 +29,16 @@ final class BundleCommand {
             throw new IllegalArgumentException("bundle size is outside 1.." + UniversalBundle.MAX_BUNDLE_BYTES);
         }
         String pid = TargetCandidates.resolveActivePid(arguments[0]);
-        Map<String, Object> info = Json.decodeObject(Main.request(pid, "GET", "/target", null));
-        Object protocol = info.get("protocol");
-        if (!(protocol instanceof Number)
-            || ((Number) protocol).intValue() < Bootstrap.PROTOCOL) {
-            throw new IllegalArgumentException(
-                "target protocol " + protocol + " cannot accept this bundle; expected "
-                    + Bootstrap.PROTOCOL + " (attach the current mcrepl.jar first)");
-        }
+        Map<String, Object> initial = requestTarget(pid);
+        Map<String, Object> info = TargetReadiness.await(
+            initial,
+            new TargetReadiness.Source() {
+                @Override
+                public Map<String, Object> target() throws Exception {
+                    return requestTarget(pid);
+                }
+            },
+            TargetReadiness.BUNDLE_WAIT_MILLIS);
         byte[] bundle = Files.readAllBytes(bundleFile.toPath());
         UniversalBundle.Selected selected = UniversalBundle.select(bundle, info);
         Map<String, Object> capable = CapabilityNegotiation.ensure(pid, selected.requirements, info);
@@ -49,5 +51,18 @@ final class BundleCommand {
             + (replace ? "&replace=true" : "");
         System.out.println(Main.request(
             pid, "POST", path, selected.submissionArchive, SubmissionArchive.CONTENT_TYPE));
+    }
+
+    private static Map<String, Object> requestTarget(String pid) throws Exception {
+        Map<String, Object> info =
+            Json.decodeObject(Main.request(pid, "GET", "/target", null));
+        Object protocol = info.get("protocol");
+        if (!(protocol instanceof Number)
+            || ((Number) protocol).intValue() < Bootstrap.PROTOCOL) {
+            throw new IllegalArgumentException(
+                "target protocol " + protocol + " cannot accept this bundle; expected "
+                    + Bootstrap.PROTOCOL + " (attach the current mcrepl.jar first)");
+        }
+        return info;
     }
 }

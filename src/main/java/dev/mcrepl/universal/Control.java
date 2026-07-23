@@ -363,13 +363,7 @@ public final class Control implements DynamicMBean {
 
     private void cacheTargetSelection(Map<String, Object> detection) {
         Map<String, Object> compact = compactTargetSelection(detection);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> target = (Map<String, Object>) compact.get("target");
-        if (target.get("minecraftVersion") != null
-            && target.get("distributionSide") != null
-            && target.get("runtimeNamespace") != null) {
-            cachedTargetSelection = compact;
-        }
+        if (TargetReadiness.isReady(compact)) cachedTargetSelection = compact;
     }
 
     private static Map<String, Object> compactTargetSelection(Map<String, Object> detection) {
@@ -377,6 +371,8 @@ public final class Control implements DynamicMBean {
         Map<String, Object> target = (Map<String, Object>) detection.get("target");
         Map<String, Object> compactTarget = new LinkedHashMap<String, Object>();
         compactTarget.put("minecraftVersion", target.get("minecraftVersion"));
+        compactTarget.put(
+            "minecraftVersionConfidence", target.get("minecraftVersionConfidence"));
         compactTarget.put("loader", target.get("loader"));
         compactTarget.put("distributionSide", target.get("distributionSide"));
         compactTarget.put("runtimeNamespace", target.get("runtimeNamespace"));
@@ -384,6 +380,7 @@ public final class Control implements DynamicMBean {
         result.put("ok", Boolean.TRUE);
         result.put("protocol", Integer.valueOf(Bootstrap.PROTOCOL));
         result.put("javaFeature", detection.get("javaFeature"));
+        result.put("minecraft", detection.get("minecraft"));
         result.put("target", compactTarget);
         return result;
     }

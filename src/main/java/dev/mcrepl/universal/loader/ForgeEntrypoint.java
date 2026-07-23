@@ -7,12 +7,12 @@ import dev.mcrepl.universal.Bootstrap;
  * legacy modid member and the modern value member; incompatible members are expected to be
  * ignored by the target generation's scanner and are the central Gate A test.
  */
-@cpw.mods.fml.common.Mod(modid = "mcrepl", name = "mcREPL", version = "0.4.5")
+@cpw.mods.fml.common.Mod(modid = "mcrepl", name = "mcREPL", version = "0.4.6")
 @net.minecraftforge.fml.common.Mod(
     modid = "mcrepl",
     value = "mcrepl",
     name = "mcREPL",
-    version = "0.4.5")
+    version = "0.4.6")
 public final class ForgeEntrypoint {
     public ForgeEntrypoint() {
         ClassLoader loader = ForgeEntrypoint.class.getClassLoader();
