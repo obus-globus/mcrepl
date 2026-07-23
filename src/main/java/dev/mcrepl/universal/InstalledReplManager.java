@@ -528,6 +528,7 @@ final class InstalledReplManager {
     private final class ScopedMixinService implements MixinService {
         private final String ownerId;
         private final Map<String, Class<?>> definitions = new LinkedHashMap<String, Class<?>>();
+        private final List<Runnable> afterInstall = new ArrayList<Runnable>();
         private boolean open = true;
 
         ScopedMixinService(String ownerId) {
@@ -536,6 +537,20 @@ final class InstalledReplManager {
 
         @Override
         public synchronized Object install(Class<?>... supplied) throws Exception {
+            return stage(null, supplied);
+        }
+
+        @Override
+        public synchronized Object installAfter(
+            Runnable activation,
+            Class<?>... supplied) throws Exception {
+            if (activation == null) {
+                throw new IllegalArgumentException("after-install callback is null");
+            }
+            return stage(activation, supplied);
+        }
+
+        private Object stage(Runnable activation, Class<?>... supplied) throws Exception {
             if (!open) {
                 throw new IllegalStateException(
                     "Mixins may be installed only while the REPL run transaction is active");
@@ -550,6 +565,7 @@ final class InstalledReplManager {
                 }
             }
             definitions.putAll(additions);
+            if (activation != null) afterInstall.add(activation);
             return report;
         }
 
@@ -561,10 +577,12 @@ final class InstalledReplManager {
             if (definitions.isEmpty()) return;
             mixins.installPrepared(
                 ownerId, definitions.values().toArray(new Class<?>[definitions.size()]));
+            for (Runnable activation : afterInstall) activation.run();
         }
 
         synchronized void discard() {
             definitions.clear();
+            afterInstall.clear();
         }
     }
 
@@ -573,6 +591,11 @@ final class InstalledReplManager {
 
         @Override
         public Object install(Class<?>... definitions) {
+            throw new IllegalStateException("Mixins cannot be installed during REPL cleanup");
+        }
+
+        @Override
+        public Object installAfter(Runnable activation, Class<?>... definitions) {
             throw new IllegalStateException("Mixins cannot be installed during REPL cleanup");
         }
     }

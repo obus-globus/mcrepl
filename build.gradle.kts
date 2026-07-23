@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.mcrepl"
-version = "0.4.3"
+version = "0.4.4"
 
 repositories {
     mavenCentral()
@@ -539,10 +539,14 @@ tasks.register<JavaExec>("verifyLateMixinRedirects") {
 }
 
 tasks.register<JavaExec>("verifyInstalledReplLifecycle") {
-    dependsOn(tasks.named("compileTestTargetJava"))
+    dependsOn(classVersionUpgradeProbeAgentJar, universalJar)
     group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
+    classpath = sourceSets["testTarget"].runtimeClasspath +
+        files(universalJar.flatMap { it.archiveFile })
     mainClass.set("dev.mcrepl.universal.InstalledReplLifecycleFixture")
+    doFirst {
+        jvmArgs("-javaagent:${classVersionUpgradeProbeAgentJar.get().archiveFile.get().asFile.absolutePath}")
+    }
 }
 
 tasks.register<JavaExec>("verifyClassVersionUpgrade") {

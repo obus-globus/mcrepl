@@ -273,6 +273,10 @@ installed submissions before every mcREPL transformer, retransforms the affected
 severs their exact-typed call sites, verifies that its bridge calls are absent, and returns the
 restoration ledger before closing the endpoint. The lifecycle rejects new runs while stopping,
 and installation/cleanup code never executes while holding the process-wide lifecycle lock.
+When payload state must be rebuilt only after its staged hooks are visible,
+`Mixins.install(context, afterInstall, definitions...)` publishes the hook transaction and then
+runs `afterInstall` in the same execution mode. Callback failure rolls the hooks back and runs the
+payload's ordinary optional cleanup.
 
 Run the focused mod-only capability-upgrade and post-load-hook lifecycle proof:
 

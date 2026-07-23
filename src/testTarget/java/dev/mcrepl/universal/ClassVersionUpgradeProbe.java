@@ -25,6 +25,10 @@ public final class ClassVersionUpgradeProbe {
         instrumentation = supplied;
     }
 
+    static Instrumentation instrumentation() {
+        return instrumentation;
+    }
+
     public static void main(String[] arguments) throws Exception {
         Instrumentation active = instrumentation;
         check(active != null, "probe was not started as a Java agent");

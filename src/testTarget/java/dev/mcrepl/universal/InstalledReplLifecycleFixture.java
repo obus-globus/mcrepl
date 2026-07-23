@@ -1,5 +1,9 @@
 package dev.mcrepl.universal;
 
+import dev.mcrepl.api.mixin.Mixin;
+import dev.mcrepl.api.mixin.Mixins;
+import dev.mcrepl.api.mixin.Replace;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -10,11 +14,15 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Launchless proof of create-only runs, one-shots, cleanup, conflicts, and rollback. */
 public final class InstalledReplLifecycleFixture {
     private static int cleanupCalls;
+    private static boolean failedActivationCleanup;
 
     private InstalledReplLifecycleFixture() {}
 
     public static void main(String[] arguments) throws Exception {
         Control control = new Control("fixture");
+        Field instrumentation = Control.class.getDeclaredField("instrumentation");
+        instrumentation.setAccessible(true);
+        instrumentation.set(control, ClassVersionUpgradeProbe.instrumentation());
         InstalledReplManager manager = control.installedReplManager();
         Method persistent = InstalledReplLifecycleFixture.class.getDeclaredMethod(
             "persistent", Map.class);
@@ -99,6 +107,51 @@ public final class InstalledReplLifecycleFixture {
         check(cleanupCalls == 2, "failed run invokes cleanup during rollback");
         check(((Number) manager.snapshot().get("count")).intValue() == 0,
             "successful rollback leaves no installed record");
+
+        Method activationRun = InstalledReplLifecycleFixture.class.getDeclaredMethod(
+            "installWithActivation", Map.class);
+        Method activationCleanup = InstalledReplLifecycleFixture.class.getDeclaredMethod(
+            "uninstallActivation", Map.class);
+        InstalledReplManager.RunOutcome activated = manager.run(
+            ActivationMixin.class.getName(),
+            "activation-payload",
+            3,
+            52,
+            InstalledReplLifecycleFixture.class.getClassLoader(),
+            InstalledReplLifecycleFixture.class,
+            activationRun,
+            activationCleanup,
+            "async");
+        check(activated.installed, "published Mixin keeps activation payload resident");
+        check(ActivationTarget.VALUE.value() == 42,
+            "after-install callback observes published replacement");
+        manager.uninstall(ActivationMixin.class.getName());
+        check(ActivationTarget.VALUE.value() == 1,
+            "cleanup observes restored target after Mixin removal");
+
+        Method failingActivationRun = InstalledReplLifecycleFixture.class.getDeclaredMethod(
+            "installWithFailingActivation", Map.class);
+        Method failingActivationCleanup = InstalledReplLifecycleFixture.class.getDeclaredMethod(
+            "uninstallFailedActivation", Map.class);
+        boolean activationFailed = false;
+        try {
+            manager.run(
+                ActivationMixin.class.getName(),
+                "failed-activation-payload",
+                3,
+                52,
+                InstalledReplLifecycleFixture.class.getClassLoader(),
+                InstalledReplLifecycleFixture.class,
+                failingActivationRun,
+                failingActivationCleanup,
+                "async");
+        } catch (IllegalStateException expected) {
+            activationFailed = "intentional activation failure".equals(expected.getMessage());
+        }
+        check(activationFailed, "after-install failure propagates");
+        check(failedActivationCleanup, "after-install failure invokes optional cleanup");
+        check(ActivationTarget.VALUE.value() == 1,
+            "after-install failure restores the published Mixin");
 
         InstalledReplManager.RunOutcome firstGeneration = manager.run(
             InstalledReplLifecycleFixture.class.getName(),
@@ -257,6 +310,59 @@ public final class InstalledReplLifecycleFixture {
     public static Object uninstall(Map<String, Object> context) {
         cleanupCalls++;
         return "cleanup:" + cleanupCalls + ':' + context.get("executionMode");
+    }
+
+    public static Object installWithActivation(final Map<String, Object> context) throws Exception {
+        return Mixins.install(context, new Runnable() {
+            @Override
+            public void run() {
+                check(ActivationTarget.VALUE.value() == 42,
+                    "activation must run after Mixin publication");
+            }
+        }, ActivationMixin.class);
+    }
+
+    public static Object uninstallActivation(Map<String, Object> context) {
+        check(ActivationTarget.VALUE.value() == 1,
+            "cleanup must run after Mixin restoration");
+        return "activation-cleanup";
+    }
+
+    public static Object installWithFailingActivation(
+        final Map<String, Object> context) throws Exception {
+        return Mixins.install(context, new Runnable() {
+            @Override
+            public void run() {
+                check(ActivationTarget.VALUE.value() == 42,
+                    "failing activation must run after Mixin publication");
+                throw new IllegalStateException("intentional activation failure");
+            }
+        }, ActivationMixin.class);
+    }
+
+    public static Object uninstallFailedActivation(Map<String, Object> context) {
+        check(ActivationTarget.VALUE.value() == 1,
+            "failed activation cleanup must follow Mixin restoration");
+        failedActivationCleanup = true;
+        return "failed-activation-cleanup";
+    }
+
+    public static final class ActivationTarget {
+        static final ActivationTarget VALUE = new ActivationTarget();
+
+        public int value() {
+            return 1;
+        }
+    }
+
+    @Mixin(ActivationTarget.class)
+    public static final class ActivationMixin {
+        private ActivationMixin() {}
+
+        @Replace(method = "value")
+        public static int replaceValue(ActivationTarget target) {
+            return 42;
+        }
     }
 
     public static final class OneShot {
