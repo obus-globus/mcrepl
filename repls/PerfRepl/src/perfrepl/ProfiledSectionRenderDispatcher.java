@@ -3,6 +3,7 @@ package perfrepl;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.LongAdder;
 import net.minecraft.TracingExecutor;
@@ -12,6 +13,7 @@ import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.chunk.RenderRegionCache;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 
 /**
@@ -22,12 +24,12 @@ import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
  * one measured stage at a time without changing the factory/lifecycle design.
  */
 public final class ProfiledSectionRenderDispatcher extends SectionRenderDispatcher {
-    private static volatile ProfiledSectionRenderDispatcher active;
-
     private final long createdAtNanos = System.nanoTime();
     private final String backendMarker = readBackendMarker();
     private final LongAdder scheduledTasks = new LongAdder();
-    private final LongAdder completedCompiles = new LongAdder();
+    private final LongAdder compileCalls = new LongAdder();
+    private final LongAdder compileFailures = new LongAdder();
+    private final LongAdder compileNanos = new LongAdder();
     private final LongAdder synchronousRebuilds = new LongAdder();
     private final LongAdder synchronousRebuildNanos = new LongAdder();
     private final LongAdder uploadDrains = new LongAdder();
@@ -48,7 +50,7 @@ public final class ProfiledSectionRenderDispatcher extends SectionRenderDispatch
             renderBuffers,
             blockRenderer,
             blockEntityRenderer);
-        active = this;
+        installProfiledCompiler(blockRenderer, blockEntityRenderer);
     }
 
     @Override
@@ -87,25 +89,63 @@ public final class ProfiledSectionRenderDispatcher extends SectionRenderDispatch
     @Override
     public void dispose() {
         disposed = true;
-        if (active == this) active = null;
         super.dispose();
     }
 
-    public static void recordCompletedCompile() {
-        ProfiledSectionRenderDispatcher current = active;
-        if (current != null) current.completedCompiles.increment();
+    void recordCompile(long nanos, boolean success) {
+        compileCalls.increment();
+        compileNanos.add(nanos);
+        if (!success) compileFailures.increment();
     }
 
     public String mcreplSnapshot() {
         return "mcREPL[" + backendMarker
             + " ageMs=" + ((System.nanoTime() - createdAtNanos) / 1_000_000L)
             + " scheduled=" + scheduledTasks.sum()
-            + " compiled=" + completedCompiles.sum()
+            + " compiles=" + compileCalls.sum()
+            + " compileFailures=" + compileFailures.sum()
+            + " compileMs=" + nanosToMillis(compileNanos.sum())
             + " syncRebuilds=" + synchronousRebuilds.sum()
             + " syncRebuildMs=" + nanosToMillis(synchronousRebuildNanos.sum())
             + " uploadDrains=" + uploadDrains.sum()
             + " uploadMs=" + nanosToMillis(uploadDrainNanos.sum())
             + " disposed=" + disposed + ']';
+    }
+
+    private void installProfiledCompiler(
+        BlockRenderDispatcher blockRenderer,
+        BlockEntityRenderDispatcher blockEntityRenderer) {
+        Field selected = null;
+        for (Field candidate : SectionRenderDispatcher.class.getDeclaredFields()) {
+            if (candidate.getType() != SectionCompiler.class) continue;
+            if (selected != null) {
+                throw new IllegalStateException(
+                    "multiple SectionCompiler fields found in SectionRenderDispatcher");
+            }
+            selected = candidate;
+        }
+        if (selected == null) {
+            throw new IllegalStateException(
+                "cannot locate SectionRenderDispatcher compiler field structurally");
+        }
+
+        ProfiledSectionCompiler replacement =
+            new ProfiledSectionCompiler(blockRenderer, blockEntityRenderer, this);
+        try {
+            selected.setAccessible(true);
+            if (selected.get(this) == null) {
+                throw new IllegalStateException(
+                    "SectionRenderDispatcher compiler was not initialized");
+            }
+            selected.set(this, replacement);
+            if (selected.get(this) != replacement) {
+                throw new IllegalStateException(
+                    "SectionRenderDispatcher compiler replacement was not retained");
+            }
+        } catch (IllegalAccessException failure) {
+            throw new IllegalStateException(
+                "cannot replace SectionRenderDispatcher compiler", failure);
+        }
     }
 
     private static String nanosToMillis(long nanos) {

@@ -1,23 +1,17 @@
-import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.mcrepl.api.ReplTarget;
 import dev.mcrepl.api.mixin.At;
 import dev.mcrepl.api.mixin.Mixin;
 import dev.mcrepl.api.mixin.Mixins;
-import dev.mcrepl.api.mixin.ModifyReturn;
 import dev.mcrepl.api.mixin.Redirect;
 import java.lang.reflect.Field;
 import java.util.Map;
 import net.minecraft.TracingExecutor;
-import net.minecraft.core.SectionPos;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderBuffers;
-import net.minecraft.client.renderer.SectionBufferBuilderPack;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
-import net.minecraft.client.renderer.chunk.RenderChunkRegion;
-import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import perfrepl.ProfiledSectionRenderDispatcher;
 
@@ -47,7 +41,7 @@ public final class PerfRepl {
             public void run() {
                 recreateDispatcher(true);
             }
-        }, DispatcherFactoryMixin.class, SectionCompileProfileMixin.class);
+        }, DispatcherFactoryMixin.class);
     }
 
     /**
@@ -74,6 +68,10 @@ public final class PerfRepl {
         }
         Field dispatcherField = findDispatcherField(renderer, previous);
         previous.blockUntilClear();
+        ProfiledSectionRenderDispatcher previousProfiled =
+            previous instanceof ProfiledSectionRenderDispatcher
+            ? (ProfiledSectionRenderDispatcher) previous
+            : null;
         try {
             dispatcherField.set(renderer, null);
             renderer.allChanged();
@@ -88,7 +86,10 @@ public final class PerfRepl {
             previous.dispose();
             return profiled
                 ? ((ProfiledSectionRenderDispatcher) replacement).mcreplSnapshot()
-                : "restored Vanilla SectionRenderDispatcher";
+                : "restored Vanilla SectionRenderDispatcher; final="
+                    + (previousProfiled == null
+                        ? "not-profiled"
+                        : previousProfiled.mcreplSnapshot());
         } catch (Throwable failure) {
             restorePreviousDispatcher(renderer, dispatcherField, previous, failure);
             if (failure instanceof RuntimeException) throw (RuntimeException) failure;
@@ -166,25 +167,4 @@ public final class PerfRepl {
         }
     }
 
-    /**
-     * Counts the real asynchronous compile completions. This is deliberately a
-     * return observer rather than a replacement: the baseline must preserve
-     * Vanilla's compiler exactly before a later payload substitutes one stage.
-     */
-    @Mixin(SectionCompiler.class)
-    static final class SectionCompileProfileMixin {
-        private SectionCompileProfileMixin() {}
-
-        @ModifyReturn(method = "compile")
-        static SectionCompiler.Results afterCompile(
-            SectionCompiler.Results result,
-            SectionCompiler compiler,
-            SectionPos section,
-            RenderChunkRegion region,
-            VertexSorting sorting,
-            SectionBufferBuilderPack buffers) {
-            ProfiledSectionRenderDispatcher.recordCompletedCompile();
-            return result;
-        }
-    }
 }

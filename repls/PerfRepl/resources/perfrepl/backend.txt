@@ -1,1 +1,1 @@
-vanilla-delegating-profile-v1
+virtual-compiler-profile-v2

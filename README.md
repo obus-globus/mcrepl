@@ -132,8 +132,11 @@ state in ordinary fields, and loads a packaged backend marker. An exact construc
 future dispatchers use that subclass; transactional post-install activation rebuilds an active
 renderer only after the redirect is visible. Uninstall restores the constructor first and then
 rebuilds Vanilla state. The current prototype deliberately delegates rendering unchanged while
-measuring scheduling, asynchronous compile completion, synchronous rebuild, and upload-drain
-seams. It checks on the Fabric, Forge, NeoForge, and Vanilla 1.21.3 clients:
+measuring scheduling, actual section-compile time and failures, synchronous rebuild, and
+upload-drain seams. Its payload-owned compiler is installed once during dispatcher construction,
+so compilation profiling is an ordinary virtual call with no per-compile reflection, Mixin
+callback, or side-state lookup. Installation's renderer rebuild immediately supplies a real
+visible-section workload. It checks on the Fabric, Forge, NeoForge, and Vanilla 1.21.3 clients:
 
 ```text
 java -jar mcrepl.jar check repls/PerfRepl.java
