@@ -19,7 +19,8 @@ public final class MixinSelectorRemapperFixture {
             "named.Renderer -> a:\n"
                 + "    void render(int) -> b\n"
                 + "    int value(int) -> c\n"
-                + "    int staticOwner(named.Renderer,int) -> d\n");
+                + "    int staticOwner(named.Renderer,int) -> d\n"
+                + "    int count -> f\n");
         ClassHierarchy hierarchy = new ClassHierarchy();
         hierarchy.add(renderer());
         NameMappings.View view = mappings.namedToObfuscated(hierarchy);
@@ -34,6 +35,12 @@ public final class MixinSelectorRemapperFixture {
             "@ModifyReturn method selector remapped intentionally");
         check(evidence.staticTargetSelector,
             "explicit static target disambiguation participates in selector remapping");
+        check(evidence.redirectMethod, "@Redirect enclosing method name remaps");
+        check(evidence.redirectDescriptor, "@Redirect enclosing method descriptor remaps");
+        check(evidence.redirectOwner, "@Redirect operation owner remaps");
+        check(evidence.redirectInvoke, "@Redirect invocation name remaps");
+        check(evidence.redirectField,
+            "@Redirect exact field selector remaps structurally");
         check(evidence.handlerDescriptor, "handler descriptor remapped structurally");
         check(evidence.unrelatedString, "unrelated string constant preserved");
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
@@ -58,6 +65,7 @@ public final class MixinSelectorRemapperFixture {
     private static byte[] renderer() {
         ClassWriter writer = new ClassWriter(0);
         writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "named/Renderer", null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_PUBLIC, "count", "I", null, null).visitEnd();
         MethodVisitor render = writer.visitMethod(Opcodes.ACC_PUBLIC, "render", "(I)V", null, null);
         render.visitCode();
         render.visitInsn(Opcodes.RETURN);
@@ -138,6 +146,46 @@ public final class MixinSelectorRemapperFixture {
         staticReplacement.visitInsn(Opcodes.IRETURN);
         staticReplacement.visitMaxs(1, 2);
         staticReplacement.visitEnd();
+
+        MethodVisitor redirectInvocation = writer.visitMethod(
+            Opcodes.ACC_STATIC, "redirectInvocation", "(Lnamed/Renderer;I)I", null, null);
+        AnnotationVisitor redirect = redirectInvocation.visitAnnotation(
+            "Ldev/mcrepl/api/mixin/Redirect;", true);
+        redirect.visit("method", "render");
+        redirect.visit("descriptor", "(I)V");
+        AnnotationVisitor redirectAt = redirect.visitAnnotation(
+            "at", "Ldev/mcrepl/api/mixin/At;");
+        redirectAt.visit("value", "INVOKE");
+        redirectAt.visit("owner", Type.getObjectType("named/Renderer"));
+        redirectAt.visit("name", "value");
+        redirectAt.visit("ordinal", Integer.valueOf(0));
+        redirectAt.visitEnd();
+        redirect.visitEnd();
+        redirectInvocation.visitCode();
+        redirectInvocation.visitInsn(Opcodes.ICONST_0);
+        redirectInvocation.visitInsn(Opcodes.IRETURN);
+        redirectInvocation.visitMaxs(1, 2);
+        redirectInvocation.visitEnd();
+
+        MethodVisitor redirectField = writer.visitMethod(
+            Opcodes.ACC_STATIC, "redirectField", "(Lnamed/Renderer;)I", null, null);
+        AnnotationVisitor field = redirectField.visitAnnotation(
+            "Ldev/mcrepl/api/mixin/Redirect;", true);
+        field.visit("method", "render");
+        field.visit("descriptor", "(I)V");
+        AnnotationVisitor fieldAt = field.visitAnnotation(
+            "at", "Ldev/mcrepl/api/mixin/At;");
+        fieldAt.visit("value", "FIELD_GET");
+        fieldAt.visit("owner", Type.getObjectType("named/Renderer"));
+        fieldAt.visit("name", "count");
+        fieldAt.visit("all", Boolean.TRUE);
+        fieldAt.visitEnd();
+        field.visitEnd();
+        redirectField.visitCode();
+        redirectField.visitInsn(Opcodes.ICONST_0);
+        redirectField.visitInsn(Opcodes.IRETURN);
+        redirectField.visitMaxs(1, 1);
+        redirectField.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }
@@ -171,6 +219,11 @@ public final class MixinSelectorRemapperFixture {
         boolean replaceSelector;
         boolean modifyReturnSelector;
         boolean staticTargetSelector;
+        boolean redirectMethod;
+        boolean redirectDescriptor;
+        boolean redirectOwner;
+        boolean redirectInvoke;
+        boolean redirectField;
         boolean handlerDescriptor;
         boolean unrelatedString;
 
@@ -201,10 +254,15 @@ public final class MixinSelectorRemapperFixture {
                     final String operation = descriptor;
                     if (!"Ldev/mcrepl/api/mixin/Inject;".equals(operation)
                         && !"Ldev/mcrepl/api/mixin/Replace;".equals(operation)
-                        && !"Ldev/mcrepl/api/mixin/ModifyReturn;".equals(operation)) return null;
+                        && !"Ldev/mcrepl/api/mixin/ModifyReturn;".equals(operation)
+                        && !"Ldev/mcrepl/api/mixin/Redirect;".equals(operation)) return null;
                     return new AnnotationVisitor(Opcodes.ASM9) {
                         @Override
                         public void visit(String element, Object value) {
+                            if ("Ldev/mcrepl/api/mixin/Redirect;".equals(operation)
+                                && "descriptor".equals(element) && "(I)V".equals(value)) {
+                                redirectDescriptor = true;
+                            }
                             if (!"method".equals(element)) return;
                             if ("Ldev/mcrepl/api/mixin/Inject;".equals(operation)
                                 && "b".equals(value)) methodSelector = true;
@@ -215,6 +273,35 @@ public final class MixinSelectorRemapperFixture {
                             if ("Ldev/mcrepl/api/mixin/Replace;".equals(operation)
                                 && "replaceStatic".equals(name)
                                 && "d".equals(value)) staticTargetSelector = true;
+                            if ("Ldev/mcrepl/api/mixin/Redirect;".equals(operation)
+                                && "method".equals(element) && "b".equals(value)) {
+                                redirectMethod = true;
+                            }
+                        }
+
+                        @Override
+                        public AnnotationVisitor visitAnnotation(
+                            String element,
+                            String descriptor) {
+                            if (!"Ldev/mcrepl/api/mixin/Redirect;".equals(operation)
+                                || !"at".equals(element)) return null;
+                            return new AnnotationVisitor(Opcodes.ASM9) {
+                                @Override
+                                public void visit(String element, Object value) {
+                                    if ("owner".equals(element)
+                                        && Type.getObjectType("a").equals(value)) {
+                                        redirectOwner = true;
+                                    }
+                                    if ("redirectInvocation".equals(name)
+                                        && "name".equals(element) && "c".equals(value)) {
+                                        redirectInvoke = true;
+                                    }
+                                    if ("redirectField".equals(name)
+                                        && "name".equals(element) && "f".equals(value)) {
+                                        redirectField = true;
+                                    }
+                                }
+                            };
                         }
                     };
                 }

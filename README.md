@@ -126,10 +126,13 @@ java -jar mcrepl.jar uninstall <pid> PlayerESP
 Its `dev.mcrepl.api.mixin` annotations intentionally implement a small post-classload-safe subset,
 not arbitrary Sponge Mixin compatibility. `@Inject` adds exact static `void` handlers at `HEAD` or
 normal `TAIL`; `@Replace` replaces a concrete instance/static method with an exact-typed handler;
-and `@ModifyReturn` filters every normal non-void return. Value handlers use allocation-free exact
-typed call sites: return modifiers retain the original result on failure, while replacements
-propagate rather than fabricate one. Handlers remain in the submitted child class loader;
-transformed game classes call them through the bootstrap bridge. See
+`@ModifyReturn` filters every normal non-void return; and `@Redirect` replaces explicitly selected
+instance/static invocation or field operations. Redirects name an exact typed owner/operation and
+must choose an ordinal or `all = true`; constructor (`NEW`) redirection is not yet supported. Value
+handlers use allocation-free exact typed call sites: return modifiers retain the original result
+on failure, while replacements and redirects propagate rather than fabricate one. Handlers remain
+in the submitted child class loader; transformed game classes call them through the bootstrap
+bridge. See
 [`POST_LOAD_MIXIN_SPEC.md`](specs/POST_LOAD_MIXIN_SPEC.md).
 Static targets are inferred from the handler shape; `staticTarget = true` exists only to
 disambiguate a static method whose first argument is itself the target class.

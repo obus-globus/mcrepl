@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.mcrepl"
-version = "0.4.1"
+version = "0.4.2"
 
 repositories {
     mavenCentral()
@@ -531,6 +531,13 @@ tasks.register<JavaExec>("verifyLateMixinOperations") {
     mainClass.set("dev.mcrepl.universal.LateMixinOperationFixture")
 }
 
+tasks.register<JavaExec>("verifyLateMixinRedirects") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.LateMixinRedirectFixture")
+}
+
 tasks.register<JavaExec>("verifyInstalledReplLifecycle") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -718,6 +725,7 @@ tasks.register("prepareMcRepl") {
         tasks.named("verifyLateMixinFrames"),
         tasks.named("verifyLateMixinCallSites"),
         tasks.named("verifyLateMixinOperations"),
+        tasks.named("verifyLateMixinRedirects"),
         tasks.named("verifyInstalledReplLifecycle"),
         tasks.named("verifyAttachedTargetSnapshot"),
         tasks.named("verifyTargetIdentity"), tasks.named("verifyRuntimeDetector"),

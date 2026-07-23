@@ -24,6 +24,7 @@ final class MixinCompileValidator {
     private static final String INJECT = "Ldev/mcrepl/api/mixin/Inject;";
     private static final String REPLACE = "Ldev/mcrepl/api/mixin/Replace;";
     private static final String MODIFY_RETURN = "Ldev/mcrepl/api/mixin/ModifyReturn;";
+    private static final String REDIRECT = "Ldev/mcrepl/api/mixin/Redirect;";
     private static final String AT = "Ldev/mcrepl/api/mixin/At;";
 
     private MixinCompileValidator() {}
@@ -76,6 +77,7 @@ final class MixinCompileValidator {
                         String operation = INJECT.equals(annotation) ? "INJECT"
                             : REPLACE.equals(annotation) ? "REPLACE"
                             : MODIFY_RETURN.equals(annotation) ? "MODIFY_RETURN"
+                            : REDIRECT.equals(annotation) ? "REDIRECT"
                             : null;
                         if (operation == null) return null;
                         final Hook hook = new Hook(name, access, descriptor, operation);
@@ -85,6 +87,9 @@ final class MixinCompileValidator {
                             public void visit(String name, Object value) {
                                 if ("method".equals(name) && value instanceof String) {
                                     hook.method = (String) value;
+                                } else if ("descriptor".equals(name)
+                                    && value instanceof String) {
+                                    hook.methodDescriptor = (String) value;
                                 } else if ("staticTarget".equals(name)
                                     && value instanceof Boolean) {
                                     hook.staticTarget = ((Boolean) value).booleanValue();
@@ -93,13 +98,25 @@ final class MixinCompileValidator {
 
                             @Override
                             public AnnotationVisitor visitAnnotation(String name, String descriptor) {
-                                if (!"INJECT".equals(hook.operation)
-                                    || !"at".equals(name) || !AT.equals(descriptor)) return null;
+                                if (!"at".equals(name) || !AT.equals(descriptor)
+                                    || (!"INJECT".equals(hook.operation)
+                                        && !"REDIRECT".equals(hook.operation))) return null;
                                 return new AnnotationVisitor(Opcodes.ASM9) {
                                     @Override
                                     public void visit(String name, Object value) {
                                         if ("value".equals(name) && value instanceof String) {
                                             hook.at = ((String) value).trim().toUpperCase(java.util.Locale.ROOT);
+                                        } else if ("owner".equals(name) && value instanceof Type) {
+                                            Type owner = (Type) value;
+                                            if (owner.getSort() == Type.OBJECT) {
+                                                hook.selectedOwner = owner.getInternalName();
+                                            }
+                                        } else if ("name".equals(name) && value instanceof String) {
+                                            hook.selectedName = ((String) value).trim();
+                                        } else if ("ordinal".equals(name) && value instanceof Integer) {
+                                            hook.selectedOrdinal = ((Integer) value).intValue();
+                                        } else if ("all".equals(name) && value instanceof Boolean) {
+                                            hook.selectAll = ((Boolean) value).booleanValue();
                                         }
                                     }
                                 };
@@ -128,7 +145,10 @@ final class MixinCompileValidator {
                 && !"HEAD".equals(hook.at) && !"TAIL".equals(hook.at)) {
                 throw new IllegalArgumentException(className + " uses unsupported @At(" + hook.at + ")");
             }
-            hook.targetDescriptor = "INJECT".equals(hook.operation)
+            if ("REDIRECT".equals(hook.operation)) {
+                prepareRedirect(className, definition.targetOwner, hook);
+            } else {
+                hook.targetDescriptor = "INJECT".equals(hook.operation)
                 ? MixinSelectorRemapper.targetDescriptor(
                     hook.handlerDescriptor, definition.targetOwner, hook.access)
                 : "REPLACE".equals(hook.operation)
@@ -138,13 +158,82 @@ final class MixinCompileValidator {
                     : MixinSelectorRemapper.modifyReturnTargetDescriptor(
                         hook.handlerDescriptor, definition.targetOwner,
                         hook.access, hook.staticTarget);
-            hook.targetStatic = inferredStatic(hook, definition.targetOwner);
+                hook.targetStatic = inferredStatic(hook, definition.targetOwner);
+            }
         }
         return definition;
     }
 
+    private static void prepareRedirect(String className, String targetOwner, Hook hook) {
+        if ((hook.access & Opcodes.ACC_STATIC) == 0) {
+            throw new IllegalArgumentException(
+                className + '#' + hook.handlerName + " @Redirect handler must be static");
+        }
+        if (hook.methodDescriptor == null) {
+            throw new IllegalArgumentException(
+                className + '#' + hook.handlerName + " has no target method descriptor");
+        }
+        try {
+            Type.getMethodType(hook.methodDescriptor);
+        } catch (RuntimeException malformed) {
+            throw new IllegalArgumentException(
+                className + '#' + hook.handlerName + " has an invalid target method descriptor "
+                    + hook.methodDescriptor, malformed);
+        }
+        hook.targetDescriptor = hook.methodDescriptor;
+        if (!"INVOKE".equals(hook.at)
+            && !"FIELD_GET".equals(hook.at)
+            && !"FIELD_SET".equals(hook.at)) {
+            throw new IllegalArgumentException(
+                className + " uses unsupported @Redirect @At(" + hook.at + ")");
+        }
+        if (hook.selectedOwner == null || hook.selectedName == null
+            || hook.selectedName.isEmpty()) {
+            throw new IllegalArgumentException(
+                className + '#' + hook.handlerName + " has an incomplete @Redirect selector");
+        }
+        if ("INVOKE".equals(hook.at) && "<init>".equals(hook.selectedName)) {
+            throw new IllegalArgumentException(
+                "constructor redirection requires the not-yet-supported NEW operation");
+        }
+        if (hook.selectAll == (hook.selectedOrdinal >= 0)) {
+            throw new IllegalArgumentException(
+                className + '#' + hook.handlerName
+                    + " must select exactly one of ordinal>=0 or all=true");
+        }
+        Type handler = Type.getMethodType(hook.handlerDescriptor);
+        Type[] arguments = handler.getArgumentTypes();
+        hook.targetStatic = hook.staticTarget
+            || arguments.length == 0
+            || arguments[0].getSort() != Type.OBJECT
+            || !hook.selectedOwner.equals(arguments[0].getInternalName());
+        if ("INVOKE".equals(hook.at)) {
+            int start = hook.targetStatic ? 0 : 1;
+            hook.selectedDescriptor = Type.getMethodDescriptor(
+                handler.getReturnType(),
+                java.util.Arrays.copyOfRange(arguments, start, arguments.length));
+        } else if ("FIELD_GET".equals(hook.at)) {
+            if (Type.VOID_TYPE.equals(handler.getReturnType())
+                || arguments.length != (hook.targetStatic ? 0 : 1)) {
+                throw new IllegalArgumentException(
+                    className + '#' + hook.handlerName
+                        + " has an invalid FIELD_GET handler descriptor");
+            }
+            hook.selectedDescriptor = handler.getReturnType().getDescriptor();
+        } else {
+            if (!Type.VOID_TYPE.equals(handler.getReturnType())
+                || arguments.length != (hook.targetStatic ? 1 : 2)) {
+                throw new IllegalArgumentException(
+                    className + '#' + hook.handlerName
+                        + " has an invalid FIELD_SET handler descriptor");
+            }
+            hook.selectedDescriptor = arguments[arguments.length - 1].getDescriptor();
+        }
+    }
+
     private static void validateTarget(byte[] bytes, String owner, final Hook hook) {
         final int[] matches = new int[1];
+        final int[] selectedOperations = new int[1];
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public MethodVisitor visitMethod(
@@ -166,20 +255,95 @@ final class MixinCompileValidator {
                             + hook.method + hook.targetDescriptor);
                     }
                     if (!"INJECT".equals(hook.operation)
+                        && !"REDIRECT".equals(hook.operation)
                         && ((access & Opcodes.ACC_STATIC) != 0) != hook.targetStatic) {
                         throw new IllegalArgumentException(hook.operation
                             + " target staticness does not match its handler: "
                             + hook.method + hook.targetDescriptor);
                     }
                     matches[0]++;
+                    if ("REDIRECT".equals(hook.operation)) {
+                        return new MethodVisitor(Opcodes.ASM9) {
+                            private void observe(
+                                int opcode,
+                                String selectedOwner,
+                                String selectedName,
+                                String selectedDescriptor) {
+                                if (redirectMatches(
+                                    hook,
+                                    opcode,
+                                    selectedOwner,
+                                    selectedName,
+                                    selectedDescriptor)) {
+                                    selectedOperations[0]++;
+                                }
+                            }
+
+                            @Override
+                            public void visitMethodInsn(
+                                int opcode,
+                                String selectedOwner,
+                                String selectedName,
+                                String selectedDescriptor,
+                                boolean ownerInterface) {
+                                observe(
+                                    opcode, selectedOwner, selectedName, selectedDescriptor);
+                            }
+
+                            @Override
+                            public void visitFieldInsn(
+                                int opcode,
+                                String selectedOwner,
+                                String selectedName,
+                                String selectedDescriptor) {
+                                observe(
+                                    opcode, selectedOwner, selectedName, selectedDescriptor);
+                            }
+                        };
+                    }
                 }
                 return null;
             }
-        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }, "REDIRECT".equals(hook.operation)
+            ? ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES
+            : ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         if (matches[0] != 1) {
             throw new IllegalArgumentException("@Mixin target method is absent: " + owner.replace('/', '.')
                 + '#' + hook.method + hook.targetDescriptor);
         }
+        if ("REDIRECT".equals(hook.operation)) {
+            if (selectedOperations[0] == 0) {
+                throw new IllegalArgumentException("@Redirect selector matched no instruction: "
+                    + hook.selectedOwner + '.' + hook.selectedName + hook.selectedDescriptor);
+            }
+            if (!hook.selectAll && hook.selectedOrdinal >= selectedOperations[0]) {
+                throw new IllegalArgumentException("@Redirect ordinal " + hook.selectedOrdinal
+                    + " is outside " + selectedOperations[0] + " exact matches");
+            }
+        }
+    }
+
+    private static boolean redirectMatches(
+        Hook hook,
+        int opcode,
+        String owner,
+        String name,
+        String descriptor) {
+        if (!hook.selectedOwner.equals(owner)
+            || !hook.selectedName.equals(name)
+            || !hook.selectedDescriptor.equals(descriptor)) {
+            return false;
+        }
+        if ("INVOKE".equals(hook.at)) {
+            return opcode >= Opcodes.INVOKEVIRTUAL && opcode <= Opcodes.INVOKEINTERFACE
+                && (opcode == Opcodes.INVOKESTATIC) == hook.targetStatic;
+        }
+        if ("FIELD_GET".equals(hook.at)) {
+            return (opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC)
+                && (opcode == Opcodes.GETSTATIC) == hook.targetStatic;
+        }
+        return (opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC)
+            && (opcode == Opcodes.PUTSTATIC) == hook.targetStatic;
     }
 
     private static boolean inferredStatic(Hook hook, String owner) {
@@ -240,10 +404,16 @@ final class MixinCompileValidator {
         final String handlerDescriptor;
         final String operation;
         String method;
+        String methodDescriptor;
         String at;
         boolean staticTarget;
         boolean targetStatic;
         String targetDescriptor;
+        String selectedOwner;
+        String selectedName;
+        String selectedDescriptor;
+        int selectedOrdinal = -1;
+        boolean selectAll;
 
         Hook(String handlerName, int access, String handlerDescriptor, String operation) {
             this.handlerName = handlerName;

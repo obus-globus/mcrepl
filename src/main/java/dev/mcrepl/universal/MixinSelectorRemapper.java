@@ -15,6 +15,8 @@ final class MixinSelectorRemapper {
     private static final String INJECT = "Ldev/mcrepl/api/mixin/Inject;";
     private static final String REPLACE = "Ldev/mcrepl/api/mixin/Replace;";
     private static final String MODIFY_RETURN = "Ldev/mcrepl/api/mixin/ModifyReturn;";
+    private static final String REDIRECT = "Ldev/mcrepl/api/mixin/Redirect;";
+    private static final String AT = "Ldev/mcrepl/api/mixin/At;";
 
     private MixinSelectorRemapper() {}
 
@@ -57,11 +59,18 @@ final class MixinSelectorRemapper {
                         final String operation = INJECT.equals(annotation) ? "INJECT"
                             : REPLACE.equals(annotation) ? "REPLACE"
                             : MODIFY_RETURN.equals(annotation) ? "MODIFY_RETURN"
+                            : REDIRECT.equals(annotation) ? "REDIRECT"
                             : null;
                         if (operation == null) return target;
                         return new AnnotationVisitor(Opcodes.ASM9, target) {
                             private String selectedMethod;
+                            private String selectedMethodDescriptor;
                             private boolean staticTarget;
+                            private String atKind;
+                            private Type selectedOwner;
+                            private String selectedName;
+                            private int selectedOrdinal = -1;
+                            private boolean selectAll;
 
                             @Override
                             public void visit(String element, Object value) {
@@ -69,10 +78,47 @@ final class MixinSelectorRemapper {
                                     selectedMethod = (String) value;
                                     return;
                                 }
+                                if ("REDIRECT".equals(operation)
+                                    && "descriptor".equals(element)
+                                    && value instanceof String) {
+                                    selectedMethodDescriptor = (String) value;
+                                    return;
+                                }
                                 if ("staticTarget".equals(element) && value instanceof Boolean) {
                                     staticTarget = ((Boolean) value).booleanValue();
+                                    if ("REDIRECT".equals(operation)) return;
                                 }
                                 super.visit(element, value);
+                            }
+
+                            @Override
+                            public AnnotationVisitor visitAnnotation(
+                                String element,
+                                String annotationDescriptor) {
+                                if (!"REDIRECT".equals(operation)
+                                    || !"at".equals(element)
+                                    || !AT.equals(annotationDescriptor)) {
+                                    return super.visitAnnotation(element, annotationDescriptor);
+                                }
+                                return new AnnotationVisitor(Opcodes.ASM9) {
+                                    @Override
+                                    public void visit(String name, Object value) {
+                                        if ("value".equals(name) && value instanceof String) {
+                                            atKind = ((String) value).trim().toUpperCase(
+                                                java.util.Locale.ROOT);
+                                        } else if ("owner".equals(name) && value instanceof Type) {
+                                            selectedOwner = (Type) value;
+                                        } else if ("name".equals(name) && value instanceof String) {
+                                            selectedName = (String) value;
+                                        } else if ("ordinal".equals(name)
+                                            && value instanceof Integer) {
+                                            selectedOrdinal = ((Integer) value).intValue();
+                                        } else if ("all".equals(name)
+                                            && value instanceof Boolean) {
+                                            selectAll = ((Boolean) value).booleanValue();
+                                        }
+                                    }
+                                };
                             }
 
                             @Override
@@ -85,6 +131,24 @@ final class MixinSelectorRemapper {
                                 if (owner == null) {
                                     throw new IllegalArgumentException(
                                         "Mixin handler has no enclosing @Mixin target");
+                                }
+                                if ("REDIRECT".equals(operation)) {
+                                    remapRedirect(
+                                        target,
+                                        mappings,
+                                        owner,
+                                        descriptor,
+                                        access,
+                                        selectedMethod,
+                                        selectedMethodDescriptor,
+                                        atKind,
+                                        selectedOwner,
+                                        selectedName,
+                                        selectedOrdinal,
+                                        selectAll,
+                                        staticTarget);
+                                    super.visitEnd();
+                                    return;
                                 }
                                 String selectedDescriptor = "INJECT".equals(operation)
                                     ? targetDescriptor(descriptor, owner, access)
@@ -104,6 +168,110 @@ final class MixinSelectorRemapper {
         };
         reader.accept(visitor, 0);
         return writer.toByteArray();
+    }
+
+    private static void remapRedirect(
+        AnnotationVisitor annotation,
+        NameMappings.View mappings,
+        String targetOwner,
+        String handlerDescriptor,
+        int handlerAccess,
+        String selectedMethod,
+        String selectedMethodDescriptor,
+        String kind,
+        Type selectedOwner,
+        String selectedName,
+        int ordinal,
+        boolean all,
+        boolean staticTarget) {
+        requireStatic(handlerAccess, "@Redirect");
+        if (selectedMethodDescriptor == null) {
+            throw new IllegalArgumentException("@Redirect target method descriptor is absent");
+        }
+        try {
+            Type.getMethodType(selectedMethodDescriptor);
+        } catch (RuntimeException malformed) {
+            throw new IllegalArgumentException(
+                "invalid @Redirect target method descriptor " + selectedMethodDescriptor,
+                malformed);
+        }
+        if (!"INVOKE".equals(kind)
+            && !"FIELD_GET".equals(kind)
+            && !"FIELD_SET".equals(kind)) {
+            throw new IllegalArgumentException("unsupported @Redirect @At(" + kind + ")");
+        }
+        if (selectedOwner == null || selectedOwner.getSort() != Type.OBJECT
+            || selectedName == null || selectedName.trim().isEmpty()) {
+            throw new IllegalArgumentException("@Redirect exact operation selector is incomplete");
+        }
+        if (all == (ordinal >= 0)) {
+            throw new IllegalArgumentException(
+                "@Redirect must select exactly one of ordinal>=0 or all=true");
+        }
+        String operationOwner = selectedOwner.getInternalName();
+        RedirectDescriptor operation = redirectDescriptor(
+            handlerDescriptor, operationOwner, kind, staticTarget);
+        String mappedMethodDescriptor = mappings.mapMethodDesc(selectedMethodDescriptor);
+        annotation.visit("method", mappings.mapMethodName(
+            targetOwner, selectedMethod, selectedMethodDescriptor));
+        annotation.visit("descriptor", mappedMethodDescriptor);
+        if (staticTarget) annotation.visit("staticTarget", Boolean.TRUE);
+        AnnotationVisitor at = annotation.visitAnnotation("at", AT);
+        at.visit("value", kind);
+        at.visit("owner", selectedOwner);
+        String mappedName = "INVOKE".equals(kind)
+            ? mappings.mapMethodName(
+                operationOwner, selectedName, operation.descriptor)
+            : mappings.mapFieldName(
+                operationOwner, selectedName, operation.descriptor);
+        at.visit("name", mappedName);
+        if (all) at.visit("all", Boolean.TRUE);
+        else at.visit("ordinal", Integer.valueOf(ordinal));
+        at.visitEnd();
+    }
+
+    private static RedirectDescriptor redirectDescriptor(
+        String handlerDescriptor,
+        String owner,
+        String kind,
+        boolean staticTarget) {
+        Type handler = Type.getMethodType(handlerDescriptor);
+        Type[] arguments = handler.getArgumentTypes();
+        boolean operationStatic = staticTarget || !beginsWithOwner(arguments, 0, owner);
+        if ("INVOKE".equals(kind)) {
+            int start = operationStatic ? 0 : 1;
+            return new RedirectDescriptor(
+                Type.getMethodDescriptor(
+                    handler.getReturnType(),
+                    Arrays.copyOfRange(arguments, start, arguments.length)),
+                operationStatic);
+        }
+        if ("FIELD_GET".equals(kind)) {
+            if (Type.VOID_TYPE.equals(handler.getReturnType())
+                || arguments.length != (operationStatic ? 0 : 1)) {
+                throw new IllegalArgumentException("invalid @Redirect FIELD_GET handler descriptor "
+                    + handlerDescriptor);
+            }
+            return new RedirectDescriptor(
+                handler.getReturnType().getDescriptor(), operationStatic);
+        }
+        if (!Type.VOID_TYPE.equals(handler.getReturnType())
+            || arguments.length != (operationStatic ? 1 : 2)) {
+            throw new IllegalArgumentException("invalid @Redirect FIELD_SET handler descriptor "
+                + handlerDescriptor);
+        }
+        return new RedirectDescriptor(
+            arguments[arguments.length - 1].getDescriptor(), operationStatic);
+    }
+
+    private static final class RedirectDescriptor {
+        final String descriptor;
+        final boolean operationStatic;
+
+        RedirectDescriptor(String descriptor, boolean operationStatic) {
+            this.descriptor = descriptor;
+            this.operationStatic = operationStatic;
+        }
     }
 
     static String targetDescriptor(String handlerDescriptor, String owner, int access) {

@@ -4,6 +4,7 @@ import dev.mcrepl.api.mixin.At;
 import dev.mcrepl.api.mixin.Inject;
 import dev.mcrepl.api.mixin.Mixin;
 import dev.mcrepl.api.mixin.ModifyReturn;
+import dev.mcrepl.api.mixin.Redirect;
 import dev.mcrepl.api.mixin.Replace;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
@@ -82,6 +83,10 @@ final class LateMixinManager {
                         + hook.target.getName() + '#' + hook.targetMethod.getName()
                         + Type.getMethodDescriptor(hook.targetMethod)
                         + "; conflicts with " + previous.signature());
+                }
+                if (sameRedirectSelection(hook, previous)) {
+                    throw new IllegalStateException("@Redirect selection "
+                        + hook.signature() + " conflicts with " + previous.signature());
                 }
             }
             all.add(hook);
@@ -194,9 +199,11 @@ final class LateMixinManager {
                 Inject inject = handler.getAnnotation(Inject.class);
                 Replace replace = handler.getAnnotation(Replace.class);
                 ModifyReturn modifyReturn = handler.getAnnotation(ModifyReturn.class);
+                Redirect redirect = handler.getAnnotation(Redirect.class);
                 int operations = (inject == null ? 0 : 1)
                     + (replace == null ? 0 : 1)
-                    + (modifyReturn == null ? 0 : 1);
+                    + (modifyReturn == null ? 0 : 1)
+                    + (redirect == null ? 0 : 1);
                 if (operations == 0) continue;
                 if (operations != 1) {
                     throw new IllegalArgumentException(
@@ -208,7 +215,9 @@ final class LateMixinManager {
                     ? validateInject(target, handler, inject, hookId)
                     : replace != null
                         ? validateReplace(target, handler, replace, hookId)
-                        : validateModifyReturn(target, handler, modifyReturn, hookId);
+                        : modifyReturn != null
+                            ? validateModifyReturn(target, handler, modifyReturn, hookId)
+                            : validateRedirect(target, handler, redirect, hookId);
                 hooks.add(hook);
                 signature.append('|').append(hook.signature());
             }
@@ -234,8 +243,27 @@ final class LateMixinManager {
                             + one.target.getName() + '#' + one.targetMethod.getName()
                             + Type.getMethodDescriptor(one.targetMethod));
                 }
+                if (sameRedirectSelection(one, two)) {
+                    throw new IllegalArgumentException("@Redirect selection "
+                        + one.signature() + " conflicts with " + two.signature());
+                }
             }
         }
+    }
+
+    private static boolean sameRedirectSelection(Hook left, Hook right) {
+        if (!"REDIRECT".equals(left.operation)
+            || !"REDIRECT".equals(right.operation)
+            || !sameTargetMethod(left, right)
+            || !left.at.equals(right.at)
+            || !left.selectedOwner.equals(right.selectedOwner)
+            || !left.selectedName.equals(right.selectedName)
+            || !left.selectedDescriptor.equals(right.selectedDescriptor)
+            || left.selectedStatic != right.selectedStatic) {
+            return false;
+        }
+        return left.selectAll || right.selectAll
+            || left.selectedOrdinal == right.selectedOrdinal;
     }
 
     private Hook validateInject(Class<?> target, Method handler, Inject inject, int hookId) {
@@ -311,6 +339,126 @@ final class LateMixinManager {
         makeAccessible(handler);
         return new Hook(hookId, handler.getDeclaringClass(), target,
             targetMethod, handler, "MODIFY_RETURN", "TAIL");
+    }
+
+    private Hook validateRedirect(
+        Class<?> target,
+        Method handler,
+        Redirect redirect,
+        int hookId) {
+        requireStatic(handler);
+        Method targetMethod = resolveExactTarget(
+            target, handler, redirect.method(), redirect.descriptor());
+        requireConcrete(targetMethod, "@Redirect");
+        At at = redirect.at();
+        if (at == null) throw new IllegalArgumentException(handler + " has no @Redirect selector");
+        String kind = at.value() == null ? ""
+            : at.value().trim().toUpperCase(java.util.Locale.ROOT);
+        if (!"INVOKE".equals(kind)
+            && !"FIELD_GET".equals(kind)
+            && !"FIELD_SET".equals(kind)) {
+            throw new IllegalArgumentException("unsupported mcREPL @Redirect @At(" + kind
+                + ") on " + handler);
+        }
+        Class<?> owner = at.owner();
+        if (owner == null || owner == Void.TYPE || owner.isPrimitive() || owner.isArray()) {
+            throw new IllegalArgumentException(handler
+                + " must select an object owner with @At(owner=...)");
+        }
+        String selectedName = at.name() == null ? "" : at.name().trim();
+        if (selectedName.isEmpty()) {
+            throw new IllegalArgumentException(handler
+                + " must select an operation name with @At(name=...)");
+        }
+        if ("INVOKE".equals(kind) && "<init>".equals(selectedName)) {
+            throw new IllegalArgumentException(
+                "constructor redirection requires the not-yet-supported NEW operation");
+        }
+        if (at.all() == (at.ordinal() >= 0)) {
+            throw new IllegalArgumentException(handler
+                + " must select exactly one of @At(ordinal>=0) or @At(all=true)");
+        }
+        Class<?>[] arguments = handler.getParameterTypes();
+        boolean operationStatic = redirect.staticTarget()
+            || arguments.length == 0 || arguments[0] != owner;
+        String selectedDescriptor;
+        if ("INVOKE".equals(kind)) {
+            int start = operationStatic ? 0 : 1;
+            selectedDescriptor = Type.getMethodDescriptor(
+                Type.getType(handler.getReturnType()),
+                types(Arrays.copyOfRange(arguments, start, arguments.length)));
+        } else if ("FIELD_GET".equals(kind)) {
+            if (handler.getReturnType() == Void.TYPE
+                || arguments.length != (operationStatic ? 0 : 1)) {
+                throw new IllegalArgumentException(handler
+                    + " must receive only the selected field owner, when non-static,"
+                    + " and return the exact field type");
+            }
+            selectedDescriptor = Type.getDescriptor(handler.getReturnType());
+        } else {
+            if (handler.getReturnType() != Void.TYPE
+                || arguments.length != (operationStatic ? 1 : 2)) {
+                throw new IllegalArgumentException(handler
+                    + " must receive the selected field owner, when non-static,"
+                    + " followed by the exact field type and return void");
+            }
+            selectedDescriptor = Type.getDescriptor(arguments[arguments.length - 1]);
+        }
+        makeAccessible(handler);
+        return new Hook(
+            hookId,
+            handler.getDeclaringClass(),
+            target,
+            targetMethod,
+            handler,
+            "REDIRECT",
+            kind,
+            Type.getInternalName(owner),
+            selectedName,
+            selectedDescriptor,
+            operationStatic,
+            at.ordinal(),
+            at.all());
+    }
+
+    private static Type[] types(Class<?>[] classes) {
+        Type[] result = new Type[classes.length];
+        for (int index = 0; index < classes.length; index++) {
+            result[index] = Type.getType(classes[index]);
+        }
+        return result;
+    }
+
+    private static Method resolveExactTarget(
+        Class<?> target,
+        Method handler,
+        String methodName,
+        String descriptor) {
+        if (methodName == null || methodName.trim().isEmpty()) {
+            throw new IllegalArgumentException(handler + " has an empty target method selector");
+        }
+        try {
+            Type.getMethodType(descriptor);
+        } catch (RuntimeException malformed) {
+            throw new IllegalArgumentException(
+                handler + " has an invalid target method descriptor " + descriptor, malformed);
+        }
+        Method match = null;
+        for (Method candidate : target.getDeclaredMethods()) {
+            if (methodName.equals(candidate.getName())
+                && descriptor.equals(Type.getMethodDescriptor(candidate))) {
+                if (match != null) {
+                    throw new IllegalArgumentException("ambiguous target method selector: "
+                        + target.getName() + '#' + methodName + descriptor);
+                }
+                match = candidate;
+            }
+        }
+        if (match == null) {
+            throw new IllegalArgumentException("target method is absent: "
+                + target.getName() + '#' + methodName + descriptor);
+        }
+        return match;
     }
 
     private static Method resolveTarget(
@@ -570,6 +718,7 @@ final class LateMixinManager {
     }
 
     private static byte[] transform(byte[] input, final List<Hook> hooks) {
+        validateRedirectSelections(input, hooks);
         final Map<String, Integer> originalMaxLocals = captureMaxLocals(input, hooks);
         final boolean[] found = new boolean[hooks.size()];
         ClassReader reader = new ClassReader(input);
@@ -634,6 +783,8 @@ final class LateMixinManager {
                     throw new IllegalStateException("target method exposed no max-locals metadata: "
                         + name + descriptor);
                 }
+                final IdentityHashMap<Hook, Integer> redirectOccurrences =
+                    new IdentityHashMap<Hook, Integer>();
                 return new MethodVisitor(Opcodes.ASM9, downstream) {
                     @Override
                     public void visitCode() {
@@ -665,6 +816,48 @@ final class LateMixinManager {
                         }
                         super.visitInsn(opcode);
                     }
+
+                    @Override
+                    public void visitMethodInsn(
+                        int opcode,
+                        String owner,
+                        String calledName,
+                        String calledDescriptor,
+                        boolean ownerInterface) {
+                        Hook selected = selectedRedirect(
+                            matching,
+                            redirectOccurrences,
+                            opcode,
+                            owner,
+                            calledName,
+                            calledDescriptor);
+                        if (selected != null) {
+                            emitRedirect(this.mv, selected);
+                            return;
+                        }
+                        super.visitMethodInsn(
+                            opcode, owner, calledName, calledDescriptor, ownerInterface);
+                    }
+
+                    @Override
+                    public void visitFieldInsn(
+                        int opcode,
+                        String owner,
+                        String fieldName,
+                        String fieldDescriptor) {
+                        Hook selected = selectedRedirect(
+                            matching,
+                            redirectOccurrences,
+                            opcode,
+                            owner,
+                            fieldName,
+                            fieldDescriptor);
+                        if (selected != null) {
+                            emitRedirect(this.mv, selected);
+                            return;
+                        }
+                        super.visitFieldInsn(opcode, owner, fieldName, fieldDescriptor);
+                    }
                 };
             }
         }, recomputeFrames ? ClassReader.SKIP_FRAMES : 0);
@@ -672,6 +865,123 @@ final class LateMixinManager {
             if (!found[index]) throw new IllegalStateException("target method disappeared: " + hooks.get(index));
         }
         return writer.toByteArray();
+    }
+
+    private static void validateRedirectSelections(byte[] input, final List<Hook> hooks) {
+        final IdentityHashMap<Hook, Integer> counts = new IdentityHashMap<Hook, Integer>();
+        for (Hook hook : hooks) {
+            if ("REDIRECT".equals(hook.operation)) counts.put(hook, Integer.valueOf(0));
+        }
+        if (counts.isEmpty()) return;
+        new ClassReader(input).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(
+                int access,
+                final String name,
+                final String descriptor,
+                String signature,
+                String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9) {
+                    private void observe(
+                        int opcode,
+                        String owner,
+                        String selectedName,
+                        String selectedDescriptor) {
+                        for (Hook hook : counts.keySet()) {
+                            if (hook.targetMethod.getName().equals(name)
+                                && Type.getMethodDescriptor(hook.targetMethod).equals(descriptor)
+                                && matchesRedirect(
+                                    hook, opcode, owner, selectedName, selectedDescriptor)) {
+                                counts.put(
+                                    hook, Integer.valueOf(counts.get(hook).intValue() + 1));
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void visitMethodInsn(
+                        int opcode,
+                        String owner,
+                        String calledName,
+                        String calledDescriptor,
+                        boolean ownerInterface) {
+                        observe(opcode, owner, calledName, calledDescriptor);
+                    }
+
+                    @Override
+                    public void visitFieldInsn(
+                        int opcode,
+                        String owner,
+                        String fieldName,
+                        String fieldDescriptor) {
+                        observe(opcode, owner, fieldName, fieldDescriptor);
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        for (Map.Entry<Hook, Integer> entry : counts.entrySet()) {
+            Hook hook = entry.getKey();
+            int count = entry.getValue().intValue();
+            if (count == 0) {
+                throw new IllegalArgumentException(
+                    "@Redirect selector matched no instruction: " + hook.signature());
+            }
+            if (!hook.selectAll && hook.selectedOrdinal >= count) {
+                throw new IllegalArgumentException("@Redirect ordinal "
+                    + hook.selectedOrdinal + " is outside " + count
+                    + " exact matches: " + hook.signature());
+            }
+        }
+    }
+
+    private static Hook selectedRedirect(
+        List<Hook> hooks,
+        IdentityHashMap<Hook, Integer> occurrences,
+        int opcode,
+        String owner,
+        String selectedName,
+        String selectedDescriptor) {
+        Hook selected = null;
+        for (Hook hook : hooks) {
+            if (!matchesRedirect(hook, opcode, owner, selectedName, selectedDescriptor)) continue;
+            Integer previous = occurrences.get(hook);
+            int occurrence = previous == null ? 0 : previous.intValue();
+            occurrences.put(hook, Integer.valueOf(occurrence + 1));
+            if (!hook.selectAll && hook.selectedOrdinal != occurrence) continue;
+            if (selected != null) {
+                throw new IllegalStateException("overlapping @Redirect selectors: "
+                    + selected.signature() + " and " + hook.signature());
+            }
+            selected = hook;
+        }
+        return selected;
+    }
+
+    private static boolean matchesRedirect(
+        Hook hook,
+        int opcode,
+        String owner,
+        String selectedName,
+        String selectedDescriptor) {
+        if (!"REDIRECT".equals(hook.operation)
+            || !hook.selectedOwner.equals(owner)
+            || !hook.selectedName.equals(selectedName)
+            || !hook.selectedDescriptor.equals(selectedDescriptor)) {
+            return false;
+        }
+        if ("INVOKE".equals(hook.at)) {
+            return opcode >= Opcodes.INVOKEVIRTUAL && opcode <= Opcodes.INVOKEINTERFACE
+                && (opcode == Opcodes.INVOKESTATIC) == hook.selectedStatic;
+        }
+        if ("FIELD_GET".equals(hook.at)) {
+            return (opcode == Opcodes.GETSTATIC || opcode == Opcodes.GETFIELD)
+                && (opcode == Opcodes.GETSTATIC) == hook.selectedStatic;
+        }
+        if ("FIELD_SET".equals(hook.at)) {
+            return (opcode == Opcodes.PUTSTATIC || opcode == Opcodes.PUTFIELD)
+                && (opcode == Opcodes.PUTSTATIC) == hook.selectedStatic;
+        }
+        return false;
     }
 
     private static MethodVisitor replacement(final MethodVisitor downstream, final Hook hook) {
@@ -762,6 +1072,12 @@ final class LateMixinManager {
         Hook hook,
         int argumentsLocal) {
         emitArguments(visitor, hook.contextTypes(), argumentsLocal);
+        visitor.visitInvokeDynamicInsn(
+            "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
+            Integer.valueOf(hook.id));
+    }
+
+    private static void emitRedirect(MethodVisitor visitor, Hook hook) {
         visitor.visitInvokeDynamicInsn(
             "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
             Integer.valueOf(hook.id));
@@ -887,6 +1203,12 @@ final class LateMixinManager {
         final Method handler;
         final String operation;
         final String at;
+        final String selectedOwner;
+        final String selectedName;
+        final String selectedDescriptor;
+        final boolean selectedStatic;
+        final int selectedOrdinal;
+        final boolean selectAll;
 
         Hook(int id, Class<?> definition, Class<?> target, Method targetMethod, Method handler, String at) {
             this(id, definition, target, targetMethod, handler, "INJECT", at);
@@ -900,6 +1222,25 @@ final class LateMixinManager {
             Method handler,
             String operation,
             String at) {
+            this(
+                id, definition, target, targetMethod, handler, operation, at,
+                "", "", "", false, -1, false);
+        }
+
+        Hook(
+            int id,
+            Class<?> definition,
+            Class<?> target,
+            Method targetMethod,
+            Method handler,
+            String operation,
+            String at,
+            String selectedOwner,
+            String selectedName,
+            String selectedDescriptor,
+            boolean selectedStatic,
+            int selectedOrdinal,
+            boolean selectAll) {
             this.id = id;
             this.definition = definition;
             this.target = target;
@@ -907,6 +1248,12 @@ final class LateMixinManager {
             this.handler = handler;
             this.operation = operation;
             this.at = at;
+            this.selectedOwner = selectedOwner;
+            this.selectedName = selectedName;
+            this.selectedDescriptor = selectedDescriptor;
+            this.selectedStatic = selectedStatic;
+            this.selectedOrdinal = selectedOrdinal;
+            this.selectAll = selectAll;
         }
 
         boolean capturesContext() {
@@ -930,7 +1277,11 @@ final class LateMixinManager {
         String signature() {
             return definition.getName() + '>' + target.getName() + '#' + targetMethod.getName()
                 + Type.getMethodDescriptor(targetMethod) + '@' + operation
-                + (at.isEmpty() ? "" : "(" + at + ")") + ':' + handler.getName()
+                + (at.isEmpty() ? "" : "(" + at + ")")
+                + (selectedOwner.isEmpty() ? "" : '[' + selectedOwner + '.'
+                    + selectedName + selectedDescriptor + (selectedStatic ? ":static" : ":instance")
+                    + (selectAll ? ":all" : ":" + selectedOrdinal) + ']')
+                + ':' + handler.getName()
                 + Type.getMethodDescriptor(handler);
         }
 
