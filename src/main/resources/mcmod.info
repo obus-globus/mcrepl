@@ -3,7 +3,7 @@
     "modid": "mcrepl",
     "name": "mcREPL",
     "description": "Universal in-process REPL runtime for Minecraft.",
-    "version": "0.4.4",
+    "version": "0.4.5",
     "mcversion": "",
     "url": "",
     "authorList": ["mcREPL"]

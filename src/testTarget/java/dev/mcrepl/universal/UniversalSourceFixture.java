@@ -2,9 +2,12 @@ package dev.mcrepl.universal;
 
 import java.io.File;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
@@ -18,6 +21,7 @@ public final class UniversalSourceFixture {
     public static void main(String[] arguments) throws Exception {
         verifySpecialization();
         verifySidecarSpecialization();
+        verifyAttachedGraphSpecialization();
         verifyFailures();
         System.out.println("Universal source specialization fixture passed");
     }
@@ -83,6 +87,63 @@ public final class UniversalSourceFixture {
                 parsed.specialize(new UniversalSource.Target("1.6.4", "forge", "client"));
             }
         }, "outside @ReplTarget");
+    }
+
+    private static void verifyAttachedGraphSpecialization() throws Exception {
+        File root = Files.createTempDirectory("mcrepl-attached-universal-fixture-").toFile();
+        try {
+            File entry = new File(root, "AttachedRepl.java");
+            File helper = new File(root, "AttachedRepl/src/Helper.java");
+            File resource = new File(root, "AttachedRepl/resources/demo/value.txt");
+            helper.getParentFile().mkdirs();
+            resource.getParentFile().mkdirs();
+            Files.write(entry.toPath(), (
+                "import dev.mcrepl.api.ReplTarget;\n"
+                    + "import dev.mcrepl.api.Ver;\n"
+                    + "@ReplTarget(versions=\"[1.21.3,1.21.4]\", loaders=\"vanilla\","
+                    + " sides=\"client\", defaultMapping=\"mojmap\")\n"
+                    + "public final class AttachedRepl {\n"
+                    + "  public static Object run() { return value() + Helper.value(); }\n"
+                    + "  @Ver(\"1.21.3\") static int value$selected() { return 3; }\n"
+                    + "  @Ver(\"1.21.4\") static int value$later() { return 4; }\n"
+                    + "}\n").getBytes(StandardCharsets.UTF_8));
+            Files.write(helper.toPath(), (
+                "import dev.mcrepl.api.Ver;\n"
+                    + "@Ver(\"1.21.3\") final class Helper$selected {"
+                    + " static int value() { return 7; } }\n"
+                    + "@Ver(\"1.21.4\") final class Helper$later {"
+                    + " static int value() { return 8; } }\n")
+                .getBytes(StandardCharsets.UTF_8));
+            Files.write(resource.toPath(), new byte[] {'R'});
+
+            Map<String, Object> target = new LinkedHashMap<String, Object>();
+            target.put("minecraftVersion", "1.21.3");
+            target.put("loader", "vanilla");
+            target.put("distributionSide", "client");
+            Map<String, Object> info = new LinkedHashMap<String, Object>();
+            info.put("target", target);
+
+            AttachedUniversalSource.Plan plan =
+                AttachedUniversalSource.detect(entry, info);
+            check(plan != null, "attached universal graph detected");
+            check("mojmap".equals(plan.sourceMapping), "attached mapping selected");
+            File specialized = plan.materialize(
+                new File(root, "specialized").toPath());
+            String entrySource = new String(
+                Files.readAllBytes(specialized.toPath()), StandardCharsets.UTF_8);
+            String helperSource = new String(Files.readAllBytes(
+                new File(root, "specialized/AttachedRepl/src/Helper.java").toPath()),
+                StandardCharsets.UTF_8);
+            check(entrySource.contains("int value()"), "attached entry member normalized");
+            check(!entrySource.contains("value$later"), "attached wrong entry member removed");
+            check(helperSource.contains("class Helper"), "attached sidecar type normalized");
+            check(!helperSource.contains("Helper$later"), "attached wrong sidecar removed");
+            check(new File(
+                root, "specialized/AttachedRepl/resources/demo/value.txt").isFile(),
+                "attached resource retained");
+        } finally {
+            delete(root);
+        }
     }
 
     private static void verifyFailures() throws Exception {

@@ -56,6 +56,7 @@ final class SourceCommand {
         System.out.println();
         System.out.println("Mapped source data is downloaded on demand and cached; it is not embedded in mcrepl.jar.");
         System.out.println("Optional <name>/src Java sidecars and <name>/resources files are discovered automatically.");
+        System.out.println("An @ReplTarget graph is specialized to the attached target and selects its declared mapping.");
         System.out.println("Compilation requires an in-process JDK compiler or --javac; the target may run on a JRE.");
     }
 
@@ -71,6 +72,23 @@ final class SourceCommand {
         }
         int targetJava = number(info.get("javaFeature"), "target info javaFeature");
         SourceCompiler.preflight(targetJava, options.release, options.javac);
+        AttachedUniversalSource.Plan universal =
+            AttachedUniversalSource.detect(options.source, info);
+        if (universal != null) {
+            if (options.sourceNamespaceExplicit
+                && !options.sourceNamespace.equals(universal.sourceMapping)) {
+                throw new IllegalArgumentException("@ReplTarget source graph selects "
+                    + universal.sourceMapping + " for " + universal.target
+                    + "; remove --source-namespace or use that exact namespace");
+            }
+            options.sourceNamespace = universal.sourceMapping;
+            if (options.minecraftVersion != null
+                && !options.minecraftVersion.equals(universal.target.version)) {
+                throw new IllegalArgumentException("--minecraft=" + options.minecraftVersion
+                    + " conflicts with attached target " + universal.target.version);
+            }
+            options.minecraftVersion = universal.target.version;
+        }
         MappedSourceProvider.Resolution mapping = null;
         AttachedTargetSnapshot.Snapshot snapshot = null;
         List<File> compileClasspath = new ArrayList<File>();
@@ -99,6 +117,8 @@ final class SourceCommand {
 
         Path temporary = Files.createTempDirectory("mcrepl-prepare-");
         try {
+            File compilationSource = universal == null
+                ? options.source : universal.materialize(temporary.resolve("specialized-source"));
             if (mapping == null) {
                 CompileClasspath.validateTargetClasspath(
                     snapshot.targetClasspath, snapshot.userClasspath);
@@ -109,7 +129,7 @@ final class SourceCommand {
             MixinFrontend.addCompilerClasspath(compileClasspath);
             File output = temporary.resolve("classes").toFile();
             SubmissionCompiler.Result prepared = SubmissionCompiler.compile(
-                options.source,
+                compilationSource,
                 options.className,
                 compileClasspath,
                 output,
@@ -257,6 +277,7 @@ final class SourceCommand {
         String mode = "async";
         String className;
         String sourceNamespace = "runtime";
+        boolean sourceNamespaceExplicit;
         final List<File> classpath = new ArrayList<File>();
         File javac;
         Integer release;
@@ -283,6 +304,7 @@ final class SourceCommand {
                 } else if (argument.startsWith("--class=")) result.className = argument.substring(8);
                 else if (argument.startsWith("--source-namespace=")) {
                     result.sourceNamespace = argument.substring("--source-namespace=".length());
+                    result.sourceNamespaceExplicit = true;
                 } else if (argument.startsWith("--classpath=")) {
                     String value = argument.substring("--classpath=".length());
                     if (!value.isEmpty()) {
