@@ -38,6 +38,7 @@ final class ProfiledSectionCompiler extends SectionCompiler {
             success = true;
             return result;
         } finally {
+            ReusingPoseStack.finishSection();
             owner.recordCompile(System.nanoTime() - started, success);
         }
     }

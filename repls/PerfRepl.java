@@ -39,6 +39,7 @@ public final class PerfRepl {
             throw new IllegalArgumentException(
                 "PerfRepl requires --mode=client-main because activation rebuilds renderer state");
         }
+        ReusingPoseStack.verifyBehavior();
         return Mixins.install(context, new Runnable() {
             @Override
             public void run() {

@@ -138,8 +138,14 @@ so compilation profiling is an ordinary virtual call with no per-compile reflect
 callback, or side-state lookup. Installation's renderer rebuild immediately supplies a real
 visible-section workload. The first real optimization independently adapts Embeddium's reusable
 pose-stack strategy: each section compile receives a payload-owned stack that recycles its pose and
-matrix objects instead of allocating them once per rendered block. It checks on the Fabric, Forge,
-NeoForge, and Vanilla 1.21.3 clients:
+matrix objects instead of allocating them once per rendered block. Unsafe entries are discarded
+when an operation can change Pose's hidden trusted-normal state, while the section compiler's
+translate-only path remains allocation-free after the first entry at each stack depth. A controlled
+Vanilla 1.21.3/Java 21 resident test used the first rebuild as warmup and measured the next three:
+Vanilla compiled 1,324 sections in 3,942.142 ms (2.978 ms/section), while reuse compiled 1,306 in
+3,842.235 ms (2.942 ms/section), about 1.2% faster. Direct JVM allocation accounting measured
+152 bytes versus 0 bytes per steady-state pose push, avoiding about 267 MiB in the measured reuse
+rounds. The implementation checks on the Fabric, Forge, NeoForge, and Vanilla 1.21.3 clients:
 
 ```text
 java -jar mcrepl.jar check repls/PerfRepl.java
