@@ -30,6 +30,13 @@ final class BundleCommand {
         }
         String pid = TargetCandidates.resolveActivePid(arguments[0]);
         Map<String, Object> info = Json.decodeObject(Main.request(pid, "GET", "/target", null));
+        Object protocol = info.get("protocol");
+        if (!(protocol instanceof Number)
+            || ((Number) protocol).intValue() < Bootstrap.PROTOCOL) {
+            throw new IllegalArgumentException(
+                "target protocol " + protocol + " cannot accept this bundle; expected "
+                    + Bootstrap.PROTOCOL + " (attach the current mcrepl.jar first)");
+        }
         byte[] bundle = Files.readAllBytes(bundleFile.toPath());
         UniversalBundle.Selected selected = UniversalBundle.select(bundle, info);
         Map<String, Object> capable = CapabilityNegotiation.ensure(pid, selected.requirements, info);

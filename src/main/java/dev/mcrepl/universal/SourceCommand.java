@@ -24,7 +24,7 @@ final class SourceCommand {
     static void usage(boolean execute) {
         System.out.println("Usage: java -jar mcrepl.jar " + (execute ? "run" : "prepare")
             + " <pid|+> <" + (execute ? "source.java|bundle.mcrepl" : "source.java") + ">"
-            + (execute ? " [options]" : " --out=<classes.jar> [options]"));
+            + (execute ? " [options]" : " --out=<submission.zip> [options]"));
         System.out.println();
         System.out.println(execute
             ? "Compile/remap Java source, or select and execute a precompiled universal bundle."
@@ -36,7 +36,7 @@ final class SourceCommand {
             System.out.println("  --mode=async|client-main|server-main  Execution lane; default: async.");
             System.out.println("  --replace                             Atomically replace the same entry class.");
         } else {
-            System.out.println("  --out=<classes.jar>                   Required output archive path.");
+            System.out.println("  --out=<submission.zip>                Required output archive path.");
         }
         System.out.println("  --class=<binary-name>                 Entry class; inferred from source by default.");
         System.out.println("  --source-namespace=runtime|mojmap|yarn|mcp|feather");
@@ -55,6 +55,7 @@ final class SourceCommand {
         }
         System.out.println();
         System.out.println("Mapped source data is downloaded on demand and cached; it is not embedded in mcrepl.jar.");
+        System.out.println("Optional <name>/src Java sidecars and <name>/resources files are discovered automatically.");
         System.out.println("Compilation requires an in-process JDK compiler or --javac; the target may run on a JRE.");
     }
 
@@ -118,9 +119,10 @@ final class SourceCommand {
                 mapping);
             SourceCompiler.Result compiled = prepared.compiler;
             String entryClass = prepared.entryClass;
-            byte[] archive = SubmissionArchive.pack(prepared.classes);
+            byte[] archive = SubmissionArchive.pack(prepared.classes, prepared.resources);
             String hash = sha256(archive);
             report(options, compiled, targetJava, archive.length, hash,
+                prepared.resources.size(), prepared.sourceSha256,
                 compileClasspath, mapping, snapshot);
             if (execute) {
                 Map<String, Object> target = Json.decodeObject(
@@ -143,6 +145,8 @@ final class SourceCommand {
                 result.put("compiler", compiled.compilerIdentity);
                 result.put("release", Integer.valueOf(compiled.release));
                 result.put("classCount", Integer.valueOf(compiled.classes.size()));
+                result.put("resourceCount", Integer.valueOf(prepared.resources.size()));
+                result.put("sourceSha256", prepared.sourceSha256);
                 result.put("archiveBytes", Integer.valueOf(archive.length));
                 result.put("sha256", hash);
                 if (mapping != null) result.put("mappingProfile", mapping.report);
@@ -163,6 +167,8 @@ final class SourceCommand {
         int targetJava,
         int archiveBytes,
         String hash,
+        int resourceCount,
+        String sourceSha256,
         List<File> compileClasspath,
         MappedSourceProvider.Resolution mapping,
         AttachedTargetSnapshot.Snapshot snapshot) {
@@ -171,8 +177,10 @@ final class SourceCommand {
             + " compiler=\"" + compiled.compilerIdentity + "\""
             + " release=" + compiled.release
             + " classes=" + compiled.classes.size()
+            + " resources=" + resourceCount
             + " archiveBytes=" + archiveBytes
-            + " sha256=" + hash);
+            + " sha256=" + hash
+            + " sourceSha256=" + sourceSha256);
         if (snapshot != null) {
             System.err.println("[mcrepl] targetSnapshot=" + snapshot.abiKey
                 + " file=" + snapshot.file
@@ -308,7 +316,7 @@ final class SourceCommand {
                 throw new IllegalArgumentException("unsupported execution mode: " + result.mode);
             }
             if (!execute && result.output == null) {
-                throw new IllegalArgumentException("prepare requires --out=<classes.jar>");
+                throw new IllegalArgumentException("prepare requires --out=<submission.zip>");
             }
             if (result.offline && result.refresh) {
                 throw new IllegalArgumentException("--offline and --refresh cannot be used together");

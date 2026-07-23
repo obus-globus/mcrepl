@@ -1,7 +1,9 @@
 package dev.mcrepl.universal;
 
 import java.io.File;
+import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,6 +52,7 @@ public final class SourcePreparationFixture {
             verifyCentralMismatchRejected(first);
             verifyMismatchedClassRejected(compiled.classes.values().iterator().next());
             verifyClasspathConflicts(temporary, compiled.classes.values().iterator().next());
+            verifySourceGraphAndResources(temporary);
             verifyJson();
             if (SourceCompiler.parseJavacFeature("javac 1.8.0_422") != 8
                 || SourceCompiler.parseJavacFeature("javac 25.0.1") != 25) {
@@ -59,6 +62,66 @@ public final class SourcePreparationFixture {
                 + " bytes=" + first.length + " result=" + result);
         } finally {
             deleteTree(temporary);
+        }
+    }
+
+    private static void verifySourceGraphAndResources(Path temporary) throws Exception {
+        Path root = temporary.resolve("graph");
+        Path entry = root.resolve("GraphRepl.java");
+        Path helper = root.resolve("GraphRepl/src/fixture/Helper.java");
+        Path resource = root.resolve("GraphRepl/resources/demo/value.txt");
+        Files.createDirectories(helper.getParent());
+        Files.createDirectories(resource.getParent());
+        Files.write(entry, (
+            "package fixture;\n"
+                + "public final class GraphRepl {\n"
+                + "  public static Object run() throws Exception {\n"
+                + "    java.io.InputStream in = GraphRepl.class.getClassLoader()"
+                + ".getResourceAsStream(\"demo/value.txt\");\n"
+                + "    try { return Helper.message() + ':' + in.read(); } finally { in.close(); }\n"
+                + "  }\n"
+                + "}\n").getBytes(StandardCharsets.UTF_8));
+        Files.write(helper, (
+            "package fixture;\n"
+                + "final class Helper { static String message() { return \"sidecar\"; } }\n")
+            .getBytes(StandardCharsets.UTF_8));
+        Files.write(resource, new byte[] {'R'});
+
+        SourceGraph graph = SourceGraph.discover(entry.toFile());
+        if (graph.sources.size() != 2 || graph.resources.size() != 1) {
+            throw new AssertionError("source graph did not discover sidecars: "
+                + graph.sources.size() + '/' + graph.resources.size());
+        }
+        if (!graph.sha256.equals(SourceGraph.discover(entry.toFile()).sha256)) {
+            throw new AssertionError("source graph hash is not deterministic");
+        }
+        SubmissionCompiler.Result prepared = SubmissionCompiler.compile(
+            entry.toFile(), null, Collections.<File>emptyList(),
+            temporary.resolve("graph-classes").toFile(), 8, Integer.valueOf(8), null, null);
+        byte[] archive = SubmissionArchive.pack(prepared.classes, prepared.resources);
+        SubmissionArchive.Decoded decoded = SubmissionArchive.decode(archive, 8);
+        if (!Arrays.equals(new byte[] {'R'}, decoded.resources.get("demo/value.txt"))) {
+            throw new AssertionError("submission resource did not round trip");
+        }
+        HttpExecutionService.SubmissionClassLoader loader =
+            new HttpExecutionService.SubmissionClassLoader(
+                SourcePreparationFixture.class.getClassLoader(),
+                decoded.classes,
+                decoded.resources);
+        if (loader.getResource("demo/value.txt") == null
+            || !loader.getResources("demo/value.txt").hasMoreElements()) {
+            throw new AssertionError("submission resource URL lookup failed");
+        }
+        InputStream direct = loader.getResource("demo/value.txt").openStream();
+        try {
+            if (direct.read() != 'R') throw new AssertionError("submission resource URL contents differ");
+        } finally {
+            direct.close();
+        }
+        Class<?> graphEntry = loader.loadSubmitted("fixture.GraphRepl");
+        Object result = graphEntry.getMethod("run").invoke(null);
+        if (!"sidecar:82".equals(result)) {
+            throw new AssertionError("sidecar/resource execution result differs: " + result);
         }
     }
 

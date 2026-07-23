@@ -33,7 +33,7 @@ if ($bytes.Length -lt 12 -or
     $bytes[0] -ne [byte][char]'M' -or $bytes[1] -ne [byte][char]'C' -or
     $bytes[2] -ne [byte][char]'R' -or $bytes[3] -ne [byte][char]'E' -or
     $bytes[4] -ne [byte][char]'P' -or $bytes[5] -ne [byte][char]'L' -or
-    $bytes[6] -ne 2 -or $bytes[7] -ne 10) {
-    throw "universal bundle does not use the compressed v2 envelope: $outputPath"
+    $bytes[6] -ne 3 -or $bytes[7] -ne 10) {
+    throw "universal bundle does not use the compressed v3 envelope: $outputPath"
 }
 Write-Host "PASS: universal check/build bundle=$outputPath bytes=$($bytes.Length)"

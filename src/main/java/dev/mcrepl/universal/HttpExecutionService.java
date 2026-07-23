@@ -3,6 +3,7 @@ package dev.mcrepl.universal;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -10,11 +11,19 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.InetSocketAddress;
+import java.net.MalformedURLException;
 import java.net.URI;
+import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Callable;
@@ -420,7 +429,7 @@ final class HttpExecutionService {
         boolean readyForRun = false;
         try {
             SubmissionClassLoader loader = new SubmissionClassLoader(
-                control.gameClassLoader(), submission.classes);
+                control.gameClassLoader(), submission.classes, submission.resources);
             final Class<?> snippet = loader.loadSubmitted(className);
             Method selectedMethod;
             try {
@@ -469,6 +478,7 @@ final class HttpExecutionService {
             Map<String, Object> response = map("ok", Boolean.TRUE, "result", safeString(outcome.result));
             response.put("classMajor", Integer.valueOf(submission.maximumClassMajor));
             response.put("classCount", Integer.valueOf(submission.classes.size()));
+            response.put("resourceCount", Integer.valueOf(submission.resources.size()));
             response.put("executionMode", executionMode);
             response.put("threadName", outcome.threadName);
             response.put("threadId", Long.valueOf(outcome.threadId));
@@ -702,14 +712,20 @@ final class HttpExecutionService {
         return result.toString();
     }
 
-    private static final class SubmissionClassLoader extends ClassLoader {
+    static final class SubmissionClassLoader extends ClassLoader {
         private static final String MCREPL_API_PREFIX = "dev.mcrepl.api.";
         private final Map<String, byte[]> definitions;
+        private final Map<String, byte[]> resources;
         private final ClassLoader apiLoader;
 
-        SubmissionClassLoader(ClassLoader parent, Map<String, byte[]> definitions) {
+        SubmissionClassLoader(
+            ClassLoader parent,
+            Map<String, byte[]> definitions,
+            Map<String, byte[]> resources) {
             super(parent);
-            this.definitions = new LinkedHashMap<String, byte[]>(definitions);
+            this.definitions =
+                new java.util.concurrent.ConcurrentHashMap<String, byte[]>(definitions);
+            this.resources = copyBytes(resources);
             this.apiLoader = HttpExecutionService.class.getClassLoader();
         }
 
@@ -741,6 +757,96 @@ final class HttpExecutionService {
             Class<?> defined = defineClass(name, bytes, 0, bytes.length);
             definitions.remove(name);
             return defined;
+        }
+
+        @Override
+        public URL getResource(String name) {
+            URL own = findResource(name);
+            if (own != null) return own;
+            ClassLoader parent = getParent();
+            return parent == null ? ClassLoader.getSystemResource(name) : parent.getResource(name);
+        }
+
+        @Override
+        protected URL findResource(String name) {
+            byte[] bytes = resources.get(name);
+            if (bytes == null) return null;
+            try {
+                String token = Integer.toHexString(System.identityHashCode(this))
+                    + '/' + Integer.toHexString(name.hashCode());
+                return new URL(null, "mcrepl-resource:/" + token, new ResourceHandler(bytes));
+            } catch (MalformedURLException impossible) {
+                throw new AssertionError(impossible);
+            }
+        }
+
+        @Override
+        public Enumeration<URL> getResources(String name) throws IOException {
+            List<URL> result = new ArrayList<URL>();
+            URL own = findResource(name);
+            if (own != null) result.add(own);
+            ClassLoader parent = getParent();
+            Enumeration<URL> inherited = parent == null
+                ? ClassLoader.getSystemResources(name)
+                : parent.getResources(name);
+            while (inherited.hasMoreElements()) result.add(inherited.nextElement());
+            return Collections.enumeration(result);
+        }
+
+        @Override
+        protected Enumeration<URL> findResources(String name) {
+            URL own = findResource(name);
+            return own == null
+                ? Collections.enumeration(Collections.<URL>emptyList())
+                : Collections.enumeration(Collections.singletonList(own));
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            byte[] bytes = resources.get(name);
+            return bytes == null ? super.getResourceAsStream(name) : new ByteArrayInputStream(bytes);
+        }
+
+        private static Map<String, byte[]> copyBytes(Map<String, byte[]> input) {
+            Map<String, byte[]> result = new LinkedHashMap<String, byte[]>();
+            for (Map.Entry<String, byte[]> entry : input.entrySet()) {
+                result.put(entry.getKey(), entry.getValue().clone());
+            }
+            return result;
+        }
+    }
+
+    private static final class ResourceHandler extends URLStreamHandler {
+        private final byte[] bytes;
+
+        ResourceHandler(byte[] bytes) {
+            this.bytes = bytes;
+        }
+
+        @Override
+        protected URLConnection openConnection(URL url) {
+            return new URLConnection(url) {
+                @Override
+                public void connect() {
+                    connected = true;
+                }
+
+                @Override
+                public int getContentLength() {
+                    return bytes.length;
+                }
+
+                @Override
+                public long getContentLengthLong() {
+                    return bytes.length;
+                }
+
+                @Override
+                public InputStream getInputStream() {
+                    connect();
+                    return new ByteArrayInputStream(bytes);
+                }
+            };
         }
     }
 

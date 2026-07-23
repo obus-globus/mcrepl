@@ -29,7 +29,7 @@ public final class CliHelpFixture {
             "managed run context signature");
 
         String prepare = capture("prepare", "-h");
-        check(prepare.contains("--out=<classes.jar>"), "prepare output");
+        check(prepare.contains("--out=<submission.zip>"), "prepare output");
         check(prepare.contains("--offline"), "prepare offline option");
 
         String checkHelp = capture("check", "--help");

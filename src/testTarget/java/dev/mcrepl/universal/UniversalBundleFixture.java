@@ -1,8 +1,10 @@
 package dev.mcrepl.universal;
 
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
@@ -36,6 +38,7 @@ public final class UniversalBundleFixture {
             "bundle payload has XZ stream magic");
         check(!new String(first, StandardCharsets.ISO_8859_1).contains("class UniversalFixture"),
             "bundle does not contain source");
+        verifySharedLayers(first);
 
         UniversalBundle.Selected selectedOld = UniversalBundle.select(
             first, target("1.7.10", "forge", "client", "forge-srg:1.7.10", 8));
@@ -43,6 +46,8 @@ public final class UniversalBundleFixture {
         check(selectedOld.selector.contains("1.7.10/forge/client"), "old selector report");
         SubmissionArchive.Decoded decodedOld = SubmissionArchive.decode(selectedOld.submissionArchive, 8);
         check(decodedOld.classes.containsKey("fixture.Legacy"), "old class selected");
+        check(Arrays.equals("shared-resource".getBytes(StandardCharsets.UTF_8),
+            decodedOld.resources.get("fixture/shared.txt")), "old resource selected");
 
         UniversalBundle.Selected selectedModern = UniversalBundle.select(
             first, target("1.21.4", "fabric", "dedicated-server", "intermediary", 21));
@@ -50,6 +55,8 @@ public final class UniversalBundleFixture {
         SubmissionArchive.Decoded decodedModern = SubmissionArchive.decode(
             selectedModern.submissionArchive, 21);
         check(decodedModern.classes.containsKey("fixture.Modern"), "modern class selected");
+        check(Arrays.equals("shared-resource".getBytes(StandardCharsets.UTF_8),
+            decodedModern.resources.get("fixture/shared.txt")), "modern resource selected");
         check(selectedModern.requirements.instrumentation && selectedModern.requirements.mixinApi == 1,
             "Mixin variant preserves exact execution requirements");
 
@@ -127,6 +134,24 @@ public final class UniversalBundleFixture {
         System.out.println("Universal bundle fixture passed: bytes=" + first.length);
     }
 
+    @SuppressWarnings("unchecked")
+    private static void verifySharedLayers(byte[] bundle) throws Exception {
+        Method expand = UniversalBundle.class.getDeclaredMethod("expand", byte[].class);
+        expand.setAccessible(true);
+        Method unzip = UniversalBundle.class.getDeclaredMethod("unzip", byte[].class);
+        unzip.setAccessible(true);
+        byte[] expanded = (byte[]) expand.invoke(null, new Object[] {bundle});
+        Map<String, byte[]> entries = (Map<String, byte[]>) unzip.invoke(null, new Object[] {expanded});
+        Map<String, Object> manifest = Json.decodeObject(new String(
+            entries.get(UniversalBundle.MANIFEST), StandardCharsets.UTF_8));
+        List<Object> layers = (List<Object>) manifest.get("layers");
+        check(layers.size() == 3,
+            "two target-specific class layers plus one shared resource layer");
+        int objects = 0;
+        for (String path : entries.keySet()) if (path.startsWith("objects/")) objects++;
+        check(objects == 3, "shared resource is stored as one content object");
+    }
+
     private static UniversalBundle.Variant variant(
         String version,
         String loader,
@@ -138,10 +163,12 @@ public final class UniversalBundleFixture {
         boolean mixin) {
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
         classes.put(className, makeClass(className, javaFeature, result));
+        Map<String, byte[]> resources = new LinkedHashMap<String, byte[]>();
+        resources.put("fixture/shared.txt", "shared-resource".getBytes(StandardCharsets.UTF_8));
         Map<String, Object> provenance = new LinkedHashMap<String, Object>();
         provenance.put("mappingPipeline", "fixture");
         return new UniversalBundle.Variant(
-            version, loader, side, namespace, javaFeature, className, classes,
+            version, loader, side, namespace, javaFeature, className, classes, resources,
             mixin ? new ExecutionRequirements(true, 1) : ExecutionRequirements.NONE, provenance);
     }
 

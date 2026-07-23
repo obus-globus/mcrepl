@@ -17,11 +17,14 @@ import org.objectweb.asm.ClassReader;
 
 /** Deterministic, bounded multi-class submission archives. */
 final class SubmissionArchive {
-    static final String CONTENT_TYPE = "application/vnd.mcrepl.classes+jar";
-    static final int MAX_ARCHIVE_BYTES = 4 * 1024 * 1024;
-    static final int MAX_EXPANDED_BYTES = 8 * 1024 * 1024;
-    static final int MAX_CLASS_BYTES = 2 * 1024 * 1024;
-    static final int MAX_CLASSES = 256;
+    static final String CONTENT_TYPE = "application/vnd.mcrepl.submission+zip";
+    static final int MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+    static final int MAX_EXPANDED_BYTES = 64 * 1024 * 1024;
+    static final int MAX_CLASS_BYTES = 4 * 1024 * 1024;
+    static final int MAX_RESOURCE_BYTES = 16 * 1024 * 1024;
+    static final int MAX_CLASSES = 8192;
+    static final int MAX_RESOURCES = 8192;
+    static final int MAX_ENTRIES = MAX_CLASSES + MAX_RESOURCES;
 
     private static final int LOCAL_HEADER = 0x04034b50;
     private static final int CENTRAL_HEADER = 0x02014b50;
@@ -31,35 +34,68 @@ final class SubmissionArchive {
     private SubmissionArchive() {}
 
     static byte[] pack(Map<String, byte[]> classes) throws IOException {
+        return pack(classes, Collections.<String, byte[]>emptyMap());
+    }
+
+    static byte[] pack(Map<String, byte[]> classes, Map<String, byte[]> resources) throws IOException {
+        if (classes == null || resources == null) {
+            throw new IllegalArgumentException("submission classes/resources are absent");
+        }
         if (classes.isEmpty()) throw new IllegalArgumentException("submission has no classes");
         if (classes.size() > MAX_CLASSES) {
             throw new IllegalArgumentException("submission has more than " + MAX_CLASSES + " classes");
         }
-        List<Map.Entry<String, byte[]>> entries = new ArrayList<Map.Entry<String, byte[]>>(classes.entrySet());
-        Collections.sort(entries, new Comparator<Map.Entry<String, byte[]>>() {
+        if (resources.size() > MAX_RESOURCES) {
+            throw new IllegalArgumentException("submission has more than " + MAX_RESOURCES + " resources");
+        }
+        List<PackEntry> entries = new ArrayList<PackEntry>(classes.size() + resources.size());
+        java.util.Set<String> classNames = new java.util.HashSet<String>();
+        for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
+            String internalName = binaryToInternal(entry.getKey());
+            validateClass(internalName, entry.getValue(), Integer.MAX_VALUE);
+            if (!classNames.add(internalName.toLowerCase(java.util.Locale.ROOT))) {
+                throw new IllegalArgumentException(
+                    "case-insensitive submission class collision: " + entry.getKey());
+            }
+            entries.add(new PackEntry("classes/" + internalName + ".class", entry.getValue()));
+        }
+        java.util.Set<String> resourceNames = new java.util.HashSet<String>();
+        for (Map.Entry<String, byte[]> entry : resources.entrySet()) {
+            validateResource(entry.getKey(), entry.getValue());
+            if (!resourceNames.add(entry.getKey().toLowerCase(java.util.Locale.ROOT))) {
+                throw new IllegalArgumentException(
+                    "case-insensitive submission resource collision: " + entry.getKey());
+            }
+            entries.add(new PackEntry("resources/" + entry.getKey(), entry.getValue()));
+        }
+        Collections.sort(entries, new Comparator<PackEntry>() {
             @Override
-            public int compare(Map.Entry<String, byte[]> left, Map.Entry<String, byte[]> right) {
-                return left.getKey().compareTo(right.getKey());
+            public int compare(PackEntry left, PackEntry right) {
+                return left.name.compareTo(right.name);
             }
         });
 
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8);
         try {
-            for (Map.Entry<String, byte[]> entry : entries) {
-                String internalName = binaryToInternal(entry.getKey());
-                byte[] classBytes = entry.getValue();
-                validateClass(internalName, classBytes, Integer.MAX_VALUE);
+            long expanded = 0L;
+            for (PackEntry entry : entries) {
+                byte[] content = entry.bytes;
+                expanded += content.length;
+                if (expanded > MAX_EXPANDED_BYTES) {
+                    throw new IllegalArgumentException(
+                        "expanded submission exceeds " + MAX_EXPANDED_BYTES + " bytes");
+                }
                 CRC32 crc = new CRC32();
-                crc.update(classBytes);
-                ZipEntry zipEntry = new ZipEntry(internalName + ".class");
+                crc.update(content);
+                ZipEntry zipEntry = new ZipEntry(entry.name);
                 zipEntry.setMethod(ZipEntry.STORED);
-                zipEntry.setSize(classBytes.length);
-                zipEntry.setCompressedSize(classBytes.length);
+                zipEntry.setSize(content.length);
+                zipEntry.setCompressedSize(content.length);
                 zipEntry.setCrc(crc.getValue());
                 zipEntry.setTime(315532800000L); // 1980-01-01, the stable DOS ZIP epoch.
                 zip.putNextEntry(zipEntry);
-                zip.write(classBytes);
+                zip.write(content);
                 zip.closeEntry();
             }
         } finally {
@@ -92,8 +128,8 @@ final class SubmissionArchive {
         if (u16(archive, endOffset + 20) != 0 || diskEntries != totalEntries) {
             throw new IllegalArgumentException("ZIP comments and split central directories are unsupported");
         }
-        if (totalEntries == 0 || totalEntries > MAX_CLASSES) {
-            throw new IllegalArgumentException("submission class count is outside 1.." + MAX_CLASSES);
+        if (totalEntries == 0 || totalEntries > MAX_ENTRIES) {
+            throw new IllegalArgumentException("submission entry count is outside 1.." + MAX_ENTRIES);
         }
         int centralOffset = checkedInt(centralOffsetLong, "central directory offset");
         int centralSize = checkedInt(centralSizeLong, "central directory size");
@@ -104,15 +140,36 @@ final class SubmissionArchive {
         List<LocalEntry> localEntries = readLocalEntries(archive, centralOffset, totalEntries, maximumJavaFeature);
         validateCentralDirectory(archive, centralOffset, centralSize, localEntries);
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
+        Map<String, byte[]> resources = new LinkedHashMap<String, byte[]>();
+        java.util.Set<String> foldedClasses = new java.util.HashSet<String>();
+        java.util.Set<String> foldedResources = new java.util.HashSet<String>();
         int maximumMajor = 0;
         for (LocalEntry entry : localEntries) {
-            String binaryName = entry.internalName.replace('/', '.');
-            if (classes.put(binaryName, entry.bytes) != null) {
-                throw new IllegalArgumentException("duplicate class " + binaryName);
+            if (entry.internalName != null) {
+                String binaryName = entry.internalName.replace('/', '.');
+                if (!foldedClasses.add(binaryName.toLowerCase(java.util.Locale.ROOT))) {
+                    throw new IllegalArgumentException(
+                        "case-insensitive duplicate class " + binaryName);
+                }
+                if (classes.put(binaryName, entry.bytes) != null) {
+                    throw new IllegalArgumentException("duplicate class " + binaryName);
+                }
+                maximumMajor = Math.max(maximumMajor, classMajor(entry.bytes));
+            } else {
+                if (!foldedResources.add(entry.resourceName.toLowerCase(java.util.Locale.ROOT))) {
+                    throw new IllegalArgumentException(
+                        "case-insensitive duplicate resource " + entry.resourceName);
+                }
+                if (resources.put(entry.resourceName, entry.bytes) != null) {
+                    throw new IllegalArgumentException("duplicate resource " + entry.resourceName);
+                }
             }
-            maximumMajor = Math.max(maximumMajor, classMajor(entry.bytes));
         }
-        return new Decoded(classes, maximumMajor);
+        if (classes.isEmpty()) throw new IllegalArgumentException("submission has no classes");
+        if (classes.size() > MAX_CLASSES || resources.size() > MAX_RESOURCES) {
+            throw new IllegalArgumentException("submission entry type count exceeds its limit");
+        }
+        return new Decoded(classes, resources, maximumMajor);
     }
 
     static Decoded single(String binaryName, byte[] classBytes, int maximumJavaFeature) {
@@ -120,7 +177,18 @@ final class SubmissionArchive {
         validateClass(internalName, classBytes, maximumJavaFeature);
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
         classes.put(binaryName, classBytes.clone());
-        return new Decoded(classes, classMajor(classBytes));
+        return new Decoded(classes, Collections.<String, byte[]>emptyMap(), classMajor(classBytes));
+    }
+
+    static void validateClassEntry(
+        String binaryName,
+        byte[] classBytes,
+        int maximumJavaFeature) {
+        validateClass(binaryToInternal(binaryName), classBytes, maximumJavaFeature);
+    }
+
+    static void validateResourceEntry(String name, byte[] bytes) {
+        validateResource(name, bytes);
     }
 
     private static List<LocalEntry> readLocalEntries(
@@ -130,7 +198,7 @@ final class SubmissionArchive {
         int maximumJavaFeature) {
         List<LocalEntry> entries = new ArrayList<LocalEntry>();
         int offset = 0;
-        int expanded = 0;
+        long expanded = 0L;
         while (offset < centralOffset) {
             int headerOffset = offset;
             require(archive, offset, 30, "local ZIP header");
@@ -149,28 +217,39 @@ final class SubmissionArchive {
             }
             int compressed = checkedInt(compressedLong, "compressed entry size");
             int entryExpanded = checkedInt(expandedLong, "expanded entry size");
-            if (compressed != entryExpanded || entryExpanded > MAX_CLASS_BYTES) {
-                throw new IllegalArgumentException("invalid or oversized stored class entry");
+            if (compressed != entryExpanded) {
+                throw new IllegalArgumentException("invalid stored submission entry");
             }
             require(archive, offset + 30, nameLength + extraLength + compressed, "ZIP entry");
             String name = asciiName(archive, offset + 30, nameLength);
             if (extraLength != 0) throw new IllegalArgumentException("ZIP extra fields are unsupported: " + name);
-            byte[] classBytes = Arrays.copyOfRange(
+            byte[] entryBytes = Arrays.copyOfRange(
                 archive,
                 offset + 30 + nameLength,
                 offset + 30 + nameLength + compressed);
             CRC32 actualCrc = new CRC32();
-            actualCrc.update(classBytes);
+            actualCrc.update(entryBytes);
             if (actualCrc.getValue() != crc) throw new IllegalArgumentException("CRC mismatch for " + name);
-            String internalName = classEntryName(name);
-            validateClass(internalName, classBytes, maximumJavaFeature);
+            String internalName = null;
+            String resourceName = null;
+            if (name.startsWith("classes/")) {
+                internalName = classEntryName(name.substring("classes/".length()));
+                validateClass(internalName, entryBytes, maximumJavaFeature);
+            } else if (name.startsWith("resources/")) {
+                resourceName = name.substring("resources/".length());
+                validateResource(resourceName, entryBytes);
+            } else {
+                throw new IllegalArgumentException(
+                    "submission entries must be under classes/ or resources/: " + name);
+            }
             expanded += entryExpanded;
             if (expanded > MAX_EXPANDED_BYTES) {
                 throw new IllegalArgumentException("expanded submission exceeds " + MAX_EXPANDED_BYTES + " bytes");
             }
             entries.add(new LocalEntry(
-                headerOffset, flags, method, crc, compressed, entryExpanded, name, internalName, classBytes));
-            if (entries.size() > MAX_CLASSES) throw new IllegalArgumentException("too many submission classes");
+                headerOffset, flags, method, crc, compressed, entryExpanded,
+                name, internalName, resourceName, entryBytes));
+            if (entries.size() > MAX_ENTRIES) throw new IllegalArgumentException("too many submission entries");
             offset += 30 + nameLength + extraLength + compressed;
         }
         if (offset != centralOffset || entries.size() != expectedEntries) {
@@ -276,6 +355,21 @@ final class SubmissionArchive {
         return internalName;
     }
 
+    private static void validateResource(String name, byte[] bytes) {
+        SourceGraph.validateLogicalPath(name, "submission resource");
+        if (bytes == null || bytes.length > MAX_RESOURCE_BYTES) {
+            throw new IllegalArgumentException(
+                "resource " + name + " exceeds " + MAX_RESOURCE_BYTES + " bytes");
+        }
+        for (int index = 0; index < name.length(); index++) {
+            char value = name.charAt(index);
+            if (value < 0x20 || value > 0x7e) {
+                throw new IllegalArgumentException(
+                    "submission resource names must be printable ASCII: " + name);
+            }
+        }
+    }
+
     private static String binaryToInternal(String binaryName) {
         if (binaryName == null || binaryName.isEmpty() || binaryName.indexOf('/') >= 0) {
             throw new IllegalArgumentException("invalid binary class name: " + binaryName);
@@ -335,11 +429,24 @@ final class SubmissionArchive {
 
     static final class Decoded {
         final Map<String, byte[]> classes;
+        final Map<String, byte[]> resources;
         final int maximumClassMajor;
 
-        Decoded(Map<String, byte[]> classes, int maximumClassMajor) {
+        Decoded(
+            Map<String, byte[]> classes,
+            Map<String, byte[]> resources,
+            int maximumClassMajor) {
             this.classes = Collections.unmodifiableMap(new LinkedHashMap<String, byte[]>(classes));
+            this.resources = immutableBytes(resources);
             this.maximumClassMajor = maximumClassMajor;
+        }
+
+        private static Map<String, byte[]> immutableBytes(Map<String, byte[]> input) {
+            Map<String, byte[]> result = new LinkedHashMap<String, byte[]>();
+            for (Map.Entry<String, byte[]> entry : input.entrySet()) {
+                result.put(entry.getKey(), entry.getValue().clone());
+            }
+            return Collections.unmodifiableMap(result);
         }
     }
 
@@ -352,6 +459,7 @@ final class SubmissionArchive {
         final int expandedSize;
         final String name;
         final String internalName;
+        final String resourceName;
         final byte[] bytes;
 
         LocalEntry(
@@ -363,6 +471,7 @@ final class SubmissionArchive {
             int expandedSize,
             String name,
             String internalName,
+            String resourceName,
             byte[] bytes) {
             this.headerOffset = headerOffset;
             this.flags = flags;
@@ -372,6 +481,17 @@ final class SubmissionArchive {
             this.expandedSize = expandedSize;
             this.name = name;
             this.internalName = internalName;
+            this.resourceName = resourceName;
+            this.bytes = bytes;
+        }
+    }
+
+    private static final class PackEntry {
+        final String name;
+        final byte[] bytes;
+
+        PackEntry(String name, byte[] bytes) {
+            this.name = name;
             this.bytes = bytes;
         }
     }

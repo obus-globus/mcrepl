@@ -26,9 +26,19 @@ final class SubmissionCompiler {
         Integer requestedRelease,
         File javac,
         MappedSourceProvider.Resolution mapping) throws Exception {
+        SourceGraph graph = SourceGraph.discover(source);
+        SourceGraph.Materialized materialized =
+            graph.materialize(outputDirectory.toPath().resolve(".mcrepl-sources"));
         SourceCompiler.Result compiled = SourceCompiler.compile(
-            source, classpath, outputDirectory, targetJavaFeature, requestedRelease, javac);
-        String entryClass = requestedEntryClass == null ? inferEntryClass(source) : requestedEntryClass;
+            materialized.sourceFiles,
+            classpath,
+            outputDirectory,
+            targetJavaFeature,
+            requestedRelease,
+            javac);
+        String entryClass = requestedEntryClass == null
+            ? inferEntryClass(materialized.entryFile)
+            : requestedEntryClass;
         if (!compiled.classes.containsKey(entryClass)) {
             throw new IllegalArgumentException(
                 "entry class " + entryClass + " was not produced; classes=" + compiled.classes.keySet());
@@ -49,7 +59,8 @@ final class SubmissionCompiler {
             throw new IllegalArgumentException(
                 "mapped entry class " + entryClass + " was not produced; classes=" + classes.keySet());
         }
-        return new Result(classes, entryClass, compiled, requirements);
+        return new Result(
+            classes, graph.resources, entryClass, compiled, requirements, graph.sha256);
     }
 
     static String inferEntryClass(File source) throws IOException {
@@ -86,19 +97,25 @@ final class SubmissionCompiler {
 
     static final class Result {
         final Map<String, byte[]> classes;
+        final Map<String, byte[]> resources;
         final String entryClass;
         final SourceCompiler.Result compiler;
         final ExecutionRequirements requirements;
+        final String sourceSha256;
 
         Result(
             Map<String, byte[]> classes,
+            Map<String, byte[]> resources,
             String entryClass,
             SourceCompiler.Result compiler,
-            ExecutionRequirements requirements) {
+            ExecutionRequirements requirements,
+            String sourceSha256) {
             this.classes = classes;
+            this.resources = resources;
             this.entryClass = entryClass;
             this.compiler = compiler;
             this.requirements = requirements;
+            this.sourceSha256 = sourceSha256;
         }
     }
 }

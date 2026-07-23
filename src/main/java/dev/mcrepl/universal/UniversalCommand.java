@@ -45,14 +45,25 @@ final class UniversalCommand {
         System.out.println("  --verbose              Print compiler, class, and mapping details per target.");
         System.out.println();
         System.out.println("The source's closed @ReplTarget selects from mcREPL's built-in stable-release catalog.");
+        System.out.println("Optional <name>/src Java sidecars and <name>/resources files join the same source graph.");
         System.out.println("@SourceMapping selects source names per target. runtime is attached-only and is rejected here.");
         System.out.println("This authoring command requires a JDK; running the resulting bundle does not.");
     }
 
     static void run(String[] arguments, boolean build) throws Exception {
         Options options = Options.parse(arguments, build);
-        byte[] originalSource = Files.readAllBytes(options.source.toPath());
-        UniversalSource universal = UniversalSource.parse(options.source);
+        SourceGraph sourceGraph = SourceGraph.discover(options.source);
+        UniversalSource universal = null;
+        Map<String, UniversalSource> parsedSources = new LinkedHashMap<String, UniversalSource>();
+        for (SourceGraph.SourceUnit source : sourceGraph.sources) {
+            String text = new String(source.bytes, StandardCharsets.UTF_8);
+            UniversalSource parsed = source.entry
+                ? UniversalSource.parse(source.path, text)
+                : UniversalSource.parseSidecar(source.path, text);
+            parsedSources.put(source.path, parsed);
+            if (source.entry) universal = parsed;
+        }
+        if (universal == null) throw new IllegalArgumentException("source graph has no entry source");
         ReleaseCatalog catalog = ReleaseCatalog.load();
         List<ReleaseCatalog.Target> targets = catalog.matching(universal.descriptor());
         if (options.minecraftVersion != null) {
@@ -72,6 +83,7 @@ final class UniversalCommand {
         List<UniversalBundle.Variant> variants = new ArrayList<UniversalBundle.Variant>();
         int classCount = 0;
         long classBytes = 0L;
+        long resourceBytes = 0L;
         try {
             for (int index = 0; index < targets.size(); index++) {
                 ReleaseCatalog.Target target = targets.get(index);
@@ -95,8 +107,31 @@ final class UniversalCommand {
                         Locale.ROOT, "target-%05d", Integer.valueOf(index)));
                     Path sourceDirectory = targetDirectory.resolve("source");
                     Files.createDirectories(sourceDirectory);
-                    File specializedFile = sourceDirectory.resolve(options.source.getName()).toFile();
-                    Files.write(specializedFile.toPath(), specialized.source.getBytes(StandardCharsets.UTF_8));
+                    String base = options.source.getName().substring(
+                        0, options.source.getName().length() - ".java".length());
+                    File specializedFile = null;
+                    for (SourceGraph.SourceUnit source : sourceGraph.sources) {
+                        UniversalSource.Specialized unit =
+                            parsedSources.get(source.path).specialize(target.sourceTarget());
+                        Path output;
+                        if (source.entry) {
+                            output = sourceDirectory.resolve(options.source.getName());
+                            specializedFile = output.toFile();
+                        } else {
+                            output = sourceDirectory.resolve(base).resolve(source.path);
+                        }
+                        Files.createDirectories(output.getParent());
+                        Files.write(output, unit.source.getBytes(StandardCharsets.UTF_8));
+                    }
+                    for (Map.Entry<String, byte[]> resource : sourceGraph.resources.entrySet()) {
+                        Path output = sourceDirectory.resolve(base).resolve("resources")
+                            .resolve(resource.getKey().replace('/', File.separatorChar));
+                        Files.createDirectories(output.getParent());
+                        Files.write(output, resource.getValue());
+                    }
+                    if (specializedFile == null) {
+                        throw new IllegalArgumentException("specialization produced no entry source");
+                    }
                     SubmissionCompiler.Result prepared = SubmissionCompiler.compile(
                         specializedFile,
                         options.className,
@@ -106,9 +141,10 @@ final class UniversalCommand {
                         Integer.valueOf(target.javaFeature),
                         options.javac,
                         mapping);
-                    SubmissionArchive.pack(prepared.classes);
+                    SubmissionArchive.pack(prepared.classes, prepared.resources);
                     classCount += prepared.classes.size();
                     for (byte[] bytes : prepared.classes.values()) classBytes += bytes.length;
+                    for (byte[] bytes : prepared.resources.values()) resourceBytes += bytes.length;
                     if (build) {
                         Map<String, Object> provenance = target.provenance(
                             specialized.sourceMapping, mapping.report);
@@ -122,6 +158,7 @@ final class UniversalCommand {
                             prepared.compiler.release,
                             prepared.entryClass,
                             prepared.classes,
+                            prepared.resources,
                             prepared.requirements,
                             provenance));
                     }
@@ -140,14 +177,16 @@ final class UniversalCommand {
             result.put("ok", Boolean.TRUE);
             result.put("command", build ? "build" : "check");
             result.put("source", options.source.getCanonicalPath());
-            result.put("sourceSha256", sha256(originalSource));
+            result.put("sourceSha256", sourceGraph.sha256);
             result.put("catalogIdentity", catalog.identity);
             result.put("targetCount", Integer.valueOf(targets.size()));
             result.put("compiledClassCount", Integer.valueOf(classCount));
             result.put("compiledClassBytes", Long.valueOf(classBytes));
+            result.put("resourceCount", Integer.valueOf(sourceGraph.resources.size()));
+            result.put("compiledResourceBytes", Long.valueOf(resourceBytes));
             if (build) {
                 byte[] bundle = UniversalBundle.pack(
-                    sha256(originalSource), catalog.identity, variants);
+                    sourceGraph.sha256, catalog.identity, variants);
                 writeAtomically(options.output.toPath(), bundle);
                 result.put("output", options.output.getCanonicalPath());
                 result.put("bundleBytes", Integer.valueOf(bundle.length));

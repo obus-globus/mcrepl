@@ -57,10 +57,26 @@ final class SourceCompiler {
         int targetJavaFeature,
         Integer requestedRelease,
         File externalJavac) throws IOException {
-        validateInputs(source, classpath, outputDirectory, targetJavaFeature, requestedRelease);
+        return compile(
+            Collections.singletonList(source),
+            classpath,
+            outputDirectory,
+            targetJavaFeature,
+            requestedRelease,
+            externalJavac);
+    }
+
+    static Result compile(
+        List<File> sources,
+        List<File> classpath,
+        File outputDirectory,
+        int targetJavaFeature,
+        Integer requestedRelease,
+        File externalJavac) throws IOException {
+        validateInputs(sources, classpath, outputDirectory, targetJavaFeature, requestedRelease);
         if (externalJavac != null) {
             return compileExternal(
-                source, classpath, outputDirectory, targetJavaFeature, requestedRelease, externalJavac);
+                sources, classpath, outputDirectory, targetJavaFeature, requestedRelease, externalJavac);
         }
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
@@ -76,7 +92,8 @@ final class SourceCompiler {
         try {
             manager.setLocation(StandardLocation.CLASS_OUTPUT, Collections.singletonList(outputDirectory));
             if (!classpath.isEmpty()) manager.setLocation(StandardLocation.CLASS_PATH, classpath);
-            Iterable<? extends JavaFileObject> units = manager.getJavaFileObjects(source);
+            Iterable<? extends JavaFileObject> units =
+                manager.getJavaFileObjectsFromFiles(sources);
             Boolean success = compiler.getTask(null, manager, diagnostics, options, null, units).call();
             if (!Boolean.TRUE.equals(success)) {
                 throw new IOException("compilation failed:\n" + formatDiagnostics(diagnostics));
@@ -92,7 +109,7 @@ final class SourceCompiler {
     }
 
     private static Result compileExternal(
-        File source,
+        List<File> sources,
         List<File> classpath,
         File outputDirectory,
         int targetJavaFeature,
@@ -107,7 +124,7 @@ final class SourceCompiler {
         command.addAll(options);
         command.add("-d");
         command.add(outputDirectory.getAbsolutePath());
-        command.add(source.getAbsolutePath());
+        for (File source : sources) command.add(source.getAbsolutePath());
 
         File log = new File(outputDirectory, ".mcrepl-javac.log");
         ProcessBuilder builder = new ProcessBuilder(command);
@@ -224,13 +241,16 @@ final class SourceCompiler {
     }
 
     private static void validateInputs(
-        File source,
+        List<File> sources,
         List<File> classpath,
         File outputDirectory,
         int targetJavaFeature,
         Integer requestedRelease) throws IOException {
-        if (!source.isFile() || !source.getName().endsWith(".java")) {
-            throw new IllegalArgumentException("source is not a .java file: " + source);
+        if (sources.isEmpty()) throw new IllegalArgumentException("no Java sources were provided");
+        for (File source : sources) {
+            if (!source.isFile() || !source.getName().endsWith(".java")) {
+                throw new IllegalArgumentException("source is not a .java file: " + source);
+            }
         }
         if (targetJavaFeature < 8) throw new IllegalArgumentException("target Java feature is invalid");
         if (requestedRelease != null && requestedRelease.intValue() < 8) {

@@ -51,7 +51,7 @@ classes:
 
 ```text
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=runtime --mode=server-main
-java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out=example-classes.jar
+java -jar mcrepl.jar prepare <pid> Example.java --source-namespace=runtime --out=example-submission.zip
 java -jar mcrepl.jar run <pid> Example.java --source-namespace=mojmap --minecraft=1.20.1 --mode=server-main
 java -jar mcrepl.jar run <vanilla-1.12.2-pid> Example.java --source-namespace=mcp --minecraft=1.12.2 --mode=server-main
 java -jar mcrepl.jar run <vanilla-1.10.1-pid> Example.java --source-namespace=feather --minecraft=1.10.1 --mode=server-main
@@ -68,6 +68,23 @@ java -jar mcrepl.jar mappings status --minecraft=1.12.2 --loader=vanilla
 java -jar mcrepl.jar help run
 java -jar mcrepl.jar exec-server --help
 ```
+
+An entry file is still the whole project for a small REPL. For a larger one, the same command
+automatically discovers Java sidecars below `<entry-name>/src/` and opaque resources below
+`<entry-name>/resources/`:
+
+```text
+FastRenderer.java
+FastRenderer/src/dev/example/ChunkRenderer.java
+FastRenderer/resources/assets/fast_renderer/shaders/chunk.glsl
+```
+
+There is no descriptor or alternate project mode. The entry file alone owns `@ReplTarget` and
+`@SourceMapping`; `@Ver` may specialize declarations in every Java file. Source/resource paths and
+bytes form the deterministic source hash. Symlinks, unsafe/case-colliding paths, and unbounded
+payloads are rejected. Resources are available through the retained submission class loader
+(`getResource`, `getResources`, and `getResourceAsStream`); carrying one does not itself register it
+with Minecraft's resource manager.
 
 `candidates` is the CLI form of the graphical injector's filtered process view: it lists JVMs
 classified as likely Minecraft plus processes where mcREPL is already active. `candidates --all`
@@ -181,8 +198,9 @@ Universal source uses `@ReplTarget`, optional repeatable `@SourceMapping`, and m
 annotations from `dev.mcrepl.api`. `check` source-specializes, compiles, and dry-remaps every selected
 stable catalog target without launching Minecraft; `--minecraft=<exact-version>` narrows `check` to
 that version across all available loaders for a fast boundary loop. `build` performs the same proof
-and writes a deterministic, source-free, whole-stream XZ/LZMA2 `.mcrepl` bundle; its default output
-is beside the `.java` file. The
+and writes a deterministic, source-free, whole-stream XZ/LZMA2 `.mcrepl` bundle; identical class and
+resource bytes are content-addressed once across all target variants. Its default output is beside
+the `.java` file. The
 built-in catalog currently contains 214 version/loader combinations and treats client and dedicated
 server separately, for 428 possible compile targets. The canonical `.java` remains the maintained
 artifact. See [`UNIVERSAL_REPL_SPEC.md`](specs/UNIVERSAL_REPL_SPEC.md) for the source and bundle contract.

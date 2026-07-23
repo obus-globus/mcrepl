@@ -23,7 +23,6 @@ import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import java.io.File;
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -94,6 +93,14 @@ final class UniversalSource {
     }
 
     static UniversalSource parse(String fileName, String source) throws IOException {
+        return parse(fileName, source, true);
+    }
+
+    static UniversalSource parseSidecar(String fileName, String source) throws IOException {
+        return parse(fileName, source, false);
+    }
+
+    private static UniversalSource parse(String fileName, String source, boolean entry) throws IOException {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
             throw new IllegalStateException("universal source parsing requires a JDK compiler");
@@ -155,41 +162,50 @@ final class UniversalSource {
             targetClass = type;
             targetAnnotation = candidate;
         }
-        if (targetClass == null) {
+        if (entry && targetClass == null) {
             throw new IllegalArgumentException(fileName
                 + ": no @ReplTarget top-level type; import dev.mcrepl.api.ReplTarget explicitly");
         }
-
-        Map<String, ExpressionTree> targetValues = arguments(targetAnnotation, "versions");
-        requireOnly(targetValues, "@ReplTarget", "versions", "loaders", "sides", "defaultMapping");
-        String declaredVersions = requiredString(targetValues, "versions", "@ReplTarget versions");
-        VersionRange targetRange = VersionRange.parse(declaredVersions, true, "@ReplTarget versions");
-        Selector targetSelector = new Selector(
-            targetRange,
-            strings(targetValues.get("loaders"), Collections.singleton("*"),
-                LOADER_SELECTORS, "@ReplTarget loaders"),
-            strings(targetValues.get("sides"), new LinkedHashSet<String>(Arrays.asList("client", "server")),
-                SIDE_SELECTORS, "@ReplTarget sides"));
-        String defaultMapping = optionalString(targetValues, "defaultMapping", "");
-        defaultMapping = normalizeMapping(defaultMapping, "@ReplTarget defaultMapping");
-
-        List<MappingRule> mappings = new ArrayList<MappingRule>();
-        for (AnnotationTree candidate : targetClass.getModifiers().getAnnotations()) {
-            if (!recognized(candidate, "SourceMapping", annotationImports)) continue;
-            Map<String, ExpressionTree> values = arguments(candidate, "value");
-            requireOnly(values, "@SourceMapping", "value", "versions", "loaders", "sides");
-            String mapping = normalizeMapping(requiredString(values, "value", "@SourceMapping value"),
-                "@SourceMapping value");
-            VersionRange range = VersionRange.parse(
-                optionalString(values, "versions", "[,]"), false, "@SourceMapping versions");
-            mappings.add(new MappingRule(new Selector(
-                range,
-                strings(values.get("loaders"), Collections.singleton("*"),
-                    LOADER_SELECTORS, "@SourceMapping loaders"),
-                strings(values.get("sides"), new LinkedHashSet<String>(Arrays.asList("client", "server")),
-                    SIDE_SELECTORS, "@SourceMapping sides")), mapping, location(unit, positions, candidate)));
+        if (!entry && targetClass != null) {
+            throw new IllegalArgumentException(fileName
+                + ": @ReplTarget belongs only on the REPL entry file");
         }
-        Descriptor descriptor = new Descriptor(targetSelector, defaultMapping, mappings);
+
+        Descriptor descriptor = null;
+        if (entry) {
+            Map<String, ExpressionTree> targetValues = arguments(targetAnnotation, "versions");
+            requireOnly(targetValues, "@ReplTarget", "versions", "loaders", "sides", "defaultMapping");
+            String declaredVersions = requiredString(targetValues, "versions", "@ReplTarget versions");
+            VersionRange targetRange = VersionRange.parse(declaredVersions, true, "@ReplTarget versions");
+            Selector targetSelector = new Selector(
+                targetRange,
+                strings(targetValues.get("loaders"), Collections.singleton("*"),
+                    LOADER_SELECTORS, "@ReplTarget loaders"),
+                strings(targetValues.get("sides"), new LinkedHashSet<String>(Arrays.asList("client", "server")),
+                    SIDE_SELECTORS, "@ReplTarget sides"));
+            String defaultMapping = optionalString(targetValues, "defaultMapping", "");
+            defaultMapping = normalizeMapping(defaultMapping, "@ReplTarget defaultMapping");
+
+            List<MappingRule> mappings = new ArrayList<MappingRule>();
+            for (AnnotationTree candidate : targetClass.getModifiers().getAnnotations()) {
+                if (!recognized(candidate, "SourceMapping", annotationImports)) continue;
+                Map<String, ExpressionTree> values = arguments(candidate, "value");
+                requireOnly(values, "@SourceMapping", "value", "versions", "loaders", "sides");
+                String mapping = normalizeMapping(requiredString(values, "value", "@SourceMapping value"),
+                    "@SourceMapping value");
+                VersionRange range = VersionRange.parse(
+                    optionalString(values, "versions", "[,]"), false, "@SourceMapping versions");
+                mappings.add(new MappingRule(new Selector(
+                    range,
+                    strings(values.get("loaders"), Collections.singleton("*"),
+                        LOADER_SELECTORS, "@SourceMapping loaders"),
+                    strings(values.get("sides"), new LinkedHashSet<String>(Arrays.asList("client", "server")),
+                        SIDE_SELECTORS, "@SourceMapping sides")), mapping, location(unit, positions, candidate)));
+            }
+            descriptor = new Descriptor(targetSelector, defaultMapping, mappings);
+        } else {
+            rejectSidecarOwnership(fileName, unit, positions, annotationImports);
+        }
         UniversalSource parsed = new UniversalSource(fileName, source, unit, positions,
             annotationImports, typeImports, importEdits, targetClass, descriptor);
         parsed.rejectImportShadowing();
@@ -201,17 +217,19 @@ final class UniversalSource {
     }
 
     Specialized specialize(Target target) {
-        if (!descriptor.targets.matches(target)) {
+        if (descriptor != null && !descriptor.targets.matches(target)) {
             throw new IllegalArgumentException(fileName + ": target " + target
                 + " is outside @ReplTarget " + descriptor.targets);
         }
-        String sourceMapping = descriptor.mappingFor(target, fileName);
+        String sourceMapping = descriptor == null ? null : descriptor.mappingFor(target, fileName);
         final List<Edit> edits = new ArrayList<Edit>(importEdits);
-        removeAnnotation(edits, annotation(targetClass.getModifiers(), "ReplTarget", annotationImports));
-        for (AnnotationTree candidate : targetClass.getModifiers().getAnnotations()) {
-            if (recognized(candidate, "SourceMapping", annotationImports)
-                || recognized(candidate, "SourceMappings", annotationImports)) {
-                removeAnnotation(edits, candidate);
+        if (targetClass != null) {
+            removeAnnotation(edits, annotation(targetClass.getModifiers(), "ReplTarget", annotationImports));
+            for (AnnotationTree candidate : targetClass.getModifiers().getAnnotations()) {
+                if (recognized(candidate, "SourceMapping", annotationImports)
+                    || recognized(candidate, "SourceMappings", annotationImports)) {
+                    removeAnnotation(edits, candidate);
+                }
             }
         }
 
@@ -225,6 +243,25 @@ final class UniversalSource {
         }
         qualifyImports(edits);
         return new Specialized(apply(source, edits), sourceMapping, target);
+    }
+
+    private static void rejectSidecarOwnership(
+        String fileName,
+        CompilationUnitTree unit,
+        SourcePositions positions,
+        Map<String, String> annotationImports) {
+        for (Tree declaration : unit.getTypeDecls()) {
+            if (!(declaration instanceof ClassTree)) continue;
+            ClassTree type = (ClassTree) declaration;
+            for (AnnotationTree candidate : type.getModifiers().getAnnotations()) {
+                if (recognized(candidate, "ReplTarget", annotationImports)
+                    || recognized(candidate, "SourceMapping", annotationImports)
+                    || recognized(candidate, "SourceMappings", annotationImports)) {
+                    throw error(fileName, unit, positions, candidate,
+                        "@ReplTarget and @SourceMapping belong only on the REPL entry file");
+                }
+            }
+        }
     }
 
     private void collectMembers(ClassTree owner, Target target, List<Edit> edits) {
@@ -830,7 +867,7 @@ final class UniversalSource {
         private final String source;
 
         StringSource(String fileName, String source) {
-            super(URI.create("string:///" + fileName.replace('\\', '/')), JavaFileObject.Kind.SOURCE);
+            super(new File(fileName).toURI(), JavaFileObject.Kind.SOURCE);
             this.source = source;
         }
 

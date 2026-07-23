@@ -11,6 +11,6 @@ public final class UniversalSmokeRepl {
     private UniversalSmokeRepl() {}
 
     public static String run() {
-        return "universal-smoke";
+        return SmokeHelper.value();
     }
 }

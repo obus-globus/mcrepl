@@ -17,8 +17,34 @@ public final class UniversalSourceFixture {
 
     public static void main(String[] arguments) throws Exception {
         verifySpecialization();
+        verifySidecarSpecialization();
         verifyFailures();
         System.out.println("Universal source specialization fixture passed");
+    }
+
+    private static void verifySidecarSpecialization() throws Exception {
+        UniversalSource sidecar = UniversalSource.parseSidecar("src/Helper.java",
+            "import dev.mcrepl.api.Ver;\n"
+                + "import java.time.Instant;\n"
+                + "@Ver(\"[,1.12.2]\") final class Helper$legacy { static int value() { return 7; } }\n"
+                + "@Ver(\"[1.13,]\") final class Helper$modern {"
+                + " static Object value() { return Instant.EPOCH; } }\n");
+        UniversalSource.Specialized legacy = sidecar.specialize(
+            new UniversalSource.Target("1.7.10", "forge", "client"));
+        check(legacy.sourceMapping == null, "sidecar does not own a source mapping");
+        check(legacy.source.contains("class Helper"), "sidecar top-level name normalized");
+        check(!legacy.source.contains("Instant.EPOCH"), "sidecar wrong-era type removed");
+        check(!legacy.source.contains("import "), "sidecar imports removed");
+
+        expectFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalSource.parseSidecar("BadSidecar.java",
+                    imports()
+                        + "@ReplTarget(versions=\"[1.7.10,1.21.4]\", defaultMapping=\"mojmap\")\n"
+                        + "final class BadSidecar {}\n");
+            }
+        }, "entry file");
     }
 
     private static void verifySpecialization() throws Exception {
