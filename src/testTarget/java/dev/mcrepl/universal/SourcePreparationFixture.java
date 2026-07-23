@@ -75,6 +75,10 @@ public final class SourcePreparationFixture {
         Files.write(entry, (
             "package fixture;\n"
                 + "public final class GraphRepl {\n"
+                + "  static Class<?>[] mixinApi() { return new Class<?>[] {\n"
+                + "    dev.mcrepl.api.mixin.Replace.class,\n"
+                + "    dev.mcrepl.api.mixin.ModifyReturn.class,\n"
+                + "    dev.mcrepl.api.mixin.Redirect.class }; }\n"
                 + "  public static Object run() throws Exception {\n"
                 + "    java.io.InputStream in = GraphRepl.class.getClassLoader()"
                 + ".getResourceAsStream(\"demo/value.txt\");\n"

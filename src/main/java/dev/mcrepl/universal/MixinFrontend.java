@@ -15,7 +15,10 @@ final class MixinFrontend {
         "dev/mcrepl/api/mixin/Inject.class",
         "dev/mcrepl/api/mixin/Mixin.class",
         "dev/mcrepl/api/mixin/MixinService.class",
-        "dev/mcrepl/api/mixin/Mixins.class"
+        "dev/mcrepl/api/mixin/Mixins.class",
+        "dev/mcrepl/api/mixin/ModifyReturn.class",
+        "dev/mcrepl/api/mixin/Redirect.class",
+        "dev/mcrepl/api/mixin/Replace.class"
     };
     private static File compilerJar;
 
