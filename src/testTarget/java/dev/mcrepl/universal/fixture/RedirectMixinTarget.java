@@ -82,4 +82,28 @@ public final class RedirectMixinTarget {
     public static void redirectStaticSet(long input) {
         staticValue = input + 7L;
     }
+
+    public Product construct(int input) {
+        return new Product(input);
+    }
+
+    public Product constructNested(int input) {
+        return new Product(new Product(input).value);
+    }
+
+    public int constructAll(int left, int right) {
+        return new Product(left).value + new Product(right).value;
+    }
+
+    public static Product redirectNew(int input) {
+        return new Product(input + 1000);
+    }
+
+    public static final class Product {
+        public final int value;
+
+        public Product(int value) {
+            this.value = value * 2;
+        }
+    }
 }

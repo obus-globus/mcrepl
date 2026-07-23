@@ -197,12 +197,20 @@ final class MixinSelectorRemapper {
         }
         if (!"INVOKE".equals(kind)
             && !"FIELD_GET".equals(kind)
-            && !"FIELD_SET".equals(kind)) {
+            && !"FIELD_SET".equals(kind)
+            && !"NEW".equals(kind)) {
             throw new IllegalArgumentException("unsupported @Redirect @At(" + kind + ")");
         }
         if (selectedOwner == null || selectedOwner.getSort() != Type.OBJECT
-            || selectedName == null || selectedName.trim().isEmpty()) {
+            || (!"NEW".equals(kind)
+                && (selectedName == null || selectedName.trim().isEmpty()))) {
             throw new IllegalArgumentException("@Redirect exact operation selector is incomplete");
+        }
+        if ("NEW".equals(kind)
+            && selectedName != null && !selectedName.trim().isEmpty()
+            && !"<init>".equals(selectedName.trim())) {
+            throw new IllegalArgumentException(
+                "@Redirect NEW must omit @At(name) or use <init>");
         }
         if (all == (ordinal >= 0)) {
             throw new IllegalArgumentException(
@@ -219,12 +227,14 @@ final class MixinSelectorRemapper {
         AnnotationVisitor at = annotation.visitAnnotation("at", AT);
         at.visit("value", kind);
         at.visit("owner", selectedOwner);
-        String mappedName = "INVOKE".equals(kind)
-            ? mappings.mapMethodName(
-                operationOwner, selectedName, operation.descriptor)
-            : mappings.mapFieldName(
-                operationOwner, selectedName, operation.descriptor);
-        at.visit("name", mappedName);
+        if (!"NEW".equals(kind)) {
+            String mappedName = "INVOKE".equals(kind)
+                ? mappings.mapMethodName(
+                    operationOwner, selectedName, operation.descriptor)
+                : mappings.mapFieldName(
+                    operationOwner, selectedName, operation.descriptor);
+            at.visit("name", mappedName);
+        }
         if (all) at.visit("all", Boolean.TRUE);
         else at.visit("ordinal", Integer.valueOf(ordinal));
         at.visitEnd();
@@ -238,6 +248,19 @@ final class MixinSelectorRemapper {
         Type handler = Type.getMethodType(handlerDescriptor);
         Type[] arguments = handler.getArgumentTypes();
         boolean operationStatic = staticTarget || !beginsWithOwner(arguments, 0, owner);
+        if ("NEW".equals(kind)) {
+            if (staticTarget) {
+                throw new IllegalArgumentException("@Redirect NEW cannot use staticTarget");
+            }
+            Type result = handler.getReturnType();
+            if (result.getSort() != Type.OBJECT
+                || !owner.equals(result.getInternalName())) {
+                throw new IllegalArgumentException(
+                    "@Redirect NEW handler must return exactly its selected owner");
+            }
+            return new RedirectDescriptor(
+                Type.getMethodDescriptor(Type.VOID_TYPE, arguments), true);
+        }
         if ("INVOKE".equals(kind)) {
             int start = operationStatic ? 0 : 1;
             return new RedirectDescriptor(

@@ -20,9 +20,11 @@ public final class MixinSelectorRemapperFixture {
                 + "    void render(int) -> b\n"
                 + "    int value(int) -> c\n"
                 + "    int staticOwner(named.Renderer,int) -> d\n"
-                + "    int count -> f\n");
+                + "    int count -> f\n"
+                + "named.Product -> p:\n");
         ClassHierarchy hierarchy = new ClassHierarchy();
         hierarchy.add(renderer());
+        hierarchy.add(product());
         NameMappings.View view = mappings.namedToObfuscated(hierarchy);
         byte[] selected = MixinSelectorRemapper.remap(mixin(), view);
         byte[] remapped = view.remap(selected);
@@ -41,6 +43,8 @@ public final class MixinSelectorRemapperFixture {
         check(evidence.redirectInvoke, "@Redirect invocation name remaps");
         check(evidence.redirectField,
             "@Redirect exact field selector remaps structurally");
+        check(evidence.redirectNewOwner,
+            "@Redirect NEW owner and handler result remap structurally");
         check(evidence.handlerDescriptor, "handler descriptor remapped structurally");
         check(evidence.unrelatedString, "unrelated string constant preserved");
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
@@ -85,6 +89,15 @@ public final class MixinSelectorRemapperFixture {
         staticOwner.visitInsn(Opcodes.IRETURN);
         staticOwner.visitMaxs(1, 2);
         staticOwner.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static byte[] product() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(
+            Opcodes.V1_8, Opcodes.ACC_PUBLIC, "named/Product",
+            null, "java/lang/Object", null);
         writer.visitEnd();
         return writer.toByteArray();
     }
@@ -186,6 +199,25 @@ public final class MixinSelectorRemapperFixture {
         redirectField.visitInsn(Opcodes.IRETURN);
         redirectField.visitMaxs(1, 1);
         redirectField.visitEnd();
+
+        MethodVisitor redirectNew = writer.visitMethod(
+            Opcodes.ACC_STATIC, "redirectNew", "(I)Lnamed/Product;", null, null);
+        AnnotationVisitor allocation = redirectNew.visitAnnotation(
+            "Ldev/mcrepl/api/mixin/Redirect;", true);
+        allocation.visit("method", "render");
+        allocation.visit("descriptor", "(I)V");
+        AnnotationVisitor allocationAt = allocation.visitAnnotation(
+            "at", "Ldev/mcrepl/api/mixin/At;");
+        allocationAt.visit("value", "NEW");
+        allocationAt.visit("owner", Type.getObjectType("named/Product"));
+        allocationAt.visit("ordinal", Integer.valueOf(0));
+        allocationAt.visitEnd();
+        allocation.visitEnd();
+        redirectNew.visitCode();
+        redirectNew.visitInsn(Opcodes.ACONST_NULL);
+        redirectNew.visitInsn(Opcodes.ARETURN);
+        redirectNew.visitMaxs(1, 1);
+        redirectNew.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }
@@ -224,6 +256,7 @@ public final class MixinSelectorRemapperFixture {
         boolean redirectOwner;
         boolean redirectInvoke;
         boolean redirectField;
+        boolean redirectNewOwner;
         boolean handlerDescriptor;
         boolean unrelatedString;
 
@@ -245,6 +278,7 @@ public final class MixinSelectorRemapperFixture {
         @Override
         public MethodVisitor visitMethod(
             int access, String name, String descriptor, String signature, String[] exceptions) {
+            final String visitedMethodDescriptor = descriptor;
             if ("after".equals(name) && "(La;I)V".equals(descriptor)) {
                 handlerDescriptor = true;
             }
@@ -299,6 +333,12 @@ public final class MixinSelectorRemapperFixture {
                                     if ("redirectField".equals(name)
                                         && "name".equals(element) && "f".equals(value)) {
                                         redirectField = true;
+                                    }
+                                    if ("redirectNew".equals(name)
+                                        && "owner".equals(element)
+                                        && Type.getObjectType("p").equals(value)) {
+                                        redirectNewOwner =
+                                            "(I)Lp;".equals(visitedMethodDescriptor);
                                     }
                                 }
                             };

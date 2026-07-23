@@ -57,7 +57,47 @@ public final class LateMixinRedirectFixture {
         plans.add(plan(
             9306, original, "setStatic", "(J)V", "redirectStaticSet",
             "FIELD_SET", "staticValue", "J", true, 0, false));
+        plans.add(planForOwner(
+            9308,
+            original,
+            RedirectMixinTarget.Product.class,
+            "construct",
+            "(I)Ldev/mcrepl/universal/fixture/RedirectMixinTarget$Product;",
+            "redirectNew",
+            "NEW",
+            "<init>",
+            "(I)V",
+            true,
+            0,
+            false));
+        plans.add(planForOwner(
+            9309,
+            original,
+            RedirectMixinTarget.Product.class,
+            "constructNested",
+            "(I)Ldev/mcrepl/universal/fixture/RedirectMixinTarget$Product;",
+            "redirectNew",
+            "NEW",
+            "<init>",
+            "(I)V",
+            true,
+            0,
+            false));
+        plans.add(planForOwner(
+            9310,
+            original,
+            RedirectMixinTarget.Product.class,
+            "constructAll",
+            "(II)I",
+            "redirectNew",
+            "NEW",
+            "<init>",
+            "(I)V",
+            true,
+            -1,
+            true));
 
+        verifyMalformedAllocationFails(resourceBytes(), plans);
         byte[] transformed = transform(resourceBytes(), plans);
         verifyShape(transformed);
         ByteLoader loader = new ByteLoader(transformed);
@@ -100,6 +140,16 @@ public final class LateMixinRedirectFixture {
         check(((Long) target.getDeclaredMethod("rawStatic")
             .invoke(null)).longValue() == 27L,
             "static field set is redirected");
+        check(productValue(target.getDeclaredMethod("construct", Integer.TYPE)
+            .invoke(instance, Integer.valueOf(2))) == 2004,
+            "canonical allocation is redirected to its typed factory");
+        check(productValue(target.getDeclaredMethod("constructNested", Integer.TYPE)
+            .invoke(instance, Integer.valueOf(2))) == 2008,
+            "constructor ordinal follows NEW instruction order in nested allocations");
+        check(((Integer) target.getDeclaredMethod(
+            "constructAll", Integer.TYPE, Integer.TYPE)
+            .invoke(instance, Integer.valueOf(2), Integer.valueOf(3))).intValue() == 4010,
+            "all selects every canonical matching allocation");
 
         dispatcher.unregister(9301);
         try {
@@ -110,13 +160,50 @@ public final class LateMixinRedirectFixture {
             check(expected.getCause() instanceof IllegalStateException,
                 "severed redirect fails rather than fabricating an operation result");
         }
+        dispatcher.unregister(9308);
+        try {
+            target.getDeclaredMethod("construct", Integer.TYPE)
+                .invoke(instance, Integer.valueOf(2));
+            throw new AssertionError("severed constructor redirect fabricated an object");
+        } catch (InvocationTargetException expected) {
+            check(expected.getCause() instanceof IllegalStateException,
+                "severed constructor redirect fails rather than fabricating an object");
+        }
         dispatcher.close();
-        System.out.println("PASS: exact invocation and field @Redirect operations");
+        System.out.println("PASS: exact invocation, field, and NEW @Redirect operations");
     }
 
     private static Plan plan(
         int id,
         Class<?> target,
+        String targetName,
+        String targetDescriptor,
+        String handlerName,
+        String kind,
+        String selectedName,
+        String selectedDescriptor,
+        boolean selectedStatic,
+        int ordinal,
+        boolean all) throws Exception {
+        return planForOwner(
+            id,
+            target,
+            target,
+            targetName,
+            targetDescriptor,
+            handlerName,
+            kind,
+            selectedName,
+            selectedDescriptor,
+            selectedStatic,
+            ordinal,
+            all);
+    }
+
+    private static Plan planForOwner(
+        int id,
+        Class<?> target,
+        Class<?> selectedOwner,
         String targetName,
         String targetDescriptor,
         String handlerName,
@@ -133,7 +220,7 @@ public final class LateMixinRedirectFixture {
         }
         if (handler == null) throw new AssertionError("missing handler " + handlerName);
         return new Plan(
-            id, targetMethod, handler, kind, Type.getInternalName(target),
+            id, targetMethod, handler, kind, Type.getInternalName(selectedOwner),
             selectedName, selectedDescriptor, selectedStatic, ordinal, all);
     }
 
@@ -175,6 +262,65 @@ public final class LateMixinRedirectFixture {
         return (byte[]) transform.invoke(null, input, hooks);
     }
 
+    private static void verifyMalformedAllocationFails(
+        byte[] original,
+        List<Plan> plans) throws Exception {
+        Plan allocation = null;
+        for (Plan plan : plans) {
+            if (plan.id == 9308) allocation = plan;
+        }
+        if (allocation == null) throw new AssertionError("missing allocation plan");
+        try {
+            transform(withoutConstructDuplicate(original), Collections.singletonList(allocation));
+            throw new AssertionError("non-canonical allocation redirect was accepted");
+        } catch (InvocationTargetException expected) {
+            check(expected.getCause() instanceof IllegalArgumentException
+                    && expected.getCause().getMessage().contains("canonical allocation"),
+                "non-canonical NEW flow fails before bytecode publication");
+        }
+    }
+
+    private static byte[] withoutConstructDuplicate(byte[] original) {
+        org.objectweb.asm.ClassWriter writer =
+            new org.objectweb.asm.ClassWriter(new ClassReader(original), 0);
+        new ClassReader(original).accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public MethodVisitor visitMethod(
+                int access,
+                String name,
+                String descriptor,
+                String signature,
+                String[] exceptions) {
+                MethodVisitor downstream =
+                    super.visitMethod(access, name, descriptor, signature, exceptions);
+                if (!"construct".equals(name)) return downstream;
+                return new MethodVisitor(Opcodes.ASM9, downstream) {
+                    private boolean awaitingDuplicate;
+
+                    @Override
+                    public void visitTypeInsn(int opcode, String owner) {
+                        super.visitTypeInsn(opcode, owner);
+                        if (opcode == Opcodes.NEW
+                            && owner.endsWith("RedirectMixinTarget$Product")) {
+                            awaitingDuplicate = true;
+                        }
+                    }
+
+                    @Override
+                    public void visitInsn(int opcode) {
+                        if (awaitingDuplicate && opcode == Opcodes.DUP) {
+                            awaitingDuplicate = false;
+                            return;
+                        }
+                        awaitingDuplicate = false;
+                        super.visitInsn(opcode);
+                    }
+                };
+            }
+        }, 0);
+        return writer.toByteArray();
+    }
+
     private static void verifyShape(byte[] bytes) {
         final int[] redirects = new int[1];
         final int[] arrays = new int[1];
@@ -198,7 +344,7 @@ public final class LateMixinRedirectFixture {
                 };
             }
         }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        check(redirects[0] == 7, "one exact typed call site is emitted per selection");
+        check(redirects[0] == 11, "one exact typed call site is emitted per selection");
         check(arrays[0] == 0, "redirects allocate no argument arrays");
     }
 
@@ -289,6 +435,18 @@ public final class LateMixinRedirectFixture {
             int value) {
             return value;
         }
+
+        @Redirect(
+            method = "constructNested",
+            descriptor =
+                "(I)Ldev/mcrepl/universal/fixture/RedirectMixinTarget$Product;",
+            at = @At(
+                value = "NEW",
+                owner = RedirectMixinTarget.Product.class,
+                ordinal = 0))
+        public static RedirectMixinTarget.Product construct(int value) {
+            return new RedirectMixinTarget.Product(value);
+        }
     }
 
     @Mixin(RedirectMixinTarget.class)
@@ -322,6 +480,10 @@ public final class LateMixinRedirectFixture {
 
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
+    }
+
+    private static int productValue(Object product) throws Exception {
+        return product.getClass().getField("value").getInt(product);
     }
 
     private static final class Plan {
