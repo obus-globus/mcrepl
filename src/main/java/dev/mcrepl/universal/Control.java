@@ -7,7 +7,17 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.management.Attribute;
 import javax.management.AttributeList;
 import javax.management.DynamicMBean;
@@ -27,6 +37,15 @@ public final class Control implements DynamicMBean {
     private final LateMixinManager lateMixinManager = new LateMixinManager(this);
     private final InstalledReplManager installedReplManager =
         new InstalledReplManager(this, lateMixinManager);
+    private final ExecutorService lifecycleExecutor = new ThreadPoolExecutor(
+        2,
+        2,
+        0L,
+        TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<Runnable>(32),
+        new DaemonThreadFactory("mcrepl-lifecycle"),
+        new ThreadPoolExecutor.AbortPolicy());
+    private final AtomicLong nextLifecycleTaskId = new AtomicLong();
     private final HookManager serverHookManager = new HookManager(HookPlan.serverPlans(), "server-main");
     private final HookManager clientHookManager = new HookManager(HookPlan.clientPlans(), "client-main");
     private volatile Instrumentation instrumentation;
@@ -45,6 +64,7 @@ public final class Control implements DynamicMBean {
         String arguments,
         Instrumentation suppliedInstrumentation,
         ClassLoader suppliedActivationLoader) {
+        installedReplManager.activate();
         if (mode != null && !mode.isEmpty()) activationModes.add(mode);
         if (arguments != null) lastArguments = arguments;
         if (suppliedInstrumentation != null) instrumentation = suppliedInstrumentation;
@@ -98,8 +118,17 @@ public final class Control implements DynamicMBean {
     }
 
     Map<String, Object> restoreHooksForStop() {
+        if (!installedReplManager.beginStopping()) {
+            Map<String, Object> busy = new LinkedHashMap<String, Object>();
+            busy.put("ok", Boolean.FALSE);
+            busy.put("restorationVerified", Boolean.FALSE);
+            busy.put("status", "stop-already-in-progress");
+            busy.put("installedRepls", installedReplManager.snapshot());
+            return busy;
+        }
         boolean replsRestored = stopInstalledRepls();
-        if (!replsRestored) {
+        if (!replsRestored || !installedReplManager.isEmpty()) {
+            installedReplManager.resumeAfterFailedStop();
             Map<String, Object> result = new LinkedHashMap<String, Object>();
             result.put("ok", Boolean.FALSE);
             result.put("restorationVerified", Boolean.FALSE);
@@ -112,12 +141,16 @@ public final class Control implements DynamicMBean {
         boolean mixinsRestored = lateMixinManager.stopAll();
         boolean serverRestored = serverHookManager.stop();
         boolean clientRestored = clientHookManager.stop();
-        mainThreadDispatcher.close();
+        boolean restored = mixinsRestored && serverRestored && clientRestored
+            && installedReplManager.isEmpty();
+        if (restored) {
+            mainThreadDispatcher.close();
+        } else {
+            installedReplManager.resumeAfterFailedStop();
+        }
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("ok", Boolean.valueOf(
-            replsRestored && mixinsRestored && serverRestored && clientRestored));
-        result.put("restorationVerified", Boolean.valueOf(
-            replsRestored && mixinsRestored && serverRestored && clientRestored));
+        result.put("ok", Boolean.valueOf(restored));
+        result.put("restorationVerified", Boolean.valueOf(restored));
         result.put("installedRepls", installedReplManager.snapshot());
         result.put("mixins", lateMixinManager.snapshot());
         result.put("serverHook", serverHookManager.snapshot());
@@ -129,6 +162,7 @@ public final class Control implements DynamicMBean {
         HttpExecutionService current = service;
         service = null;
         if (current != null) current.stop();
+        installedReplManager.markStopped();
     }
 
     public Instrumentation instrumentation() {
@@ -152,6 +186,51 @@ public final class Control implements DynamicMBean {
         if ("client-main".equals(mode)) return executeClientMain(callable, timeoutMillis);
         if ("async".equals(mode)) return callable.call();
         throw new IllegalArgumentException("unsupported execution mode: " + mode);
+    }
+
+    <T> T executeLifecycleMode(
+        Callable<T> callable,
+        String mode,
+        long timeoutMillis) throws Exception {
+        if (!"async".equals(mode)) return executeMode(callable, mode, timeoutMillis);
+        long taskId = nextLifecycleTaskId.incrementAndGet();
+        AtomicBoolean started = new AtomicBoolean();
+        Future<T> future;
+        try {
+            future = lifecycleExecutor.submit(new LifecycleCallable<T>(callable, started));
+        } catch (RejectedExecutionException saturated) {
+            throw new IllegalStateException(
+                "async lifecycle queue is full; existing cleanup may be nonterminating",
+                saturated);
+        }
+        try {
+            return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            if (!started.get()) future.cancel(false);
+            throw interrupted;
+        } catch (ExecutionException failed) {
+            Throwable cause = failed.getCause();
+            if (cause instanceof Exception) throw (Exception) cause;
+            if (cause instanceof Error) throw (Error) cause;
+            throw new IllegalStateException("async lifecycle task failed", cause);
+        } catch (TimeoutException timeout) {
+            if (!started.get() && future.cancel(false)) {
+                throw new TimeoutException("async lifecycle task " + taskId
+                    + " did not start within " + timeoutMillis + "ms and was cancelled");
+            }
+            if (future.isDone()) {
+                try {
+                    return future.get();
+                } catch (ExecutionException failed) {
+                    Throwable cause = failed.getCause();
+                    if (cause instanceof Exception) throw (Exception) cause;
+                    if (cause instanceof Error) throw (Error) cause;
+                    throw new IllegalStateException("async lifecycle task failed", cause);
+                }
+            }
+            throw new LifecycleStartedTimeoutException(taskId, timeoutMillis);
+        }
     }
 
     <T> T executeServerMain(Callable<T> callable, long timeoutMillis) throws Exception {
@@ -332,10 +411,10 @@ public final class Control implements DynamicMBean {
         boolean restored = true;
         for (final InstalledReplManager.Removal removal : installedReplManager.removalsNewestFirst()) {
             try {
-                executeMode(new Callable<Map<String, Object>>() {
+                executeLifecycleMode(new Callable<Map<String, Object>>() {
                     @Override
                     public Map<String, Object> call() throws Exception {
-                        return installedReplManager.uninstall(removal.identity);
+                        return installedReplManager.uninstall(removal);
                     }
                 }, removal.executionMode, LIFECYCLE_EXECUTION_TIMEOUT_MILLIS);
             } catch (Throwable failure) {
@@ -345,6 +424,49 @@ public final class Control implements DynamicMBean {
             }
         }
         return restored;
+    }
+
+    static final class LifecycleStartedTimeoutException extends TimeoutException {
+        private static final long serialVersionUID = 1L;
+        final long taskId;
+
+        LifecycleStartedTimeoutException(long taskId, long timeoutMillis) {
+            super("async lifecycle task " + taskId + " started but did not finish within "
+                + timeoutMillis + "ms; cleanup may still be running");
+            this.taskId = taskId;
+        }
+    }
+
+    private static final class LifecycleCallable<T> implements Callable<T> {
+        private final Callable<T> delegate;
+        private final AtomicBoolean started;
+
+        LifecycleCallable(Callable<T> delegate, AtomicBoolean started) {
+            this.delegate = delegate;
+            this.started = started;
+        }
+
+        @Override
+        public T call() throws Exception {
+            started.set(true);
+            return delegate.call();
+        }
+    }
+
+    private static final class DaemonThreadFactory implements java.util.concurrent.ThreadFactory {
+        private final String prefix;
+        private int number;
+
+        DaemonThreadFactory(String prefix) {
+            this.prefix = prefix;
+        }
+
+        @Override
+        public synchronized Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, prefix + '-' + (++number));
+            thread.setDaemon(true);
+            return thread;
+        }
     }
 
     @Override

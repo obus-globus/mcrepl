@@ -23,10 +23,10 @@ public final class CliHelpFixture {
         check(run.contains("--source-namespace=runtime|mojmap|yarn|mcp"),
             "all source namespaces");
         check(run.contains("--mode=async|client-main|server-main"), "execution modes");
-        check(run.contains("--method=<name>"), "source method option");
+        check(!run.contains("--method=<name>"), "managed run has no arbitrary method option");
         check(run.contains("--replace"), "explicit replacement option");
-        check(run.contains("<method>(java.util.Map<String, Object> context)"),
-            "entry method context signature");
+        check(run.contains("run(java.util.Map<String, Object> context)"),
+            "managed run context signature");
 
         String prepare = capture("prepare", "-h");
         check(prepare.contains("--out=<classes.jar>"), "prepare output");

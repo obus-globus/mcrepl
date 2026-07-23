@@ -91,7 +91,8 @@ and a later abilities sync can clear the change.
 [`repls/PlayerESP.java`](repls/PlayerESP.java) demonstrates persistent post-load hooks. It uses one
 source file and typed API branches to draw player AABBs across the same complete client catalog.
 The default `run` is create-only, so re-running it reports an installed-identity conflict. Use
-`uninstall <pid|+> PlayerESP` to remove it, or `run ... --replace` for an explicit remove-then-run.
+`uninstall <pid|+> PlayerESP` to remove it, or `run ... --replace` for a server-serialized
+generation replacement.
 `stop` also removes it and verifies restoration. The
 1.21.11+/26.2 branch uses Vanilla's always-on-top gizmos, while classic releases use an immediate
 always-on-top line pass. Intermediate releases retain Vanilla's line format, shaders, and batching
@@ -231,6 +232,9 @@ Synchronized work is cancellable only while queued. If its timeout expires after
 has begun executing it, the response is HTTP 504 with `executionState=running-result-unknown`; the
 code may still be running and must not be blindly retried. Transport and snippet executors are
 separate, so stuck asynchronous snippets do not consume the authenticated status/stop workers.
+Managed asynchronous cleanup uses a separate bounded lifecycle executor and the same 120-second
+deadline; a started timeout is reported as `cleanup-running-result-unknown` while its installation
+record remains in progress.
 The CLI does not impose a shorter transport timeout on execution requests: it waits for the target's
 structured result or its 120-second synchronized-execution deadline. This also lets startup-agent
 requests survive long resource reloads before the first usable client tick.
@@ -240,8 +244,9 @@ then reused by later requests. A submission using mcREPL Mixins explicitly opts 
 retransformation. Persistent submissions are retained under their entry-class identity and may
 declare `public static uninstall(Map<String, Object>)` for payload-owned cleanup. `stop` removes
 installed submissions before every mcREPL transformer, retransforms the affected targets,
-verifies that its bridge calls are absent, and returns the restoration ledger before closing the
-endpoint.
+severs their exact-typed call sites, verifies that its bridge calls are absent, and returns the
+restoration ledger before closing the endpoint. The lifecycle rejects new runs while stopping,
+and installation/cleanup code never executes while holding the process-wide lifecycle lock.
 
 Run the focused mod-only capability-upgrade and post-load-hook lifecycle proof:
 

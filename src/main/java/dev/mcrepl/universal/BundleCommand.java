@@ -14,13 +14,11 @@ final class BundleCommand {
         if (!bundleFile.isFile() || !bundleFile.getName().endsWith(".mcrepl")) {
             throw new IllegalArgumentException("universal bundle not found: " + bundleFile);
         }
-        String method = "run";
         String mode = "async";
         boolean replace = false;
         for (int index = 2; index < arguments.length; index++) {
             String argument = arguments[index];
-            if (argument.startsWith("--method=")) method = argument.substring("--method=".length());
-            else if (argument.startsWith("--mode=")) mode = argument.substring("--mode=".length());
+            if (argument.startsWith("--mode=")) mode = argument.substring("--mode=".length());
             else if ("--replace".equals(argument)) replace = true;
             else throw new IllegalArgumentException("unknown bundle execution option: " + argument);
         }
@@ -38,10 +36,10 @@ final class BundleCommand {
         if (capable != info) selected = UniversalBundle.select(bundle, capable);
         System.err.println("[mcrepl] selected universal target=" + selected.selector
             + " sourceSha256=" + selected.sourceSha256);
-        if (replace) LifecycleCommand.uninstallIfPresent(pid, selected.entryClass);
         String path = "/exec?class=" + Main.encode(selected.entryClass)
-            + "&method=" + Main.encode(method)
-            + "&mode=" + Main.encode(mode);
+            + "&method=run"
+            + "&mode=" + Main.encode(mode)
+            + (replace ? "&replace=true" : "");
         System.out.println(Main.request(
             pid, "POST", path, selected.submissionArchive, SubmissionArchive.CONTENT_TYPE));
     }

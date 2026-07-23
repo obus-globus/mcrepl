@@ -43,11 +43,16 @@ final class LateMixinManager {
         this.control = control;
     }
 
-    synchronized Object install(String ownerId, Class<?>... definitions) throws Exception {
+    synchronized Object stage(Class<?>... definitions) {
+        Parsed parsed = parse(definitions, false);
+        return report("staged", parsed, null);
+    }
+
+    synchronized Object installPrepared(String ownerId, Class<?>... definitions) throws Exception {
         if (ownerId == null || ownerId.isEmpty()) {
             throw new IllegalArgumentException("Mixin installation owner is absent");
         }
-        Parsed parsed = parse(definitions);
+        Parsed parsed = parse(definitions, true);
         String transactionKey = transactionKey(ownerId, parsed.logicalKey);
         if (transactions.containsKey(transactionKey)) {
             throw new IllegalStateException("Mixin definitions are already installed by "
@@ -122,7 +127,7 @@ final class LateMixinManager {
         return result;
     }
 
-    private Parsed parse(Class<?>[] supplied) {
+    private Parsed parse(Class<?>[] supplied, boolean allocateHookIds) {
         if (supplied == null || supplied.length == 0) {
             throw new IllegalArgumentException("at least one @Mixin definition is required");
         }
@@ -157,7 +162,8 @@ final class LateMixinManager {
                 Inject inject = handler.getAnnotation(Inject.class);
                 if (inject == null) continue;
                 found++;
-                Hook hook = validate(target, handler, inject);
+                Hook hook = validate(
+                    target, handler, inject, allocateHookIds ? nextHookId.getAndIncrement() : 0);
                 hooks.add(hook);
                 signature.append('|').append(hook.signature());
             }
@@ -166,7 +172,7 @@ final class LateMixinManager {
         return new Parsed(logical.toString(), signature.toString(), hooks);
     }
 
-    private Hook validate(Class<?> target, Method handler, Inject inject) {
+    private Hook validate(Class<?> target, Method handler, Inject inject, int hookId) {
         int access = handler.getModifiers();
         if (!Modifier.isStatic(access) || handler.getReturnType() != Void.TYPE) {
             throw new IllegalArgumentException(handler + " must be static and return void");
@@ -200,7 +206,7 @@ final class LateMixinManager {
         } catch (RuntimeException inaccessible) {
             throw new IllegalArgumentException("cannot make Mixin handler accessible: " + handler, inaccessible);
         }
-        return new Hook(nextHookId.getAndIncrement(), handler.getDeclaringClass(), target,
+        return new Hook(hookId, handler.getDeclaringClass(), target,
             targetMethod, handler, point);
     }
 
@@ -235,26 +241,57 @@ final class LateMixinManager {
         }
 
         TransactionTransformer transformer = new TransactionTransformer(byTarget);
-        for (Hook hook : parsed.hooks) dispatcher.register(hook.id, hook.handler);
-        instrumentation.addTransformer(transformer, true);
+        List<Hook> registered = new ArrayList<Hook>();
+        boolean transformerAdded = false;
         try {
+            for (Hook hook : parsed.hooks) {
+                dispatcher.register(hook.id, hook.handler);
+                registered.add(hook);
+            }
+            instrumentation.addTransformer(transformer, true);
+            transformerAdded = true;
             instrumentation.retransformClasses(targets);
             transformer.requireSuccess(targets);
             return new Transaction(ownerId, transactionKey, parsed.logicalKey, parsed.signature, parsed.hooks,
-                Arrays.asList(targets), instrumentation, transformer);
+                Arrays.asList(targets), instrumentation, transformer, true);
         } catch (Throwable publicationFailure) {
             Throwable restorationFailure = null;
-            if (!instrumentation.removeTransformer(transformer)) {
-                restorationFailure = new IllegalStateException(
-                    "Instrumentation did not remove failed Mixin-style transformer " + parsed.logicalKey);
+            boolean transformerRegistered = transformerAdded;
+            if (transformerAdded) {
+                if (!instrumentation.removeTransformer(transformer)) {
+                    restorationFailure = new IllegalStateException(
+                        "Instrumentation did not remove failed Mixin-style transformer " + parsed.logicalKey);
+                } else {
+                    transformerRegistered = false;
+                    try {
+                        instrumentation.retransformClasses(targets);
+                    } catch (Throwable failedRetransform) {
+                        restorationFailure = failedRetransform;
+                        try {
+                            transformer.beginPass();
+                            instrumentation.addTransformer(transformer, true);
+                            transformerRegistered = true;
+                            instrumentation.retransformClasses(targets);
+                            transformer.requireSuccess(targets);
+                        } catch (Throwable failedRestage) {
+                            failedRetransform.addSuppressed(failedRestage);
+                        }
+                    }
+                }
             }
-            try {
-                instrumentation.retransformClasses(targets);
-            } catch (Throwable failedRetransform) {
-                if (restorationFailure == null) restorationFailure = failedRetransform;
-                else restorationFailure.addSuppressed(failedRetransform);
-            } finally {
-                for (Hook hook : parsed.hooks) dispatcher.unregister(hook.id);
+            if (restorationFailure != null) {
+                transactions.put(transactionKey, new Transaction(
+                    ownerId,
+                    transactionKey,
+                    parsed.logicalKey,
+                    parsed.signature,
+                    parsed.hooks,
+                    Arrays.asList(targets),
+                    instrumentation,
+                    transformer,
+                    transformerRegistered));
+            } else {
+                for (Hook hook : registered) dispatcher.unregister(hook.id);
             }
             if (restorationFailure != null) {
                 publicationFailure.addSuppressed(restorationFailure);
@@ -269,9 +306,12 @@ final class LateMixinManager {
     }
 
     private void removeTransaction(Transaction transaction) throws Exception {
-        if (!transaction.instrumentation.removeTransformer(transaction.transformer)) {
-            throw new IllegalStateException("Instrumentation did not remove Mixin-style transformer "
-                + transaction.logicalKey);
+        if (transaction.transformerRegistered) {
+            if (!transaction.instrumentation.removeTransformer(transaction.transformer)) {
+                throw new IllegalStateException("Instrumentation did not remove Mixin-style transformer "
+                    + transaction.logicalKey);
+            }
+            transaction.transformerRegistered = false;
         }
         Class<?>[] targets = transaction.targets.toArray(new Class<?>[transaction.targets.size()]);
         try {
@@ -289,6 +329,7 @@ final class LateMixinManager {
             try {
                 transaction.transformer.beginPass();
                 transaction.instrumentation.addTransformer(transaction.transformer, true);
+                transaction.transformerRegistered = true;
                 transaction.instrumentation.retransformClasses(targets);
                 transaction.transformer.requireSuccess(targets);
             } catch (Throwable rollbackFailure) {
@@ -589,6 +630,7 @@ final class LateMixinManager {
         final List<Class<?>> targets;
         final Instrumentation instrumentation;
         final TransactionTransformer transformer;
+        boolean transformerRegistered;
 
         Transaction(
             String ownerId,
@@ -598,7 +640,8 @@ final class LateMixinManager {
             List<Hook> hooks,
             List<Class<?>> targets,
             Instrumentation instrumentation,
-            TransactionTransformer transformer) {
+            TransactionTransformer transformer,
+            boolean transformerRegistered) {
             this.ownerId = ownerId;
             this.transactionKey = transactionKey;
             this.logicalKey = logicalKey;
@@ -607,6 +650,7 @@ final class LateMixinManager {
             this.targets = new ArrayList<Class<?>>(targets);
             this.instrumentation = instrumentation;
             this.transformer = transformer;
+            this.transformerRegistered = transformerRegistered;
         }
     }
 

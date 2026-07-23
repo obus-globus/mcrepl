@@ -2,10 +2,12 @@ package dev.mcrepl.universal;
 
 import java.lang.reflect.Method;
 import java.lang.invoke.CallSite;
-import java.lang.invoke.ConstantCallSite;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.invoke.MutableCallSite;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -53,11 +55,13 @@ public final class LateMixinDispatcher {
     }
 
     void unregister(int id) {
-        handlers.remove(Integer.valueOf(id));
+        Handler handler = handlers.remove(Integer.valueOf(id));
+        if (handler != null) handler.sever();
         reportedFailures.remove(Integer.valueOf(id));
     }
 
     void close() {
+        for (Handler handler : handlers.values()) handler.sever();
         handlers.clear();
         reportedFailures.clear();
         System.getProperties().remove(PROPERTY_KEY, this);
@@ -66,21 +70,29 @@ public final class LateMixinDispatcher {
     /** Invoked reflectively once by the bootstrap bridge for each typed game call site. */
     public CallSite link(int id, MethodType type) {
         Handler handler = handlers.get(Integer.valueOf(id));
-        if (handler == null) return new ConstantCallSite(noOp(type));
-        if (!handler.target.type().equals(type)) {
+        if (handler == null) return noOpSite(type);
+        MethodHandle target = handler.target();
+        if (target == null) return noOpSite(type);
+        if (!target.type().equals(type)) {
             throw new IllegalStateException("hook " + id + " has handler type "
-                + handler.target.type() + ", requested " + type);
+                + target.type() + ", requested " + type);
         }
 
         MethodHandle reporter = MethodHandles.insertArguments(
             REPORT_FAILURE.bindTo(this), 0, Integer.valueOf(id));
         reporter = MethodHandles.dropArguments(reporter, 1, type.parameterList());
-        MethodHandle guarded = MethodHandles.catchException(handler.target, Throwable.class, reporter);
-        return new ConstantCallSite(guarded);
+        MethodHandle guarded = MethodHandles.catchException(target, Throwable.class, reporter);
+        return handler.link(guarded, noOp(type));
     }
 
     private static MethodHandle noOp(MethodType type) {
         return MethodHandles.dropArguments(NO_OP, 0, type.parameterList());
+    }
+
+    private static CallSite noOpSite(MethodType type) {
+        MutableCallSite site = new MutableCallSite(type);
+        site.setTarget(noOp(type));
+        return site;
     }
 
     private static void noOp() {}
@@ -96,10 +108,37 @@ public final class LateMixinDispatcher {
     }
 
     private static final class Handler {
-        final MethodHandle target;
+        MethodHandle target;
+        private final List<MutableCallSite> sites = new ArrayList<MutableCallSite>();
+        private boolean active = true;
 
         Handler(MethodHandle target) {
             this.target = target;
+        }
+
+        synchronized MethodHandle target() {
+            return active ? target : null;
+        }
+
+        synchronized CallSite link(MethodHandle linked, MethodHandle fallback) {
+            MutableCallSite site = new MutableCallSite(linked.type());
+            if (active) {
+                site.setTarget(linked);
+                sites.add(site);
+            } else {
+                site.setTarget(fallback);
+            }
+            return site;
+        }
+
+        synchronized void sever() {
+            if (!active) return;
+            active = false;
+            MutableCallSite[] changed = sites.toArray(new MutableCallSite[sites.size()]);
+            for (MutableCallSite site : changed) site.setTarget(noOp(site.type()));
+            if (changed.length != 0) MutableCallSite.syncAll(changed);
+            sites.clear();
+            target = null;
         }
     }
 }

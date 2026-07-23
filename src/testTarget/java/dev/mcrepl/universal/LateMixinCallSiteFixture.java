@@ -1,0 +1,85 @@
+package dev.mcrepl.universal;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.lang.invoke.CallSite;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodType;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
+
+/** Proves that uninstall severs linked sites and releases the payload class loader. */
+public final class LateMixinCallSiteFixture {
+    private static final String HANDLER = "dev.mcrepl.universal.DisposableLateMixinHandler";
+    private static final String RESOURCE =
+        "/dev/mcrepl/universal/DisposableLateMixinHandler.class";
+    private static final String PROPERTY = "mcrepl.fixture.mutable-call-site";
+
+    private LateMixinCallSiteFixture() {}
+
+    public static void main(String[] arguments) throws Throwable {
+        System.clearProperty(PROPERTY);
+        WeakReference<ClassLoader> loader = exercise();
+        for (int attempt = 0; attempt < 100 && loader.get() != null; attempt++) {
+            System.gc();
+            System.runFinalization();
+            Thread.sleep(10L);
+        }
+        check(loader.get() == null, "severed call site releases disposable payload loader");
+        System.clearProperty(PROPERTY);
+        System.out.println("PASS: severable exact-typed Mixin call sites");
+    }
+
+    private static WeakReference<ClassLoader> exercise() throws Throwable {
+        final byte[] bytes = resourceBytes();
+        ClassLoader parent = LateMixinCallSiteFixture.class.getClassLoader();
+        ClassLoader disposable = new ClassLoader(parent) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve)
+                throws ClassNotFoundException {
+                if (!HANDLER.equals(name)) return super.loadClass(name, resolve);
+                synchronized (getClassLoadingLock(name)) {
+                    Class<?> loaded = findLoadedClass(name);
+                    if (loaded == null) loaded = defineClass(name, bytes, 0, bytes.length);
+                    if (resolve) resolveClass(loaded);
+                    return loaded;
+                }
+            }
+        };
+        Class<?> handlerClass = Class.forName(HANDLER, true, disposable);
+        Method handler = handlerClass.getDeclaredMethod("accept", String.class);
+        LateMixinDispatcher dispatcher = new LateMixinDispatcher();
+        int hookId = 7171;
+        dispatcher.register(hookId, handler);
+        CallSite site = dispatcher.link(
+            hookId, MethodType.methodType(Void.TYPE, String.class));
+        MethodHandle invoker = site.dynamicInvoker();
+        invoker.invokeExact("linked");
+        check("linked".equals(System.getProperty(PROPERTY)), "linked handler dispatches");
+
+        dispatcher.unregister(hookId);
+        invoker.invokeExact("stale");
+        check("linked".equals(System.getProperty(PROPERTY)),
+            "unregistered call site is synchronously retargeted to no-op");
+        dispatcher.close();
+        return new WeakReference<ClassLoader>(disposable);
+    }
+
+    private static byte[] resourceBytes() throws Exception {
+        InputStream input = LateMixinCallSiteFixture.class.getResourceAsStream(RESOURCE);
+        if (input == null) throw new IllegalStateException("missing fixture resource " + RESOURCE);
+        try {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) >= 0) output.write(buffer, 0, count);
+            return output.toByteArray();
+        } finally {
+            input.close();
+        }
+    }
+
+    private static void check(boolean condition, String label) {
+        if (!condition) throw new AssertionError("failed: " + label);
+    }
+}

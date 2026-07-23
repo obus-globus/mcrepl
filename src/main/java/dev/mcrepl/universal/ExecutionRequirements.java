@@ -12,7 +12,7 @@ import org.objectweb.asm.Opcodes;
 /** Exact execution capabilities inferred by the CLI and enforced again by the target endpoint. */
 final class ExecutionRequirements {
     static final int MIXIN_API_VERSION = 2;
-    static final int MANAGED_LIFECYCLE_VERSION = 1;
+    static final int MANAGED_LIFECYCLE_VERSION = 2;
     static final ExecutionRequirements NONE = new ExecutionRequirements(false, 0, 0);
 
     private static final String MIXIN_DESCRIPTOR = "Ldev/mcrepl/api/mixin/Mixin;";

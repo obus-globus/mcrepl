@@ -34,8 +34,7 @@ final class SourceCommand {
         System.out.println("Options:");
         if (execute) {
             System.out.println("  --mode=async|client-main|server-main  Execution lane; default: async.");
-            System.out.println("  --method=<name>                       Entry method; default: run.");
-            System.out.println("  --replace                             Uninstall the same entry class before running.");
+            System.out.println("  --replace                             Atomically replace the same entry class.");
         } else {
             System.out.println("  --out=<classes.jar>                   Required output archive path.");
         }
@@ -50,7 +49,10 @@ final class SourceCommand {
         System.out.println("  --offline                             Forbid mapping/artifact downloads.");
         System.out.println("  --refresh                             Refresh remote provider references; conflicts with --offline.");
         System.out.println("  --verbose                             Print compiler, classpath, classes, and mapping profile.");
-        if (execute) Main.entryMethodUsage();
+        if (execute) {
+            System.out.println();
+            System.out.println("The entry class must declare run() or run(java.util.Map<String, Object> context).");
+        }
         System.out.println();
         System.out.println("Mapped source data is downloaded on demand and cached; it is not embedded in mcrepl.jar.");
         System.out.println("Compilation requires an in-process JDK compiler or --javac; the target may run on a JRE.");
@@ -124,12 +126,10 @@ final class SourceCommand {
                 Map<String, Object> target = Json.decodeObject(
                     Main.request(options.pid, "GET", "/target", null));
                 CapabilityNegotiation.ensure(options.pid, prepared.requirements, target);
-                if (options.replace) {
-                    LifecycleCommand.uninstallIfPresent(options.pid, entryClass);
-                }
                 String path = "/exec?class=" + Main.encode(entryClass)
-                    + "&method=" + Main.encode(options.method)
-                    + "&mode=" + Main.encode(options.mode);
+                    + "&method=run"
+                    + "&mode=" + Main.encode(options.mode)
+                    + (options.replace ? "&replace=true" : "");
                 System.out.println(Main.request(
                     options.pid, "POST", path, archive, SubmissionArchive.CONTENT_TYPE));
             } else {
@@ -247,7 +247,6 @@ final class SourceCommand {
         String pid;
         File source;
         String mode = "async";
-        String method = "run";
         String className;
         String sourceNamespace = "runtime";
         final List<File> classpath = new ArrayList<File>();
@@ -273,9 +272,6 @@ final class SourceCommand {
                 if (argument.startsWith("--mode=")) {
                     if (!execute) throw new IllegalArgumentException("--mode applies to run, not prepare");
                     result.mode = argument.substring(7);
-                } else if (argument.startsWith("--method=")) {
-                    if (!execute) throw new IllegalArgumentException("--method applies to run, not prepare");
-                    result.method = argument.substring(9);
                 } else if (argument.startsWith("--class=")) result.className = argument.substring(8);
                 else if (argument.startsWith("--source-namespace=")) {
                     result.sourceNamespace = argument.substring("--source-namespace=".length());

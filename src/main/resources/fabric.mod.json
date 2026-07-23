@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "mcrepl",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "name": "mcREPL",
   "description": "Universal in-process REPL runtime for Minecraft.",
   "environment": "*",
