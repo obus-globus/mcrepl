@@ -136,7 +136,10 @@ measuring scheduling, actual section-compile time and failures, synchronous rebu
 upload-drain seams. Its payload-owned compiler is installed once during dispatcher construction,
 so compilation profiling is an ordinary virtual call with no per-compile reflection, Mixin
 callback, or side-state lookup. Installation's renderer rebuild immediately supplies a real
-visible-section workload. It checks on the Fabric, Forge, NeoForge, and Vanilla 1.21.3 clients:
+visible-section workload. The first real optimization independently adapts Embeddium's reusable
+pose-stack strategy: each section compile receives a payload-owned stack that recycles its pose and
+matrix objects instead of allocating them once per rendered block. It checks on the Fabric, Forge,
+NeoForge, and Vanilla 1.21.3 clients:
 
 ```text
 java -jar mcrepl.jar check repls/PerfRepl.java

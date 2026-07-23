@@ -1,3 +1,4 @@
+import com.mojang.blaze3d.vertex.PoseStack;
 import dev.mcrepl.api.ReplTarget;
 import dev.mcrepl.api.mixin.At;
 import dev.mcrepl.api.mixin.Mixin;
@@ -12,8 +13,10 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import perfrepl.ProfiledSectionRenderDispatcher;
+import perfrepl.ReusingPoseStack;
 
 /**
  * First payload-owned chunk-renderer prototype.
@@ -41,7 +44,7 @@ public final class PerfRepl {
             public void run() {
                 recreateDispatcher(true);
             }
-        }, DispatcherFactoryMixin.class);
+        }, DispatcherFactoryMixin.class, SectionPoseStackMixin.class);
     }
 
     /**
@@ -167,4 +170,30 @@ public final class PerfRepl {
         }
     }
 
+    /**
+     * Section compilation pushes and pops one pose for nearly every rendered
+     * block. Vanilla allocates a pose and two matrices for every push. A
+     * section-local reusable stack preserves the same public behavior while
+     * recycling those entries after pop.
+     */
+    @Mixin(SectionCompiler.class)
+    static final class SectionPoseStackMixin {
+        private SectionPoseStackMixin() {}
+
+        @Redirect(
+            method = "compile",
+            descriptor =
+                "(Lnet/minecraft/core/SectionPos;"
+                    + "Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;"
+                    + "Lcom/mojang/blaze3d/vertex/VertexSorting;"
+                    + "Lnet/minecraft/client/renderer/SectionBufferBuilderPack;)"
+                    + "Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;",
+            at = @At(
+                value = "NEW",
+                owner = PoseStack.class,
+                ordinal = 0))
+        static PoseStack createReusablePoseStack() {
+            return new ReusingPoseStack();
+        }
+    }
 }

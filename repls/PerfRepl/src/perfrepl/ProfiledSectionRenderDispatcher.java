@@ -105,6 +105,8 @@ public final class ProfiledSectionRenderDispatcher extends SectionRenderDispatch
             + " compiles=" + compileCalls.sum()
             + " compileFailures=" + compileFailures.sum()
             + " compileMs=" + nanosToMillis(compileNanos.sum())
+            + " poseFresh=" + ReusingPoseStack.freshEntries()
+            + " poseReused=" + ReusingPoseStack.reusedEntries()
             + " syncRebuilds=" + synchronousRebuilds.sum()
             + " syncRebuildMs=" + nanosToMillis(synchronousRebuildNanos.sum())
             + " uploadDrains=" + uploadDrains.sum()
