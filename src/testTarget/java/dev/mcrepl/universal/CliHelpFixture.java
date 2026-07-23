@@ -24,6 +24,7 @@ public final class CliHelpFixture {
             "all source namespaces");
         check(run.contains("--mode=async|client-main|server-main"), "execution modes");
         check(run.contains("--method=<name>"), "source method option");
+        check(run.contains("--replace"), "explicit replacement option");
         check(run.contains("<method>(java.util.Map<String, Object> context)"),
             "entry method context signature");
 
@@ -46,6 +47,11 @@ public final class CliHelpFixture {
         check(exec.contains("<pid|+>"), "automatic PID syntax");
         check(exec.contains("non-static method requires an accessible no-argument constructor"),
             "instance method contract");
+
+        String installed = capture("installed", "--help");
+        check(installed.contains("installed <pid|+>"), "installed-list command");
+        String uninstall = capture("uninstall", "--help");
+        check(uninstall.contains("uninstall <pid|+> <entry-class>"), "explicit uninstall command");
 
         String mappings = capture("mappings", "status", "--help");
         check(mappings.equals(capture("help", "mappings", "status")),

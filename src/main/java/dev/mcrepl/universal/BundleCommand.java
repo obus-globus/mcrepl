@@ -16,10 +16,12 @@ final class BundleCommand {
         }
         String method = "run";
         String mode = "async";
+        boolean replace = false;
         for (int index = 2; index < arguments.length; index++) {
             String argument = arguments[index];
             if (argument.startsWith("--method=")) method = argument.substring("--method=".length());
             else if (argument.startsWith("--mode=")) mode = argument.substring("--mode=".length());
+            else if ("--replace".equals(argument)) replace = true;
             else throw new IllegalArgumentException("unknown bundle execution option: " + argument);
         }
         if (!"async".equals(mode) && !"client-main".equals(mode) && !"server-main".equals(mode)) {
@@ -36,6 +38,7 @@ final class BundleCommand {
         if (capable != info) selected = UniversalBundle.select(bundle, capable);
         System.err.println("[mcrepl] selected universal target=" + selected.selector
             + " sourceSha256=" + selected.sourceSha256);
+        if (replace) LifecycleCommand.uninstallIfPresent(pid, selected.entryClass);
         String path = "/exec?class=" + Main.encode(selected.entryClass)
             + "&method=" + Main.encode(method)
             + "&mode=" + Main.encode(mode);

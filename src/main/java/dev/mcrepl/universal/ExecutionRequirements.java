@@ -11,29 +11,45 @@ import org.objectweb.asm.Opcodes;
 
 /** Exact execution capabilities inferred by the CLI and enforced again by the target endpoint. */
 final class ExecutionRequirements {
-    static final int MIXIN_API_VERSION = 1;
-    static final ExecutionRequirements NONE = new ExecutionRequirements(false, 0);
+    static final int MIXIN_API_VERSION = 2;
+    static final int MANAGED_LIFECYCLE_VERSION = 1;
+    static final ExecutionRequirements NONE = new ExecutionRequirements(false, 0, 0);
 
     private static final String MIXIN_DESCRIPTOR = "Ldev/mcrepl/api/mixin/Mixin;";
 
     final boolean instrumentation;
     final int mixinApi;
+    final int managedLifecycle;
 
     ExecutionRequirements(boolean instrumentation, int mixinApi) {
+        this(instrumentation, mixinApi, mixinApi > 0 ? MANAGED_LIFECYCLE_VERSION : 0);
+    }
+
+    ExecutionRequirements(boolean instrumentation, int mixinApi, int managedLifecycle) {
         if (mixinApi < 0) throw new IllegalArgumentException("Mixin API requirement cannot be negative");
+        if (managedLifecycle < 0) {
+            throw new IllegalArgumentException("managed lifecycle requirement cannot be negative");
+        }
+        if (mixinApi > 0 && managedLifecycle == 0) {
+            throw new IllegalArgumentException("Mixin API requires managed lifecycle support");
+        }
         this.instrumentation = instrumentation || mixinApi > 0;
         this.mixinApi = mixinApi;
+        this.managedLifecycle = managedLifecycle;
     }
 
     static ExecutionRequirements fromClasses(Map<String, byte[]> classes) {
         boolean mixins = false;
+        boolean cleanup = false;
         for (byte[] bytes : classes.values()) {
-            if (hasMixinAnnotation(bytes)) {
-                mixins = true;
-                break;
-            }
+            ClassRequirements found = inspect(bytes);
+            mixins |= found.mixin;
+            cleanup |= found.cleanup;
         }
-        return mixins ? new ExecutionRequirements(true, MIXIN_API_VERSION) : NONE;
+        return mixins || cleanup
+            ? new ExecutionRequirements(
+                mixins, mixins ? MIXIN_API_VERSION : 0, MANAGED_LIFECYCLE_VERSION)
+            : NONE;
     }
 
     static ExecutionRequirements decode(Object value) {
@@ -43,7 +59,8 @@ final class ExecutionRequirements {
         @SuppressWarnings("unchecked")
         Map<String, Object> map = (Map<String, Object>) value;
         for (String key : map.keySet()) {
-            if (!"instrumentation".equals(key) && !"mixinApi".equals(key)) {
+            if (!"instrumentation".equals(key) && !"mixinApi".equals(key)
+                && !"managedLifecycle".equals(key)) {
                 throw new IllegalArgumentException("unknown execution requirement " + key);
             }
         }
@@ -59,8 +76,16 @@ final class ExecutionRequirements {
         if (mixin < 0 || mixin > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Mixin API requirement is outside integer range");
         }
+        Object rawLifecycle = map.get("managedLifecycle");
+        if (!(rawLifecycle instanceof Number)) {
+            throw new IllegalArgumentException("managed lifecycle requirement is absent or invalid");
+        }
+        long lifecycle = ((Number) rawLifecycle).longValue();
+        if (lifecycle < 0 || lifecycle > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("managed lifecycle requirement is outside integer range");
+        }
         ExecutionRequirements result = new ExecutionRequirements(
-            ((Boolean) rawInstrumentation).booleanValue(), (int) mixin);
+            ((Boolean) rawInstrumentation).booleanValue(), (int) mixin, (int) lifecycle);
         if (result.instrumentation != ((Boolean) rawInstrumentation).booleanValue()) {
             throw new IllegalArgumentException("Mixin API requires instrumentation=true");
         }
@@ -71,6 +96,7 @@ final class ExecutionRequirements {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("instrumentation", Boolean.valueOf(instrumentation));
         result.put("mixinApi", Integer.valueOf(mixinApi));
+        result.put("managedLifecycle", Integer.valueOf(managedLifecycle));
         return result;
     }
 
@@ -78,11 +104,12 @@ final class ExecutionRequirements {
         if (other == null) return this;
         return new ExecutionRequirements(
             instrumentation || other.instrumentation,
-            Math.max(mixinApi, other.mixinApi));
+            Math.max(mixinApi, other.mixinApi),
+            Math.max(managedLifecycle, other.managedLifecycle));
     }
 
     boolean isEmpty() {
-        return !instrumentation && mixinApi == 0;
+        return !instrumentation && mixinApi == 0 && managedLifecycle == 0;
     }
 
     List<String> missingFrom(Map<String, Object> targetInfo) {
@@ -100,18 +127,50 @@ final class ExecutionRequirements {
         Object availableMixin = capabilities.get("mixinApi");
         int version = availableMixin instanceof Number ? ((Number) availableMixin).intValue() : 0;
         if (mixinApi > version) missing.add("mixinApi>=" + mixinApi);
+        Object availableLifecycle = capabilities.get("managedLifecycle");
+        int lifecycleVersion = availableLifecycle instanceof Number
+            ? ((Number) availableLifecycle).intValue() : 0;
+        if (managedLifecycle > lifecycleVersion) {
+            missing.add("managedLifecycle>=" + managedLifecycle);
+        }
         return missing;
     }
 
-    private static boolean hasMixinAnnotation(byte[] bytes) {
-        final boolean[] found = new boolean[1];
+    private static ClassRequirements inspect(byte[] bytes) {
+        final boolean[] mixin = new boolean[1];
+        final boolean[] cleanup = new boolean[1];
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
-                if (MIXIN_DESCRIPTOR.equals(descriptor)) found[0] = true;
+                if (MIXIN_DESCRIPTOR.equals(descriptor)) mixin[0] = true;
+                return null;
+            }
+
+            @Override
+            public org.objectweb.asm.MethodVisitor visitMethod(
+                int access,
+                String name,
+                String descriptor,
+                String signature,
+                String[] exceptions) {
+                if ("uninstall".equals(name)
+                    && descriptor.startsWith("(Ljava/util/Map;)")
+                    && (access & Opcodes.ACC_STATIC) != 0) {
+                    cleanup[0] = true;
+                }
                 return null;
             }
         }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        return found[0];
+        return new ClassRequirements(mixin[0], cleanup[0]);
+    }
+
+    private static final class ClassRequirements {
+        final boolean mixin;
+        final boolean cleanup;
+
+        ClassRequirements(boolean mixin, boolean cleanup) {
+            this.mixin = mixin;
+            this.cleanup = cleanup;
+        }
     }
 }

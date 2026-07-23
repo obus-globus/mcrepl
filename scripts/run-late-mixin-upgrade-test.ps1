@@ -8,6 +8,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $jar = Join-Path $root 'build\libs\mcrepl.jar'
 $targetClasses = Join-Path $root 'build\classes\java\testTarget'
 $source = Join-Path $root 'src\testSource\java\spike\LateMixinSnippet.java'
+$oneShotSource = Join-Path $root 'src\testSnippet\java\spike\RuntimeSourceSnippet.java'
 $target = $null
 
 function Invoke-McRepl {
@@ -21,6 +22,15 @@ function Invoke-McRepl {
         throw "mcREPL returned no JSON: $($lines -join [Environment]::NewLine)"
     }
     return $jsonLine.ToString() | ConvertFrom-Json
+}
+
+function Invoke-McReplFailure {
+    param([string[]]$Arguments)
+    $lines = @(& $Java -jar $jar @Arguments 2>&1)
+    if ($LASTEXITCODE -eq 0) {
+        throw "mcREPL unexpectedly succeeded: $($lines -join [Environment]::NewLine)"
+    }
+    return $lines -join [Environment]::NewLine
 }
 
 try {
@@ -72,8 +82,11 @@ try {
         '--source-namespace=runtime',
         '--mode=async'
     )
-    if ($enabled.result -notmatch '^\{status=enabled,') {
+    if ($enabled.result -notmatch '^\{status=installed,') {
         throw "first execution did not enable the hook: $($enabled | ConvertTo-Json -Compress -Depth 20)"
+    }
+    if ($enabled.installed -ne $true -or $enabled.installationIdentity -ne 'spike.LateMixinSnippet') {
+        throw "first execution did not commit the expected installation: $($enabled | ConvertTo-Json -Compress -Depth 20)"
     }
     if ($enabled.result -notmatch ';callsBefore=(\d+);callsAfter=(\d+)$') {
         throw "installed hook returned no dispatch counters: $($enabled | ConvertTo-Json -Compress -Depth 20)"
@@ -92,26 +105,78 @@ try {
         throw "expected one installed transaction, got $($after.mixins.transactions)"
     }
 
-    $disabled = Invoke-McRepl @(
+    $listed = Invoke-McRepl @('installed', $pidText)
+    if ($listed.count -ne 1 -or $listed.installed[0].identity -ne 'spike.LateMixinSnippet') {
+        throw "installed did not list the resident REPL: $($listed | ConvertTo-Json -Compress -Depth 20)"
+    }
+
+    $conflict = Invoke-McReplFailure @(
         'run', $pidText, $source,
         '--source-namespace=runtime',
         '--mode=async'
     )
-    if ($disabled.result -notmatch '^\{status=disabled,') {
-        throw "second execution did not disable the hook: $($disabled | ConvertTo-Json -Compress -Depth 20)"
+    if ($conflict -notmatch 'HTTP 409:' -or $conflict -notmatch 'already-installed') {
+        throw "duplicate default run did not fail as an installed conflict: $conflict"
     }
-    if ($disabled.result -notmatch ';callsBefore=(\d+);callsAfter=(\d+)$') {
-        throw "disabled hook returned no dispatch counters: $($disabled | ConvertTo-Json -Compress -Depth 20)"
+
+    $disabled = Invoke-McRepl @('uninstall', $pidText, 'spike.LateMixinSnippet')
+    if ($disabled.status -ne 'uninstalled' -or $disabled.cleanupResult -notmatch '^cleanup=1;mode=async$') {
+        throw "explicit uninstall did not run cleanup: $($disabled | ConvertTo-Json -Compress -Depth 20)"
     }
-    if ([int]$Matches[2] -ne [int]$Matches[1]) {
-        throw "disabled hook continued dispatching: $($disabled | ConvertTo-Json -Compress -Depth 20)"
+    $afterDisable = Invoke-McRepl @('info', $pidText)
+    if ($afterDisable.mixins.transactions -ne 0 -or $afterDisable.installedRepls.count -ne 0) {
+        throw "explicit uninstall left resident state: $($afterDisable | ConvertTo-Json -Compress -Depth 20)"
+    }
+
+    $failedRun = Invoke-McReplFailure @(
+        'run', $pidText, $source,
+        '--source-namespace=runtime',
+        '--mode=async',
+        '--method=fail'
+    )
+    if ($failedRun -notmatch 'intentional lifecycle rollback failure') {
+        throw "intentional failed run did not report its cause: $failedRun"
+    }
+    $afterFailedRun = Invoke-McRepl @('info', $pidText)
+    if ($afterFailedRun.mixins.transactions -ne 0 -or $afterFailedRun.installedRepls.count -ne 0) {
+        throw "failed run was not rolled back: $($afterFailedRun | ConvertTo-Json -Compress -Depth 20)"
+    }
+
+    foreach ($attempt in 1..2) {
+        $oneShot = Invoke-McRepl @(
+            'run', $pidText, $oneShotSource,
+            '--source-namespace=runtime',
+            '--mode=async'
+        )
+        if ($oneShot.installed -ne $false -or $oneShot.result -ne 'runtime-source+sibling+nested;mode=async') {
+            throw "one-shot attempt $attempt was unexpectedly retained: $($oneShot | ConvertTo-Json -Compress -Depth 20)"
+        }
+    }
+
+    $reinstalled = Invoke-McRepl @(
+        'run', $pidText, $source,
+        '--source-namespace=runtime',
+        '--mode=async'
+    )
+    if ($reinstalled.installed -ne $true) {
+        throw "clean reinstall failed: $($reinstalled | ConvertTo-Json -Compress -Depth 20)"
+    }
+
+    $replaced = Invoke-McRepl @(
+        'run', $pidText, $source,
+        '--source-namespace=runtime',
+        '--mode=async',
+        '--replace'
+    )
+    if ($replaced.installed -ne $true -or $replaced.installationIdentity -ne 'spike.LateMixinSnippet') {
+        throw "--replace did not reinstall the resident REPL: $($replaced | ConvertTo-Json -Compress -Depth 20)"
     }
 
     $stopped = Invoke-McRepl @('stop', $pidText)
-    if ($stopped.restorationVerified -ne $true) {
+    if ($stopped.restorationVerified -ne $true -or $stopped.installedRepls.count -ne 0) {
         throw "stop did not verify restoration: $($stopped | ConvertTo-Json -Compress -Depth 20)"
     }
-    Write-Host "PASS: mod-only auto-upgrade, post-load dispatch, toggle removal, and restoration pid=$pidText"
+    Write-Host "PASS: mod-only upgrade, create-only/one-shot run, rollback, uninstall, replace, cleanup, and restoration pid=$pidText"
 } finally {
     if ($null -ne $target -and -not $target.HasExited) {
         $target.Kill($true)

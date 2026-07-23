@@ -35,6 +35,7 @@ final class SourceCommand {
         if (execute) {
             System.out.println("  --mode=async|client-main|server-main  Execution lane; default: async.");
             System.out.println("  --method=<name>                       Entry method; default: run.");
+            System.out.println("  --replace                             Uninstall the same entry class before running.");
         } else {
             System.out.println("  --out=<classes.jar>                   Required output archive path.");
         }
@@ -123,6 +124,9 @@ final class SourceCommand {
                 Map<String, Object> target = Json.decodeObject(
                     Main.request(options.pid, "GET", "/target", null));
                 CapabilityNegotiation.ensure(options.pid, prepared.requirements, target);
+                if (options.replace) {
+                    LifecycleCommand.uninstallIfPresent(options.pid, entryClass);
+                }
                 String path = "/exec?class=" + Main.encode(entryClass)
                     + "&method=" + Main.encode(options.method)
                     + "&mode=" + Main.encode(options.mode);
@@ -255,6 +259,7 @@ final class SourceCommand {
         boolean offline;
         boolean refresh;
         boolean verbose;
+        boolean replace;
 
         static Options parse(String[] arguments, boolean execute) throws IOException {
             if (arguments.length < 2) {
@@ -295,6 +300,10 @@ final class SourceCommand {
                 } else if ("--offline".equals(argument)) result.offline = true;
                 else if ("--refresh".equals(argument)) result.refresh = true;
                 else if ("--verbose".equals(argument)) result.verbose = true;
+                else if ("--replace".equals(argument)) {
+                    if (!execute) throw new IllegalArgumentException("--replace applies to run, not prepare");
+                    result.replace = true;
+                }
                 else throw new IllegalArgumentException("unknown source option: " + argument);
             }
             if (!result.source.isFile()) throw new IllegalArgumentException("source not found: " + result.source);

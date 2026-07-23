@@ -90,7 +90,9 @@ and a later abilities sync can clear the change.
 
 [`repls/PlayerESP.java`](repls/PlayerESP.java) demonstrates persistent post-load hooks. It uses one
 source file and typed API branches to draw player AABBs across the same complete client catalog.
-Re-running it toggles the transaction off; `stop` also removes it and verifies restoration. The
+The default `run` is create-only, so re-running it reports an installed-identity conflict. Use
+`uninstall <pid|+> PlayerESP` to remove it, or `run ... --replace` for an explicit remove-then-run.
+`stop` also removes it and verifies restoration. The
 1.21.11+/26.2 branch uses Vanilla's always-on-top gizmos, while classic releases use an immediate
 always-on-top line pass. Intermediate releases retain Vanilla's line format, shaders, and batching
 but use a no-depth render state/pipeline, so every branch remains visible through terrain:
@@ -99,6 +101,8 @@ but use a no-depth render state/pipeline, so every branch remains visible throug
 java -jar mcrepl.jar check repls/PlayerESP.java --minecraft=1.21.4
 java -jar mcrepl.jar build repls/PlayerESP.java
 java -jar mcrepl.jar run <pid> repls/PlayerESP.mcrepl --mode=client-main
+java -jar mcrepl.jar installed <pid>
+java -jar mcrepl.jar uninstall <pid> PlayerESP
 ```
 
 Its `dev.mcrepl.api.mixin` annotations intentionally implement a small post-classload-safe subset,
@@ -233,7 +237,9 @@ requests survive long resource reloads before the first usable client tick.
 Ordinary attach and asynchronous submissions do not transform Minecraft classes. A synchronized
 server-main or client-main hook is selected and installed lazily by the first request for that lane,
 then reused by later requests. A submission using mcREPL Mixins explicitly opts into post-load class
-retransformation. `stop` removes every mcREPL transformer, retransforms the affected targets,
+retransformation. Persistent submissions are retained under their entry-class identity and may
+declare `public static uninstall(Map<String, Object>)` for payload-owned cleanup. `stop` removes
+installed submissions before every mcREPL transformer, retransforms the affected targets,
 verifies that its bridge calls are absent, and returns the restoration ledger before closing the
 endpoint.
 

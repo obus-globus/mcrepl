@@ -58,6 +58,8 @@ final class HttpExecutionService {
         created.createContext("/target", new TargetHandler());
         created.createContext("/info", new InfoHandler());
         created.createContext("/exec", new ExecHandler());
+        created.createContext("/installed", new InstalledHandler());
+        created.createContext("/uninstall", new UninstallHandler());
         created.createContext("/stop", new StopHandler());
         try {
             created.start();
@@ -259,7 +261,7 @@ final class HttpExecutionService {
                 Future<Map<String, Object>> submitted;
                 try {
                     submitted = currentExecution.submit(new ExecuteRequest(
-                        submission, className, methodName, executionMode));
+                        submission, className, methodName, executionMode, sha256(bytes)));
                 } catch (RejectedExecutionException saturated) {
                     send(exchange, 503, map("ok", Boolean.FALSE,
                         "error", "execution queue is full; existing snippets may be nonterminating"));
@@ -274,6 +276,89 @@ final class HttpExecutionService {
                     return;
                 } catch (ExecutionException impossible) {
                     response = failure(impossible.getCause());
+                }
+                int status = Boolean.TRUE.equals(response.get("ok")) ? 200
+                    : "already-installed".equals(response.get("code")) ? 409
+                    : Boolean.TRUE.equals(response.get("timedOut")) ? 504 : 500;
+                send(exchange, status, response);
+            } catch (IllegalArgumentException badRequest) {
+                send(exchange, 400, map("ok", Boolean.FALSE, "error", badRequest.toString()));
+            } catch (Throwable failure) {
+                send(exchange, 500, failure(failure));
+            } finally {
+                exchange.close();
+            }
+        }
+    }
+
+    private final class InstalledHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            try {
+                if (!authenticate(exchange)) return;
+                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "GET required"));
+                    return;
+                }
+                send(exchange, 200, control.installedReplManager().snapshot());
+            } finally {
+                exchange.close();
+            }
+        }
+    }
+
+    private final class UninstallHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            try {
+                if (!authenticate(exchange)) return;
+                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "POST required"));
+                    return;
+                }
+                Map<String, String> query = query(exchange.getRequestURI());
+                String identity = query.get("class");
+                boolean ifPresent = "true".equalsIgnoreCase(query.get("ifPresent"));
+                if (identity == null || identity.isEmpty()) {
+                    send(exchange, 400, map(
+                        "ok", Boolean.FALSE, "error", "missing class query parameter"));
+                    return;
+                }
+                String mode = control.installedReplManager().executionMode(identity);
+                if (mode == null) {
+                    Map<String, Object> absent = map(
+                        "ok", Boolean.valueOf(ifPresent),
+                        "status", "not-installed",
+                        "identity", identity);
+                    if (!ifPresent) absent.put("error", "REPL " + identity + " is not installed");
+                    send(exchange, ifPresent ? 200 : 404, absent);
+                    return;
+                }
+                ExecutorService currentExecution = executionExecutor;
+                if (currentExecution == null) {
+                    send(exchange, 503, map(
+                        "ok", Boolean.FALSE, "error", "execution service is stopping"));
+                    return;
+                }
+                Future<Map<String, Object>> submitted;
+                try {
+                    submitted = currentExecution.submit(new UninstallRequest(identity, mode));
+                } catch (RejectedExecutionException saturated) {
+                    send(exchange, 503, map(
+                        "ok", Boolean.FALSE,
+                        "error", "execution queue is full; existing snippets may be nonterminating"));
+                    return;
+                }
+                Map<String, Object> response;
+                try {
+                    response = submitted.get();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    send(exchange, 503, map(
+                        "ok", Boolean.FALSE, "error", "request interrupted; result unknown"));
+                    return;
+                } catch (ExecutionException failure) {
+                    response = executionFailure(failure.getCause());
                 }
                 int status = Boolean.TRUE.equals(response.get("ok")) ? 200
                     : Boolean.TRUE.equals(response.get("timedOut")) ? 504 : 500;
@@ -322,99 +407,100 @@ final class HttpExecutionService {
         SubmissionArchive.Decoded submission,
         String className,
         String methodName,
-        final String executionMode) {
+        final String executionMode,
+        final String payloadSha256) {
         long start = System.nanoTime();
         try {
             SubmissionClassLoader loader = new SubmissionClassLoader(
                 control.gameClassLoader(), submission.classes);
             final Class<?> snippet = loader.loadSubmitted(className);
             Method selectedMethod;
-            boolean selectedMapMethod;
             try {
                 selectedMethod = snippet.getDeclaredMethod(methodName, Map.class);
-                selectedMapMethod = true;
             } catch (NoSuchMethodException noMapMethod) {
                 selectedMethod = snippet.getDeclaredMethod(methodName);
-                selectedMapMethod = false;
             }
             final Method method = selectedMethod;
-            final boolean mapMethod = selectedMapMethod;
             method.setAccessible(true);
+            final Method cleanupMethod = cleanupMethod(snippet);
             Callable<ExecutionOutcome> invocation = new Callable<ExecutionOutcome>() {
                 @Override
                 public ExecutionOutcome call() throws Exception {
-                    try {
-                        Object instance = Modifier.isStatic(method.getModifiers())
-                            ? null : snippet.getDeclaredConstructor().newInstance();
-                        Object result = mapMethod
-                            ? method.invoke(instance, context(executionMode))
-                            : method.invoke(instance);
-                        Thread thread = Thread.currentThread();
-                        return new ExecutionOutcome(result, thread.getName(), thread.getId());
-                    } catch (InvocationTargetException failure) {
-                        Throwable cause = failure.getCause();
-                        if (cause instanceof Exception) throw (Exception) cause;
-                        if (cause instanceof Error) throw (Error) cause;
-                        throw failure;
-                    }
+                    InstalledReplManager.RunOutcome result = control.installedReplManager().run(
+                        className,
+                        payloadSha256,
+                        submission.classes.size(),
+                        submission.maximumClassMajor,
+                        loader,
+                        snippet,
+                        method,
+                        cleanupMethod,
+                        executionMode);
+                    Thread thread = Thread.currentThread();
+                    return new ExecutionOutcome(
+                        result.result, thread.getName(), thread.getId(),
+                        result.installed, result.identity);
                 }
             };
-            ExecutionOutcome outcome;
-            if ("server-main".equals(executionMode)) {
-                outcome = control.executeServerMain(
-                    invocation, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
-            } else if ("client-main".equals(executionMode)) {
-                outcome = control.executeClientMain(
-                    invocation, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
-            } else {
-                outcome = invocation.call();
-            }
-            Map<String, Object> response = map("ok", Boolean.TRUE, "result", String.valueOf(outcome.result));
+            ExecutionOutcome outcome = control.executeMode(
+                invocation, executionMode, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
+            Map<String, Object> response = map("ok", Boolean.TRUE, "result", safeString(outcome.result));
             response.put("classMajor", Integer.valueOf(submission.maximumClassMajor));
             response.put("classCount", Integer.valueOf(submission.classes.size()));
             response.put("executionMode", executionMode);
             response.put("threadName", outcome.threadName);
             response.put("threadId", Long.valueOf(outcome.threadId));
+            response.put("installed", Boolean.valueOf(outcome.installed));
+            if (outcome.installed) response.put("installationIdentity", outcome.identity);
             response.put("durationMs", Long.valueOf((System.nanoTime() - start) / 1_000_000L));
             return response;
         } catch (Throwable failure) {
             Throwable real = failure;
             while (real instanceof InvocationTargetException && real.getCause() != null) real = real.getCause();
-            Map<String, Object> response = failure(real);
-            if (real instanceof TimeoutException) response.put("timedOut", Boolean.TRUE);
-            if (real instanceof MainThreadDispatcher.ExecutionStartedTimeoutException) {
-                MainThreadDispatcher.ExecutionStartedTimeoutException started =
-                    (MainThreadDispatcher.ExecutionStartedTimeoutException) real;
-                response.put("executionState", "running-result-unknown");
-                response.put("taskId", Long.valueOf(started.taskId));
-                response.put("lane", started.lane);
+            Map<String, Object> response = executionFailure(real);
+            if (real instanceof InstalledReplManager.AlreadyInstalledException) {
+                response.put("code", "already-installed");
+                response.put("identity",
+                    ((InstalledReplManager.AlreadyInstalledException) real).identity);
             }
             response.put("durationMs", Long.valueOf((System.nanoTime() - start) / 1_000_000L));
             return response;
         }
     }
 
-    private Map<String, Object> context(String executionMode) {
-        Map<String, Object> context = new LinkedHashMap<String, Object>();
-        context.put("instrumentation", control.instrumentation());
-        context.put("mixins", control.lateMixinManager());
-        context.put("activationModes", control.activationModes());
-        // Execution needs current identity and lane state, not the expensive compile-origin inventory
-        // exposed by /info for attached source compilation.
-        context.put("runtime", control.executionSnapshot());
-        context.put("executionMode", executionMode);
-        return context;
+    private static Method cleanupMethod(Class<?> snippet) {
+        final Method cleanup;
+        try {
+            cleanup = snippet.getDeclaredMethod("uninstall", Map.class);
+        } catch (NoSuchMethodException absent) {
+            return null;
+        }
+        if (!Modifier.isStatic(cleanup.getModifiers())) {
+            throw new IllegalArgumentException("cleanup method must be static: "
+                + snippet.getName() + ".uninstall(java.util.Map)");
+        }
+        cleanup.setAccessible(true);
+        return cleanup;
     }
 
     private static final class ExecutionOutcome {
         final Object result;
         final String threadName;
         final long threadId;
+        final boolean installed;
+        final String identity;
 
-        ExecutionOutcome(Object result, String threadName, long threadId) {
+        ExecutionOutcome(
+            Object result,
+            String threadName,
+            long threadId,
+            boolean installed,
+            String identity) {
             this.result = result;
             this.threadName = threadName;
             this.threadId = threadId;
+            this.installed = installed;
+            this.identity = identity;
         }
     }
 
@@ -423,21 +509,48 @@ final class HttpExecutionService {
         private final String className;
         private final String methodName;
         private final String executionMode;
+        private final String payloadSha256;
 
         ExecuteRequest(
             SubmissionArchive.Decoded submission,
             String className,
             String methodName,
-            String executionMode) {
+            String executionMode,
+            String payloadSha256) {
             this.submission = submission;
             this.className = className;
             this.methodName = methodName;
+            this.executionMode = executionMode;
+            this.payloadSha256 = payloadSha256;
+        }
+
+        @Override
+        public Map<String, Object> call() {
+            return execute(submission, className, methodName, executionMode, payloadSha256);
+        }
+    }
+
+    private final class UninstallRequest implements Callable<Map<String, Object>> {
+        private final String identity;
+        private final String executionMode;
+
+        UninstallRequest(String identity, String executionMode) {
+            this.identity = identity;
             this.executionMode = executionMode;
         }
 
         @Override
         public Map<String, Object> call() {
-            return execute(submission, className, methodName, executionMode);
+            try {
+                return control.executeMode(new Callable<Map<String, Object>>() {
+                    @Override
+                    public Map<String, Object> call() throws Exception {
+                        return control.installedReplManager().uninstall(identity);
+                    }
+                }, executionMode, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
+            } catch (Throwable failure) {
+                return executionFailure(failure);
+            }
         }
     }
 
@@ -477,6 +590,43 @@ final class HttpExecutionService {
         return map(
             "ok", Boolean.FALSE,
             "error", failure.getClass().getName() + ": " + String.valueOf(failure.getMessage()));
+    }
+
+    private static String safeString(Object value) {
+        try {
+            return String.valueOf(value);
+        } catch (Throwable failure) {
+            return "<toString failed: " + failure.getClass().getName() + '>';
+        }
+    }
+
+    private static Map<String, Object> executionFailure(Throwable failure) {
+        Throwable real = failure;
+        while (real instanceof InvocationTargetException && real.getCause() != null) {
+            real = real.getCause();
+        }
+        Map<String, Object> response = failure(real);
+        if (real instanceof TimeoutException) response.put("timedOut", Boolean.TRUE);
+        if (real instanceof MainThreadDispatcher.ExecutionStartedTimeoutException) {
+            MainThreadDispatcher.ExecutionStartedTimeoutException started =
+                (MainThreadDispatcher.ExecutionStartedTimeoutException) real;
+            response.put("executionState", "running-result-unknown");
+            response.put("taskId", Long.valueOf(started.taskId));
+            response.put("lane", started.lane);
+        }
+        return response;
+    }
+
+    private static String sha256(byte[] bytes) {
+        final byte[] digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+        StringBuilder result = new StringBuilder(digest.length * 2);
+        for (byte value : digest) result.append(String.format("%02x", value & 0xff));
+        return result.toString();
     }
 
     private static Map<String, Object> map(Object... pairs) {

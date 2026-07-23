@@ -68,6 +68,10 @@ public final class Main {
             attach(TargetCandidates.resolvePid(arguments[1]), CONSOLE_PROGRESS);
         } else if ("info".equals(command) && arguments.length == 2) {
             System.out.println(request(TargetCandidates.resolveActivePid(arguments[1]), "GET", "/info", null));
+        } else if ("installed".equals(command) && arguments.length == 2) {
+            LifecycleCommand.installed(arguments[1]);
+        } else if ("uninstall".equals(command) && arguments.length == 3) {
+            LifecycleCommand.uninstall(arguments[1], arguments[2]);
         } else if ("exec".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
@@ -101,8 +105,8 @@ public final class Main {
         } else if ("mappings".equals(command) && arguments.length >= 2) {
             MappingCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
         } else if ("stop".equals(command) && arguments.length == 2) {
-            System.out.println(request(
-                TargetCandidates.resolveActivePid(arguments[1]), "POST", "/stop", new byte[0]));
+            System.out.println(lifecycleRequest(
+                TargetCandidates.resolveActivePid(arguments[1]), "/stop"));
         } else {
             usage();
             System.exit(2);
@@ -252,6 +256,10 @@ public final class Main {
             0);
     }
 
+    static String lifecycleRequest(String pid, String path) throws Exception {
+        return request(pid, "POST", path, new byte[0], "application/octet-stream", 0);
+    }
+
     private static Properties awaitDiscovery(String pid, long timeoutMillis) throws Exception {
         long deadline = System.currentTimeMillis() + timeoutMillis;
         IOException lastFailure = null;
@@ -352,8 +360,14 @@ public final class Main {
             simpleUsage("attach <pid|+>", "Attach this JAR to a running JVM and start or upgrade mcREPL.");
         } else if ("info".equals(command)) {
             simpleUsage("info <pid|+>", "Print authenticated target, loader, hook, and endpoint state as JSON.");
+        } else if ("installed".equals(command)) {
+            simpleUsage("installed <pid|+>", "List resident REPL installations as JSON.");
+        } else if ("uninstall".equals(command)) {
+            simpleUsage("uninstall <pid|+> <entry-class>",
+                "Remove one resident REPL and run its optional cleanup.");
         } else if ("stop".equals(command)) {
-            simpleUsage("stop <pid|+>", "Stop mcREPL and verify restoration of installed hooks.");
+            simpleUsage("stop <pid|+>",
+                "Uninstall resident REPLs, verify hook restoration, and stop mcREPL.");
         } else {
             return false;
         }
@@ -391,6 +405,7 @@ public final class Main {
         System.out.println("  The method may be static. A non-static method requires an accessible no-argument constructor.");
         System.out.println("  Context keys include instrumentation, activationModes, runtime, and executionMode.");
         System.out.println("  The returned value is reported as String.valueOf(result).");
+        System.out.println("  Persistent REPLs may declare static uninstall(java.util.Map) cleanup.");
     }
 
     private static void usage() {
@@ -404,6 +419,8 @@ public final class Main {
         System.out.println("  inspect            Inspect this universal JAR.");
         System.out.println("  attach <pid|+>     Attach or upgrade mcREPL in a running JVM.");
         System.out.println("  info <pid|+>       Print target and service information.");
+        System.out.println("  installed <pid|+>  List resident REPL installations.");
+        System.out.println("  uninstall ...      Remove one resident REPL by entry class.");
         System.out.println("  exec ...           Execute compiled bytecode asynchronously.");
         System.out.println("  exec-server ...    Execute compiled bytecode on the server main thread.");
         System.out.println("  exec-client ...    Execute compiled bytecode on the client main thread.");
@@ -412,7 +429,7 @@ public final class Main {
         System.out.println("  check ...          Check universal Java source against every declared stable target.");
         System.out.println("  build ...          Build universal Java source into a precompiled .mcrepl bundle.");
         System.out.println("  mappings status    Inspect available mapping providers.");
-        System.out.println("  stop <pid|+>       Stop mcREPL and restore installed hooks.");
+        System.out.println("  stop <pid|+>       Uninstall resident REPLs and stop mcREPL.");
         System.out.println();
         System.out.println("Run 'java -jar mcrepl.jar help <command>' or '<command> --help' for details.");
     }

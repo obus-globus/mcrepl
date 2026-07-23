@@ -11,8 +11,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Toggles a red three-dimensional bounding box around every other client-side player.
- * Re-running the REPL removes the render hook and restores the transformed class.
+ * Installs a red three-dimensional bounding box around every other client-side player.
+ * Use `mcrepl uninstall <pid|+> PlayerESP` to remove it and restore the transformed class.
  */
 @ReplTarget(
     versions = "[1.7.10,26.2]",
@@ -24,7 +24,7 @@ public final class PlayerESP {
     private PlayerESP() {}
 
     public static Object run(Map<String, Object> context) throws Exception {
-        return Mixins.toggle(context, RenderHook.class);
+        return Mixins.install(context, RenderHook.class);
     }
 
     @Ver(versions = "1.7.10")

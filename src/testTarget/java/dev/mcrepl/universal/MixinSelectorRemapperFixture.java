@@ -32,8 +32,19 @@ public final class MixinSelectorRemapperFixture {
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
         classes.put("example.Hook", remapped);
         ExecutionRequirements requirements = ExecutionRequirements.fromClasses(classes);
-        check(requirements.instrumentation && requirements.mixinApi == 1,
+        check(requirements.instrumentation
+                && requirements.mixinApi == ExecutionRequirements.MIXIN_API_VERSION
+                && requirements.managedLifecycle == ExecutionRequirements.MANAGED_LIFECYCLE_VERSION,
             "Mixin annotation infers exact execution requirements");
+        Map<String, byte[]> cleanupClasses = new LinkedHashMap<String, byte[]>();
+        cleanupClasses.put("example.Cleanup", cleanup());
+        ExecutionRequirements cleanupRequirements =
+            ExecutionRequirements.fromClasses(cleanupClasses);
+        check(!cleanupRequirements.instrumentation
+                && cleanupRequirements.mixinApi == 0
+                && cleanupRequirements.managedLifecycle
+                    == ExecutionRequirements.MANAGED_LIFECYCLE_VERSION,
+            "optional uninstall infers managed lifecycle without Instrumentation");
         System.out.println("Mixin selector remapper fixture passed");
     }
 
@@ -69,6 +80,25 @@ public final class MixinSelectorRemapperFixture {
         handler.visitInsn(Opcodes.RETURN);
         handler.visitMaxs(1, 2);
         handler.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static byte[] cleanup() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "example/Cleanup", null,
+            "java/lang/Object", null);
+        MethodVisitor uninstall = writer.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "uninstall",
+            "(Ljava/util/Map;)Ljava/lang/Object;",
+            null,
+            null);
+        uninstall.visitCode();
+        uninstall.visitInsn(Opcodes.ACONST_NULL);
+        uninstall.visitInsn(Opcodes.ARETURN);
+        uninstall.visitMaxs(1, 1);
+        uninstall.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }

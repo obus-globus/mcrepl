@@ -3,7 +3,6 @@ package dev.mcrepl.universal;
 import dev.mcrepl.api.mixin.At;
 import dev.mcrepl.api.mixin.Inject;
 import dev.mcrepl.api.mixin.Mixin;
-import dev.mcrepl.api.mixin.MixinService;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
@@ -27,7 +26,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
 /** General reversible post-load-safe Mixin subset used by submitted REPLs. */
-final class LateMixinManager implements MixinService {
+final class LateMixinManager {
     private static final String BRIDGE_OWNER = "dev/mcrepl/universal/hook/HookBridge";
     private static final String BRIDGE_METHOD = "bootstrap";
     private static final String BRIDGE_DESCRIPTOR = "(Ljava/lang/invoke/MethodHandles$Lookup;"
@@ -44,48 +43,48 @@ final class LateMixinManager implements MixinService {
         this.control = control;
     }
 
-    @Override
-    public synchronized Object toggle(Class<?>... definitions) throws Exception {
+    synchronized Object install(String ownerId, Class<?>... definitions) throws Exception {
+        if (ownerId == null || ownerId.isEmpty()) {
+            throw new IllegalArgumentException("Mixin installation owner is absent");
+        }
         Parsed parsed = parse(definitions);
-        Transaction existing = transactions.get(parsed.logicalKey);
-        if (existing != null && existing.signature.equals(parsed.signature)) {
-            removeTransaction(existing);
-            return report("disabled", parsed, existing);
+        String transactionKey = transactionKey(ownerId, parsed.logicalKey);
+        if (transactions.containsKey(transactionKey)) {
+            throw new IllegalStateException("Mixin definitions are already installed by "
+                + ownerId + ": " + parsed.logicalKey);
         }
-        boolean replaced = existing != null;
-        if (existing != null) removeTransaction(existing);
-        Transaction installed;
-        try {
-            installed = install(parsed);
-        } catch (Throwable replacementFailure) {
-            if (existing != null) {
-                try {
-                    Transaction restored = install(new Parsed(
-                        existing.logicalKey, existing.signature, existing.hooks));
-                    transactions.put(existing.logicalKey, restored);
-                } catch (Throwable restorationFailure) {
-                    replacementFailure.addSuppressed(restorationFailure);
-                    throw new IllegalStateException("failed to replace Mixin-style transaction "
-                        + existing.logicalKey + " and failed to restore its previous version",
-                        replacementFailure);
-                }
-            }
-            if (replacementFailure instanceof Exception) throw (Exception) replacementFailure;
-            if (replacementFailure instanceof Error) throw (Error) replacementFailure;
-            throw new IllegalStateException("failed to install Mixin-style transaction",
-                replacementFailure);
-        }
-        transactions.put(parsed.logicalKey, installed);
-        return report(replaced ? "replaced" : "enabled", parsed, installed);
+        Transaction installed = install(ownerId, transactionKey, parsed);
+        transactions.put(transactionKey, installed);
+        return report("installed", parsed, installed);
     }
 
-    @Override
-    public synchronized Object remove(Class<?>... definitions) throws Exception {
-        Parsed parsed = parse(definitions);
-        Transaction existing = transactions.get(parsed.logicalKey);
-        if (existing == null) return report("not-installed", parsed, null);
-        removeTransaction(existing);
-        return report("disabled", parsed, existing);
+    synchronized boolean hasOwner(String ownerId) {
+        for (Transaction transaction : transactions.values()) {
+            if (transaction.ownerId.equals(ownerId)) return true;
+        }
+        return false;
+    }
+
+    synchronized void removeOwner(String ownerId) throws Exception {
+        List<Transaction> owned = new ArrayList<Transaction>();
+        for (Transaction transaction : transactions.values()) {
+            if (transaction.ownerId.equals(ownerId)) owned.add(transaction);
+        }
+        Collections.reverse(owned);
+        Throwable failure = null;
+        for (Transaction transaction : owned) {
+            try {
+                removeTransaction(transaction);
+            } catch (Throwable removalFailure) {
+                if (failure == null) failure = removalFailure;
+                else failure.addSuppressed(removalFailure);
+            }
+        }
+        if (failure instanceof Exception) throw (Exception) failure;
+        if (failure instanceof Error) throw (Error) failure;
+        if (failure != null) {
+            throw new IllegalStateException("failed to remove Mixin transactions owned by " + ownerId, failure);
+        }
     }
 
     synchronized boolean stopAll() {
@@ -112,6 +111,7 @@ final class LateMixinManager implements MixinService {
         List<Object> rows = new ArrayList<Object>();
         for (Transaction transaction : transactions.values()) {
             Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("owner", transaction.ownerId);
             row.put("key", transaction.logicalKey);
             row.put("signature", transaction.signature);
             row.put("hooks", Integer.valueOf(transaction.hooks.size()));
@@ -204,7 +204,7 @@ final class LateMixinManager implements MixinService {
             targetMethod, handler, point);
     }
 
-    private Transaction install(Parsed parsed) throws Exception {
+    private Transaction install(String ownerId, String transactionKey, Parsed parsed) throws Exception {
         Instrumentation instrumentation = control.instrumentation();
         if (instrumentation == null) {
             throw new IllegalStateException("post-load Mixins require Instrumentation; attach the mcREPL agent");
@@ -240,7 +240,7 @@ final class LateMixinManager implements MixinService {
         try {
             instrumentation.retransformClasses(targets);
             transformer.requireSuccess(targets);
-            return new Transaction(parsed.logicalKey, parsed.signature, parsed.hooks,
+            return new Transaction(ownerId, transactionKey, parsed.logicalKey, parsed.signature, parsed.hooks,
                 Arrays.asList(targets), instrumentation, transformer);
         } catch (Throwable publicationFailure) {
             Throwable restorationFailure = null;
@@ -300,7 +300,7 @@ final class LateMixinManager implements MixinService {
                 + transaction.logicalKey + "; the transaction was restored", restorationFailure);
         }
         for (Hook hook : transaction.hooks) dispatcher.unregister(hook.id);
-        transactions.remove(transaction.logicalKey);
+        transactions.remove(transaction.transactionKey);
     }
 
     private static IdentityHashMap<Class<?>, List<Hook>> group(List<Hook> hooks) {
@@ -535,6 +535,10 @@ final class LateMixinManager implements MixinService {
         return result;
     }
 
+    private static String transactionKey(String ownerId, String logicalKey) {
+        return ownerId + '\u0000' + logicalKey;
+    }
+
     private static final class Parsed {
         final String logicalKey;
         final String signature;
@@ -577,6 +581,8 @@ final class LateMixinManager implements MixinService {
     }
 
     private static final class Transaction {
+        final String ownerId;
+        final String transactionKey;
         final String logicalKey;
         final String signature;
         final List<Hook> hooks;
@@ -585,12 +591,16 @@ final class LateMixinManager implements MixinService {
         final TransactionTransformer transformer;
 
         Transaction(
+            String ownerId,
+            String transactionKey,
             String logicalKey,
             String signature,
             List<Hook> hooks,
             List<Class<?>> targets,
             Instrumentation instrumentation,
             TransactionTransformer transformer) {
+            this.ownerId = ownerId;
+            this.transactionKey = transactionKey;
             this.logicalKey = logicalKey;
             this.signature = signature;
             this.hooks = new ArrayList<Hook>(hooks);

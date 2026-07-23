@@ -19,10 +19,14 @@ import javax.management.ReflectionException;
 
 /** Process-wide state exposed through a JDK-only DynamicMBean rendezvous. */
 public final class Control implements DynamicMBean {
+    private static final long LIFECYCLE_EXECUTION_TIMEOUT_MILLIS = 120_000L;
+
     private final String rendezvous;
     private final Set<String> activationModes = new LinkedHashSet<String>();
     private final MainThreadDispatcher mainThreadDispatcher = new MainThreadDispatcher();
     private final LateMixinManager lateMixinManager = new LateMixinManager(this);
+    private final InstalledReplManager installedReplManager =
+        new InstalledReplManager(this, lateMixinManager);
     private final HookManager serverHookManager = new HookManager(HookPlan.serverPlans(), "server-main");
     private final HookManager clientHookManager = new HookManager(HookPlan.clientPlans(), "client-main");
     private volatile Instrumentation instrumentation;
@@ -85,7 +89,7 @@ public final class Control implements DynamicMBean {
         return Json.encode(result);
     }
 
-    public synchronized void stopService() {
+    public void stopService() {
         Map<String, Object> restoration = restoreHooksForStop();
         if (!Boolean.TRUE.equals(restoration.get("restorationVerified"))) {
             throw new IllegalStateException("hook restoration failed: " + Json.encode(restoration));
@@ -93,15 +97,28 @@ public final class Control implements DynamicMBean {
         stopEndpoint();
     }
 
-    synchronized Map<String, Object> restoreHooksForStop() {
-        mainThreadDispatcher.close();
+    Map<String, Object> restoreHooksForStop() {
+        boolean replsRestored = stopInstalledRepls();
+        if (!replsRestored) {
+            Map<String, Object> result = new LinkedHashMap<String, Object>();
+            result.put("ok", Boolean.FALSE);
+            result.put("restorationVerified", Boolean.FALSE);
+            result.put("installedRepls", installedReplManager.snapshot());
+            result.put("mixins", lateMixinManager.snapshot());
+            result.put("serverHook", serverHookManager.snapshot());
+            result.put("clientHook", clientHookManager.snapshot());
+            return result;
+        }
         boolean mixinsRestored = lateMixinManager.stopAll();
         boolean serverRestored = serverHookManager.stop();
         boolean clientRestored = clientHookManager.stop();
+        mainThreadDispatcher.close();
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("ok", Boolean.valueOf(mixinsRestored && serverRestored && clientRestored));
+        result.put("ok", Boolean.valueOf(
+            replsRestored && mixinsRestored && serverRestored && clientRestored));
         result.put("restorationVerified", Boolean.valueOf(
-            mixinsRestored && serverRestored && clientRestored));
+            replsRestored && mixinsRestored && serverRestored && clientRestored));
+        result.put("installedRepls", installedReplManager.snapshot());
         result.put("mixins", lateMixinManager.snapshot());
         result.put("serverHook", serverHookManager.snapshot());
         result.put("clientHook", clientHookManager.snapshot());
@@ -126,8 +143,15 @@ public final class Control implements DynamicMBean {
         return new ArrayList<String>(activationModes);
     }
 
-    LateMixinManager lateMixinManager() {
-        return lateMixinManager;
+    InstalledReplManager installedReplManager() {
+        return installedReplManager;
+    }
+
+    <T> T executeMode(Callable<T> callable, String mode, long timeoutMillis) throws Exception {
+        if ("server-main".equals(mode)) return executeServerMain(callable, timeoutMillis);
+        if ("client-main".equals(mode)) return executeClientMain(callable, timeoutMillis);
+        if ("async".equals(mode)) return callable.call();
+        throw new IllegalArgumentException("unsupported execution mode: " + mode);
     }
 
     <T> T executeServerMain(Callable<T> callable, long timeoutMillis) throws Exception {
@@ -159,7 +183,7 @@ public final class Control implements DynamicMBean {
         return false;
     }
 
-    public synchronized Map<String, Object> snapshot() {
+    public Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("ok", Boolean.TRUE);
         result.put("version", Bootstrap.VERSION);
@@ -206,6 +230,7 @@ public final class Control implements DynamicMBean {
         result.put("minecraftVersion", target.get("minecraftVersion"));
         result.put("runtimeNamespace", target.get("runtimeNamespace"));
         result.put("mainThread", mainThread);
+        result.put("installedRepls", installedReplManager.snapshot());
         result.put("mixins", lateMixinManager.snapshot());
         HttpExecutionService current = service;
         if (current != null) {
@@ -297,8 +322,29 @@ public final class Control implements DynamicMBean {
         Map<String, Object> capabilities = new LinkedHashMap<String, Object>();
         capabilities.put("instrumentation", Boolean.valueOf(instrumentation != null));
         capabilities.put("mixinApi", Integer.valueOf(ExecutionRequirements.MIXIN_API_VERSION));
+        capabilities.put("managedLifecycle",
+            Integer.valueOf(ExecutionRequirements.MANAGED_LIFECYCLE_VERSION));
         result.put("capabilities", capabilities);
         return result;
+    }
+
+    private boolean stopInstalledRepls() {
+        boolean restored = true;
+        for (final InstalledReplManager.Removal removal : installedReplManager.removalsNewestFirst()) {
+            try {
+                executeMode(new Callable<Map<String, Object>>() {
+                    @Override
+                    public Map<String, Object> call() throws Exception {
+                        return installedReplManager.uninstall(removal.identity);
+                    }
+                }, removal.executionMode, LIFECYCLE_EXECUTION_TIMEOUT_MILLIS);
+            } catch (Throwable failure) {
+                restored = false;
+                System.err.println("[mcrepl] failed to uninstall REPL "
+                    + removal.identity + " during stop: " + failure);
+            }
+        }
+        return restored;
     }
 
     @Override

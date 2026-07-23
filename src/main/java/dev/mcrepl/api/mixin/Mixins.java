@@ -2,16 +2,12 @@ package dev.mcrepl.api.mixin;
 
 import java.util.Map;
 
-/** Concise entrypoint for installing and removing persistent REPL-owned post-load hooks. */
+/** Concise entrypoint for installing persistent REPL-owned post-load hooks. */
 public final class Mixins {
     private Mixins() {}
 
-    public static Object toggle(Map<String, Object> context, Class<?>... definitions) throws Exception {
-        return service(context).toggle(definitions);
-    }
-
-    public static Object remove(Map<String, Object> context, Class<?>... definitions) throws Exception {
-        return service(context).remove(definitions);
+    public static Object install(Map<String, Object> context, Class<?>... definitions) throws Exception {
+        return service(context).install(definitions);
     }
 
     private static MixinService service(Map<String, Object> context) {
