@@ -3,6 +3,8 @@ package dev.mcrepl.universal;
 import dev.mcrepl.api.mixin.At;
 import dev.mcrepl.api.mixin.Inject;
 import dev.mcrepl.api.mixin.Mixin;
+import dev.mcrepl.api.mixin.ModifyReturn;
+import dev.mcrepl.api.mixin.Replace;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
@@ -17,13 +19,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.Attribute;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.TypePath;
 
 /** General reversible post-load-safe Mixin subset used by submitted REPLs. */
 final class LateMixinManager {
@@ -58,9 +64,35 @@ final class LateMixinManager {
             throw new IllegalStateException("Mixin definitions are already installed by "
                 + ownerId + ": " + parsed.logicalKey);
         }
+        validateConflicts(parsed.hooks);
         Transaction installed = install(ownerId, transactionKey, parsed);
         transactions.put(transactionKey, installed);
         return report("installed", parsed, installed);
+    }
+
+    private void validateConflicts(List<Hook> proposed) {
+        List<Hook> all = new ArrayList<Hook>();
+        for (Transaction transaction : transactions.values()) all.addAll(transaction.hooks);
+        for (Hook hook : proposed) {
+            for (Hook previous : all) {
+                if (sameTargetMethod(hook, previous)
+                    && ("REPLACE".equals(hook.operation)
+                        || "REPLACE".equals(previous.operation))) {
+                    throw new IllegalStateException("@Replace exclusively owns "
+                        + hook.target.getName() + '#' + hook.targetMethod.getName()
+                        + Type.getMethodDescriptor(hook.targetMethod)
+                        + "; conflicts with " + previous.signature());
+                }
+            }
+            all.add(hook);
+        }
+    }
+
+    private static boolean sameTargetMethod(Hook left, Hook right) {
+        return left.target == right.target
+            && left.targetMethod.getName().equals(right.targetMethod.getName())
+            && Type.getMethodDescriptor(left.targetMethod)
+                .equals(Type.getMethodDescriptor(right.targetMethod));
     }
 
     synchronized boolean hasOwner(String ownerId) {
@@ -160,19 +192,53 @@ final class LateMixinManager {
             int found = 0;
             for (Method handler : methods) {
                 Inject inject = handler.getAnnotation(Inject.class);
-                if (inject == null) continue;
+                Replace replace = handler.getAnnotation(Replace.class);
+                ModifyReturn modifyReturn = handler.getAnnotation(ModifyReturn.class);
+                int operations = (inject == null ? 0 : 1)
+                    + (replace == null ? 0 : 1)
+                    + (modifyReturn == null ? 0 : 1);
+                if (operations == 0) continue;
+                if (operations != 1) {
+                    throw new IllegalArgumentException(
+                        handler + " declares more than one mcREPL Mixin operation");
+                }
                 found++;
-                Hook hook = validate(
-                    target, handler, inject, allocateHookIds ? nextHookId.getAndIncrement() : 0);
+                int hookId = allocateHookIds ? nextHookId.getAndIncrement() : 0;
+                Hook hook = inject != null
+                    ? validateInject(target, handler, inject, hookId)
+                    : replace != null
+                        ? validateReplace(target, handler, replace, hookId)
+                        : validateModifyReturn(target, handler, modifyReturn, hookId);
                 hooks.add(hook);
                 signature.append('|').append(hook.signature());
             }
-            if (found == 0) throw new IllegalArgumentException(definition.getName() + " declares no @Inject handlers");
+            if (found == 0) {
+                throw new IllegalArgumentException(
+                    definition.getName() + " declares no mcREPL Mixin handlers");
+            }
         }
+        validateInternalConflicts(hooks);
         return new Parsed(logical.toString(), signature.toString(), hooks);
     }
 
-    private Hook validate(Class<?> target, Method handler, Inject inject, int hookId) {
+    private static void validateInternalConflicts(List<Hook> hooks) {
+        for (int left = 0; left < hooks.size(); left++) {
+            for (int right = 0; right < left; right++) {
+                Hook one = hooks.get(left);
+                Hook two = hooks.get(right);
+                if (sameTargetMethod(one, two)
+                    && ("REPLACE".equals(one.operation)
+                        || "REPLACE".equals(two.operation))) {
+                    throw new IllegalArgumentException(
+                        "@Replace cannot compose with another hook on "
+                            + one.target.getName() + '#' + one.targetMethod.getName()
+                            + Type.getMethodDescriptor(one.targetMethod));
+                }
+            }
+        }
+    }
+
+    private Hook validateInject(Class<?> target, Method handler, Inject inject, int hookId) {
         int access = handler.getModifiers();
         if (!Modifier.isStatic(access) || handler.getReturnType() != Void.TYPE) {
             throw new IllegalArgumentException(handler + " must be static and return void");
@@ -201,13 +267,125 @@ final class LateMixinManager {
         if (!"HEAD".equals(point) && !"TAIL".equals(point)) {
             throw new IllegalArgumentException("unsupported mcREPL @At(" + point + ") on " + handler);
         }
+        makeAccessible(handler);
+        return new Hook(hookId, handler.getDeclaringClass(), target,
+            targetMethod, handler, "INJECT", point);
+    }
+
+    private Hook validateReplace(Class<?> target, Method handler, Replace replace, int hookId) {
+        requireStatic(handler);
+        Method targetMethod = resolveTarget(
+            target, handler, replace.method(), 0, false, replace.staticTarget());
+        requireConcrete(targetMethod, "@Replace");
+        if (handler.getReturnType() != targetMethod.getReturnType()) {
+            throw new IllegalArgumentException(
+                handler + " must return exactly " + targetMethod.getReturnType().getName());
+        }
+        makeAccessible(handler);
+        return new Hook(hookId, handler.getDeclaringClass(), target,
+            targetMethod, handler, "REPLACE", "");
+    }
+
+    private Hook validateModifyReturn(
+        Class<?> target,
+        Method handler,
+        ModifyReturn modify,
+        int hookId) {
+        requireStatic(handler);
+        if (handler.getReturnType() == Void.TYPE) {
+            throw new IllegalArgumentException(handler
+                + " cannot modify a void return; use @Inject(at=@At(\"TAIL\"))");
+        }
+        Class<?>[] parameters = handler.getParameterTypes();
+        if (parameters.length == 0 || parameters[0] != handler.getReturnType()) {
+            throw new IllegalArgumentException(handler
+                + " must receive its exact return type as the first parameter");
+        }
+        Method targetMethod = resolveTarget(
+            target, handler, modify.method(), 1, true, modify.staticTarget());
+        requireConcrete(targetMethod, "@ModifyReturn");
+        if (handler.getReturnType() != targetMethod.getReturnType()) {
+            throw new IllegalArgumentException(
+                handler + " must return exactly " + targetMethod.getReturnType().getName());
+        }
+        makeAccessible(handler);
+        return new Hook(hookId, handler.getDeclaringClass(), target,
+            targetMethod, handler, "MODIFY_RETURN", "TAIL");
+    }
+
+    private static Method resolveTarget(
+        Class<?> target,
+        Method handler,
+        String methodName,
+        int leadingHandlerArguments,
+        boolean originalResultLeading,
+        boolean staticTarget) {
+        if (methodName == null || methodName.trim().isEmpty()) {
+            throw new IllegalArgumentException(handler + " has an empty target method selector");
+        }
+        Class<?>[] handlerArguments = handler.getParameterTypes();
+        List<Method> matches = new ArrayList<Method>();
+        Class<?>[] staticArguments = Arrays.copyOfRange(
+            handlerArguments, leadingHandlerArguments, handlerArguments.length);
+        addTarget(matches, target, methodName, staticArguments, true);
+        if (!staticTarget && handlerArguments.length > leadingHandlerArguments
+            && handlerArguments[leadingHandlerArguments] == target) {
+            Class<?>[] instanceArguments = Arrays.copyOfRange(
+                handlerArguments, leadingHandlerArguments + 1, handlerArguments.length);
+            addTarget(matches, target, methodName, instanceArguments, false);
+        }
+        if (matches.size() != 1) {
+            throw new IllegalArgumentException("target method selector is "
+                + (matches.isEmpty() ? "absent" : "ambiguous") + ": "
+                + target.getName() + '#' + methodName + " for handler " + handler);
+        }
+        Method method = matches.get(0);
+        if (originalResultLeading && method.getReturnType() != handlerArguments[0]) {
+            throw new IllegalArgumentException(
+                handler + " first parameter does not match target return type "
+                    + method.getReturnType().getName());
+        }
+        return method;
+    }
+
+    private static void addTarget(
+        List<Method> matches,
+        Class<?> target,
+        String name,
+        Class<?>[] arguments,
+        boolean requireStatic) {
+        try {
+            Method candidate = target.getDeclaredMethod(name, arguments);
+            if (Modifier.isStatic(candidate.getModifiers()) == requireStatic
+                && !matches.contains(candidate)) {
+                matches.add(candidate);
+            }
+        } catch (NoSuchMethodException ignored) {
+            // Candidate form is absent.
+        }
+    }
+
+    private static void requireStatic(Method handler) {
+        if (!Modifier.isStatic(handler.getModifiers())) {
+            throw new IllegalArgumentException(handler + " must be static");
+        }
+    }
+
+    private static void requireConcrete(Method method, String operation) {
+        int access = method.getModifiers();
+        if (Modifier.isAbstract(access) || Modifier.isNative(access)) {
+            throw new IllegalArgumentException(operation
+                + " requires a concrete target method: " + method);
+        }
+    }
+
+    private static void makeAccessible(Method handler) {
         try {
             handler.setAccessible(true);
         } catch (RuntimeException inaccessible) {
-            throw new IllegalArgumentException("cannot make Mixin handler accessible: " + handler, inaccessible);
+            throw new IllegalArgumentException(
+                "cannot make Mixin handler accessible: " + handler, inaccessible);
         }
-        return new Hook(hookId, handler.getDeclaringClass(), target,
-            targetMethod, handler, point);
     }
 
     private Transaction install(String ownerId, String transactionKey, Parsed parsed) throws Exception {
@@ -245,7 +423,7 @@ final class LateMixinManager {
         boolean transformerAdded = false;
         try {
             for (Hook hook : parsed.hooks) {
-                dispatcher.register(hook.id, hook.handler);
+                dispatcher.register(hook.id, hook.handler, hook.failureMode());
                 registered.add(hook);
             }
             instrumentation.addTransformer(transformer, true);
@@ -392,7 +570,7 @@ final class LateMixinManager {
     }
 
     private static byte[] transform(byte[] input, final List<Hook> hooks) {
-        final Map<String, Integer> originalMaxLocals = tailMaxLocals(input, hooks);
+        final Map<String, Integer> originalMaxLocals = captureMaxLocals(input, hooks);
         final boolean[] found = new boolean[hooks.size()];
         ClassReader reader = new ClassReader(input);
         ClassLoader targetLoader = hooks.get(0).target.getClassLoader();
@@ -431,11 +609,28 @@ final class LateMixinManager {
                     }
                 }
                 if (matching.isEmpty()) return downstream;
-                final List<Hook> tail = new ArrayList<Hook>();
-                for (Hook hook : matching) if ("TAIL".equals(hook.at)) tail.add(hook);
-                final Integer capturedArgumentsLocal = tail.isEmpty()
+                Hook replacement = null;
+                final List<Hook> captured = new ArrayList<Hook>();
+                for (Hook hook : matching) {
+                    if ("REPLACE".equals(hook.operation)) {
+                        if (replacement != null) {
+                            throw new IllegalStateException(
+                                "multiple @Replace handlers reached " + name + descriptor);
+                        }
+                        replacement = hook;
+                    }
+                    if (hook.capturesContext()) captured.add(hook);
+                }
+                if (replacement != null) {
+                    if (matching.size() != 1) {
+                        throw new IllegalStateException(
+                            "@Replace cannot compose with another hook on " + name + descriptor);
+                    }
+                    return replacement(downstream, replacement);
+                }
+                final Integer capturedArgumentsLocal = captured.isEmpty()
                     ? null : originalMaxLocals.get(methodKey(name, descriptor));
-                if (!tail.isEmpty() && capturedArgumentsLocal == null) {
+                if (!captured.isEmpty() && capturedArgumentsLocal == null) {
                     throw new IllegalStateException("target method exposed no max-locals metadata: "
                         + name + descriptor);
                 }
@@ -446,17 +641,26 @@ final class LateMixinManager {
                         if (capturedArgumentsLocal != null) {
                             copyArguments(
                                 this.mv,
-                                tail.get(0).handler.getParameterTypes(),
+                                captured.get(0).contextTypes(),
                                 capturedArgumentsLocal.intValue());
                         }
-                        for (Hook hook : matching) if ("HEAD".equals(hook.at)) emit(this.mv, hook);
+                        for (Hook hook : matching) {
+                            if ("INJECT".equals(hook.operation) && "HEAD".equals(hook.at)) {
+                                emit(this.mv, hook);
+                            }
+                        }
                     }
 
                     @Override
                     public void visitInsn(int opcode) {
-                        if (opcode == Opcodes.RETURN) {
-                            for (Hook hook : tail) {
-                                emitCaptured(this.mv, hook, capturedArgumentsLocal.intValue());
+                        if (isReturn(opcode)) {
+                            for (Hook hook : matching) {
+                                if ("INJECT".equals(hook.operation) && "TAIL".equals(hook.at)) {
+                                    emitCaptured(this.mv, hook, capturedArgumentsLocal.intValue());
+                                } else if ("MODIFY_RETURN".equals(hook.operation)) {
+                                    emitModifiedReturn(
+                                        this.mv, hook, capturedArgumentsLocal.intValue());
+                                }
                             }
                         }
                         super.visitInsn(opcode);
@@ -468,6 +672,75 @@ final class LateMixinManager {
             if (!found[index]) throw new IllegalStateException("target method disappeared: " + hooks.get(index));
         }
         return writer.toByteArray();
+    }
+
+    private static MethodVisitor replacement(final MethodVisitor downstream, final Hook hook) {
+        return new MethodVisitor(Opcodes.ASM9, downstream) {
+            @Override
+            public void visitCode() {
+                downstream.visitCode();
+                emitArguments(downstream, hook.handler.getParameterTypes(), 0);
+                downstream.visitInvokeDynamicInsn(
+                    "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
+                    Integer.valueOf(hook.id));
+                downstream.visitInsn(
+                    Type.getType(hook.handler.getReturnType()).getOpcode(Opcodes.IRETURN));
+            }
+
+            @Override public void visitFrame(
+                int type, int locals, Object[] local, int stack, Object[] values) {}
+            @Override public void visitInsn(int opcode) {}
+            @Override public void visitIntInsn(int opcode, int operand) {}
+            @Override public void visitVarInsn(int opcode, int variable) {}
+            @Override public void visitTypeInsn(int opcode, String type) {}
+            @Override public void visitFieldInsn(
+                int opcode, String owner, String name, String descriptor) {}
+            @Override public void visitMethodInsn(
+                int opcode, String owner, String name, String descriptor, boolean ownerInterface) {}
+            @Override public void visitInvokeDynamicInsn(
+                String name, String descriptor, Handle bootstrap, Object... arguments) {}
+            @Override public void visitJumpInsn(int opcode, Label label) {}
+            @Override public void visitLabel(Label label) {}
+            @Override public void visitLdcInsn(Object value) {}
+            @Override public void visitIincInsn(int variable, int increment) {}
+            @Override public void visitTableSwitchInsn(
+                int minimum, int maximum, Label fallback, Label... labels) {}
+            @Override public void visitLookupSwitchInsn(
+                Label fallback, int[] keys, Label[] labels) {}
+            @Override public void visitMultiANewArrayInsn(String descriptor, int dimensions) {}
+            @Override public AnnotationVisitor visitInsnAnnotation(
+                int typeReference, TypePath typePath, String descriptor, boolean visible) {
+                return null;
+            }
+            @Override public void visitAttribute(Attribute attribute) {
+                if (!attribute.isCodeAttribute()) downstream.visitAttribute(attribute);
+            }
+            @Override public void visitTryCatchBlock(
+                Label start, Label end, Label handler, String type) {}
+            @Override public AnnotationVisitor visitTryCatchAnnotation(
+                int typeReference, TypePath typePath, String descriptor, boolean visible) {
+                return null;
+            }
+            @Override public void visitLocalVariable(
+                String name, String descriptor, String signature,
+                Label start, Label end, int index) {}
+            @Override public AnnotationVisitor visitLocalVariableAnnotation(
+                int typeReference,
+                TypePath typePath,
+                Label[] start,
+                Label[] end,
+                int[] index,
+                String descriptor,
+                boolean visible) {
+                return null;
+            }
+            @Override public void visitLineNumber(int line, Label start) {}
+
+            @Override
+            public void visitMaxs(int maximumStack, int maximumLocals) {
+                downstream.visitMaxs(0, 0);
+            }
+        };
     }
 
     private static void emit(MethodVisitor visitor, Hook hook) {
@@ -482,6 +755,20 @@ final class LateMixinManager {
         visitor.visitInvokeDynamicInsn(
             "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
             Integer.valueOf(hook.id));
+    }
+
+    private static void emitModifiedReturn(
+        MethodVisitor visitor,
+        Hook hook,
+        int argumentsLocal) {
+        emitArguments(visitor, hook.contextTypes(), argumentsLocal);
+        visitor.visitInvokeDynamicInsn(
+            "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
+            Integer.valueOf(hook.id));
+    }
+
+    private static boolean isReturn(int opcode) {
+        return opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN;
     }
 
     private static void emitArguments(MethodVisitor visitor, Class<?>[] parameters, int firstLocal) {
@@ -509,11 +796,11 @@ final class LateMixinManager {
         return ((bytes[6] & 0xff) << 8) | (bytes[7] & 0xff);
     }
 
-    private static Map<String, Integer> tailMaxLocals(byte[] input, List<Hook> hooks) {
+    private static Map<String, Integer> captureMaxLocals(byte[] input, List<Hook> hooks) {
         final Map<String, Integer> result = new LinkedHashMap<String, Integer>();
         final Map<String, Boolean> wanted = new LinkedHashMap<String, Boolean>();
         for (Hook hook : hooks) {
-            if ("TAIL".equals(hook.at)) {
+            if (hook.capturesContext()) {
                 wanted.put(methodKey(
                     hook.targetMethod.getName(), Type.getMethodDescriptor(hook.targetMethod)), Boolean.TRUE);
             }
@@ -598,20 +885,52 @@ final class LateMixinManager {
         final Class<?> target;
         final Method targetMethod;
         final Method handler;
+        final String operation;
         final String at;
 
         Hook(int id, Class<?> definition, Class<?> target, Method targetMethod, Method handler, String at) {
+            this(id, definition, target, targetMethod, handler, "INJECT", at);
+        }
+
+        Hook(
+            int id,
+            Class<?> definition,
+            Class<?> target,
+            Method targetMethod,
+            Method handler,
+            String operation,
+            String at) {
             this.id = id;
             this.definition = definition;
             this.target = target;
             this.targetMethod = targetMethod;
             this.handler = handler;
+            this.operation = operation;
             this.at = at;
+        }
+
+        boolean capturesContext() {
+            return ("INJECT".equals(operation) && "TAIL".equals(at))
+                || "MODIFY_RETURN".equals(operation);
+        }
+
+        Class<?>[] contextTypes() {
+            Class<?>[] parameters = handler.getParameterTypes();
+            return "MODIFY_RETURN".equals(operation)
+                ? Arrays.copyOfRange(parameters, 1, parameters.length)
+                : parameters;
+        }
+
+        LateMixinDispatcher.FailureMode failureMode() {
+            if ("INJECT".equals(operation)) return LateMixinDispatcher.FailureMode.SWALLOW;
+            if ("MODIFY_RETURN".equals(operation)) return LateMixinDispatcher.FailureMode.IDENTITY;
+            return LateMixinDispatcher.FailureMode.PROPAGATE;
         }
 
         String signature() {
             return definition.getName() + '>' + target.getName() + '#' + targetMethod.getName()
-                + Type.getMethodDescriptor(targetMethod) + '@' + at + ':' + handler.getName()
+                + Type.getMethodDescriptor(targetMethod) + '@' + operation
+                + (at.isEmpty() ? "" : "(" + at + ")") + ':' + handler.getName()
                 + Type.getMethodDescriptor(handler);
         }
 

@@ -17,7 +17,9 @@ public final class MixinSelectorRemapperFixture {
     public static void main(String[] arguments) {
         NameMappings mappings = NameMappings.parseMojang(
             "named.Renderer -> a:\n"
-                + "    void render(int) -> b\n");
+                + "    void render(int) -> b\n"
+                + "    int value(int) -> c\n"
+                + "    int staticOwner(named.Renderer,int) -> d\n");
         ClassHierarchy hierarchy = new ClassHierarchy();
         hierarchy.add(renderer());
         NameMappings.View view = mappings.namedToObfuscated(hierarchy);
@@ -27,6 +29,11 @@ public final class MixinSelectorRemapperFixture {
         new ClassReader(remapped).accept(evidence, 0);
         check(evidence.targetClass, "@Mixin class literal remapped structurally");
         check(evidence.methodSelector, "@Inject method selector remapped intentionally");
+        check(evidence.replaceSelector, "@Replace method selector remapped intentionally");
+        check(evidence.modifyReturnSelector,
+            "@ModifyReturn method selector remapped intentionally");
+        check(evidence.staticTargetSelector,
+            "explicit static target disambiguation participates in selector remapping");
         check(evidence.handlerDescriptor, "handler descriptor remapped structurally");
         check(evidence.unrelatedString, "unrelated string constant preserved");
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
@@ -56,6 +63,20 @@ public final class MixinSelectorRemapperFixture {
         render.visitInsn(Opcodes.RETURN);
         render.visitMaxs(0, 2);
         render.visitEnd();
+        MethodVisitor value = writer.visitMethod(Opcodes.ACC_PUBLIC, "value", "(I)I", null, null);
+        value.visitCode();
+        value.visitVarInsn(Opcodes.ILOAD, 1);
+        value.visitInsn(Opcodes.IRETURN);
+        value.visitMaxs(1, 2);
+        value.visitEnd();
+        MethodVisitor staticOwner = writer.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "staticOwner", "(Lnamed/Renderer;I)I", null, null);
+        staticOwner.visitCode();
+        staticOwner.visitVarInsn(Opcodes.ILOAD, 1);
+        staticOwner.visitInsn(Opcodes.IRETURN);
+        staticOwner.visitMaxs(1, 2);
+        staticOwner.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }
@@ -80,6 +101,43 @@ public final class MixinSelectorRemapperFixture {
         handler.visitInsn(Opcodes.RETURN);
         handler.visitMaxs(1, 2);
         handler.visitEnd();
+
+        MethodVisitor replacement = writer.visitMethod(
+            Opcodes.ACC_STATIC, "replace", "(Lnamed/Renderer;I)I", null, null);
+        AnnotationVisitor replace = replacement.visitAnnotation(
+            "Ldev/mcrepl/api/mixin/Replace;", true);
+        replace.visit("method", "value");
+        replace.visitEnd();
+        replacement.visitCode();
+        replacement.visitInsn(Opcodes.ICONST_0);
+        replacement.visitInsn(Opcodes.IRETURN);
+        replacement.visitMaxs(1, 2);
+        replacement.visitEnd();
+
+        MethodVisitor modifier = writer.visitMethod(
+            Opcodes.ACC_STATIC, "modify", "(ILnamed/Renderer;I)I", null, null);
+        AnnotationVisitor modify = modifier.visitAnnotation(
+            "Ldev/mcrepl/api/mixin/ModifyReturn;", true);
+        modify.visit("method", "value");
+        modify.visitEnd();
+        modifier.visitCode();
+        modifier.visitVarInsn(Opcodes.ILOAD, 0);
+        modifier.visitInsn(Opcodes.IRETURN);
+        modifier.visitMaxs(1, 3);
+        modifier.visitEnd();
+
+        MethodVisitor staticReplacement = writer.visitMethod(
+            Opcodes.ACC_STATIC, "replaceStatic", "(Lnamed/Renderer;I)I", null, null);
+        AnnotationVisitor replaceStatic = staticReplacement.visitAnnotation(
+            "Ldev/mcrepl/api/mixin/Replace;", true);
+        replaceStatic.visit("method", "staticOwner");
+        replaceStatic.visit("staticTarget", Boolean.TRUE);
+        replaceStatic.visitEnd();
+        staticReplacement.visitCode();
+        staticReplacement.visitInsn(Opcodes.ICONST_0);
+        staticReplacement.visitInsn(Opcodes.IRETURN);
+        staticReplacement.visitMaxs(1, 2);
+        staticReplacement.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }
@@ -110,6 +168,9 @@ public final class MixinSelectorRemapperFixture {
     private static final class Evidence extends ClassVisitor {
         boolean targetClass;
         boolean methodSelector;
+        boolean replaceSelector;
+        boolean modifyReturnSelector;
+        boolean staticTargetSelector;
         boolean handlerDescriptor;
         boolean unrelatedString;
 
@@ -131,16 +192,29 @@ public final class MixinSelectorRemapperFixture {
         @Override
         public MethodVisitor visitMethod(
             int access, String name, String descriptor, String signature, String[] exceptions) {
-            if (!"after".equals(name)) return null;
-            if ("(La;I)V".equals(descriptor)) handlerDescriptor = true;
+            if ("after".equals(name) && "(La;I)V".equals(descriptor)) {
+                handlerDescriptor = true;
+            }
             return new MethodVisitor(Opcodes.ASM9) {
                 @Override
                 public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
-                    if (!"Ldev/mcrepl/api/mixin/Inject;".equals(descriptor)) return null;
+                    final String operation = descriptor;
+                    if (!"Ldev/mcrepl/api/mixin/Inject;".equals(operation)
+                        && !"Ldev/mcrepl/api/mixin/Replace;".equals(operation)
+                        && !"Ldev/mcrepl/api/mixin/ModifyReturn;".equals(operation)) return null;
                     return new AnnotationVisitor(Opcodes.ASM9) {
                         @Override
-                        public void visit(String name, Object value) {
-                            if ("method".equals(name) && "b".equals(value)) methodSelector = true;
+                        public void visit(String element, Object value) {
+                            if (!"method".equals(element)) return;
+                            if ("Ldev/mcrepl/api/mixin/Inject;".equals(operation)
+                                && "b".equals(value)) methodSelector = true;
+                            if ("Ldev/mcrepl/api/mixin/Replace;".equals(operation)
+                                && "c".equals(value)) replaceSelector = true;
+                            if ("Ldev/mcrepl/api/mixin/ModifyReturn;".equals(operation)
+                                && "c".equals(value)) modifyReturnSelector = true;
+                            if ("Ldev/mcrepl/api/mixin/Replace;".equals(operation)
+                                && "replaceStatic".equals(name)
+                                && "d".equals(value)) staticTargetSelector = true;
                         }
                     };
                 }

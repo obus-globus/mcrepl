@@ -19,6 +19,7 @@ public final class LateMixinCallSiteFixture {
 
     public static void main(String[] arguments) throws Throwable {
         System.clearProperty(PROPERTY);
+        verifyValueCallSites();
         WeakReference<ClassLoader> loader = exercise();
         for (int attempt = 0; attempt < 100 && loader.get() != null; attempt++) {
             System.gc();
@@ -28,6 +29,48 @@ public final class LateMixinCallSiteFixture {
         check(loader.get() == null, "severed call site releases disposable payload loader");
         System.clearProperty(PROPERTY);
         System.out.println("PASS: severable exact-typed Mixin call sites");
+    }
+
+    private static void verifyValueCallSites() throws Throwable {
+        LateMixinDispatcher dispatcher = new LateMixinDispatcher();
+        Method increment = LateMixinCallSiteFixture.class.getDeclaredMethod(
+            "increment", Integer.TYPE, String.class);
+        increment.setAccessible(true);
+        dispatcher.register(
+            8181, increment, LateMixinDispatcher.FailureMode.IDENTITY);
+        MethodHandle value = dispatcher.link(
+            8181, MethodType.methodType(Integer.TYPE, Integer.TYPE, String.class))
+            .dynamicInvoker();
+        int changed = (int) value.invokeExact(41, "success");
+        check(changed == 42, "value-producing handler preserves exact primitive type");
+        dispatcher.unregister(8181);
+        int severed = (int) value.invokeExact(41, "severed");
+        check(severed == 41, "severed identity hook retains original primitive");
+
+        Method failing = LateMixinCallSiteFixture.class.getDeclaredMethod(
+            "failInt", Integer.TYPE, String.class);
+        failing.setAccessible(true);
+        dispatcher.register(
+            8182, failing, LateMixinDispatcher.FailureMode.IDENTITY);
+        MethodHandle guarded = dispatcher.link(
+            8182, MethodType.methodType(Integer.TYPE, Integer.TYPE, String.class))
+            .dynamicInvoker();
+        int retained = (int) guarded.invokeExact(73, "failure");
+        check(retained == 73, "failed identity hook retains original primitive");
+
+        dispatcher.register(
+            8183, failing, LateMixinDispatcher.FailureMode.PROPAGATE);
+        MethodHandle propagating = dispatcher.link(
+            8183, MethodType.methodType(Integer.TYPE, Integer.TYPE, String.class))
+            .dynamicInvoker();
+        try {
+            int ignored = (int) propagating.invokeExact(1, "propagate");
+            throw new AssertionError("propagating hook returned " + ignored);
+        } catch (IllegalStateException expected) {
+            check("propagate".equals(expected.getMessage()),
+                "value handler failure propagates without fabrication");
+        }
+        dispatcher.close();
     }
 
     private static WeakReference<ClassLoader> exercise() throws Throwable {
@@ -77,6 +120,14 @@ public final class LateMixinCallSiteFixture {
         } finally {
             input.close();
         }
+    }
+
+    private static int increment(int original, String label) {
+        return original + 1;
+    }
+
+    private static int failInt(int original, String label) {
+        throw new IllegalStateException(label);
     }
 
     private static void check(boolean condition, String label) {
