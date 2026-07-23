@@ -123,6 +123,22 @@ java -jar mcrepl.jar installed <pid>
 java -jar mcrepl.jar uninstall <pid> PlayerESP
 ```
 
+[`repls/PerfRepl.java`](repls/PerfRepl.java) is the first payload-owned chunk-renderer prototype.
+Its convention-discovered sidecar subclasses Vanilla's `SectionRenderDispatcher`, keeps profiling
+state in ordinary fields, and loads a packaged backend marker. An exact constructor redirect makes
+future dispatchers use that subclass; transactional post-install activation rebuilds an active
+renderer only after the redirect is visible. Uninstall restores the constructor first and then
+rebuilds Vanilla state. The current prototype deliberately delegates rendering unchanged while
+measuring scheduling, asynchronous compile completion, synchronous rebuild, and upload-drain
+seams. It checks on the Fabric, Forge, NeoForge, and Vanilla 1.21.3 clients:
+
+```text
+java -jar mcrepl.jar check repls/PerfRepl.java
+java -jar mcrepl.jar build repls/PerfRepl.java
+java -jar mcrepl.jar run <pid> repls/PerfRepl.mcrepl --mode=client-main
+java -jar mcrepl.jar uninstall <pid> PerfRepl
+```
+
 Its `dev.mcrepl.api.mixin` annotations intentionally implement a small post-classload-safe subset,
 not arbitrary Sponge Mixin compatibility. `@Inject` adds exact static `void` handlers at `HEAD` or
 normal `TAIL`; `@Replace` replaces a concrete instance/static method with an exact-typed handler;
