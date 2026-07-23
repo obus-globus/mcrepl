@@ -1,11 +1,12 @@
+import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.mcrepl.api.ReplTarget;
 import dev.mcrepl.api.mixin.At;
 import dev.mcrepl.api.mixin.Mixin;
 import dev.mcrepl.api.mixin.Mixins;
 import dev.mcrepl.api.mixin.ModifyReturn;
 import dev.mcrepl.api.mixin.Redirect;
+import java.lang.reflect.Field;
 import java.util.Map;
-import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.TracingExecutor;
 import net.minecraft.core.SectionPos;
 import net.minecraft.client.Minecraft;
@@ -37,6 +38,10 @@ public final class PerfRepl {
     private PerfRepl() {}
 
     public static Object run(final Map<String, Object> context) throws Exception {
+        if (!"client-main".equals(context.get("executionMode"))) {
+            throw new IllegalArgumentException(
+                "PerfRepl requires --mode=client-main because activation rebuilds renderer state");
+        }
         return Mixins.install(context, new Runnable() {
             @Override
             public void run() {
@@ -63,19 +68,74 @@ public final class PerfRepl {
         }
 
         LevelRenderer renderer = minecraft.levelRenderer;
-        renderer.setLevel(null);
-        renderer.setLevel(level);
-        SectionRenderDispatcher dispatcher = renderer.getSectionRenderDispatcher();
-        boolean profiled = dispatcher instanceof ProfiledSectionRenderDispatcher;
-        if (profiled != expectProfiled) {
-            throw new IllegalStateException(
-                expectProfiled
-                    ? "renderer migration did not construct the payload dispatcher"
-                    : "renderer restoration retained the payload dispatcher");
+        SectionRenderDispatcher previous = renderer.getSectionRenderDispatcher();
+        if (previous == null) {
+            throw new IllegalStateException("active LevelRenderer has no section dispatcher");
         }
-        return profiled
-            ? ((ProfiledSectionRenderDispatcher) dispatcher).mcreplSnapshot()
-            : "restored Vanilla SectionRenderDispatcher";
+        Field dispatcherField = findDispatcherField(renderer, previous);
+        previous.blockUntilClear();
+        try {
+            dispatcherField.set(renderer, null);
+            renderer.allChanged();
+            SectionRenderDispatcher replacement = renderer.getSectionRenderDispatcher();
+            boolean profiled = replacement instanceof ProfiledSectionRenderDispatcher;
+            if (profiled != expectProfiled) {
+                throw new IllegalStateException(
+                    expectProfiled
+                        ? "renderer migration did not construct the payload dispatcher"
+                        : "renderer restoration retained the payload dispatcher");
+            }
+            previous.dispose();
+            return profiled
+                ? ((ProfiledSectionRenderDispatcher) replacement).mcreplSnapshot()
+                : "restored Vanilla SectionRenderDispatcher";
+        } catch (Throwable failure) {
+            restorePreviousDispatcher(renderer, dispatcherField, previous, failure);
+            if (failure instanceof RuntimeException) throw (RuntimeException) failure;
+            if (failure instanceof Error) throw (Error) failure;
+            throw new IllegalStateException("renderer dispatcher migration failed", failure);
+        }
+    }
+
+    private static Field findDispatcherField(
+        LevelRenderer renderer,
+        SectionRenderDispatcher expected) {
+        Field selected = null;
+        try {
+            for (Field candidate : LevelRenderer.class.getDeclaredFields()) {
+                if (candidate.getType() != SectionRenderDispatcher.class) continue;
+                candidate.setAccessible(true);
+                if (candidate.get(renderer) != expected) continue;
+                if (selected != null) {
+                    throw new IllegalStateException(
+                        "multiple LevelRenderer dispatcher fields contain the active instance");
+                }
+                selected = candidate;
+            }
+        } catch (IllegalAccessException failure) {
+            throw new IllegalStateException("cannot inspect LevelRenderer dispatcher field", failure);
+        }
+        if (selected == null) {
+            throw new IllegalStateException(
+                "cannot locate active SectionRenderDispatcher field structurally");
+        }
+        return selected;
+    }
+
+    private static void restorePreviousDispatcher(
+        LevelRenderer renderer,
+        Field dispatcherField,
+        SectionRenderDispatcher previous,
+        Throwable originalFailure) {
+        try {
+            SectionRenderDispatcher partial =
+                (SectionRenderDispatcher) dispatcherField.get(renderer);
+            if (partial != null && partial != previous) partial.dispose();
+            dispatcherField.set(renderer, previous);
+            renderer.allChanged();
+        } catch (Throwable recoveryFailure) {
+            originalFailure.addSuppressed(recoveryFailure);
+        }
     }
 
     @Mixin(LevelRenderer.class)
