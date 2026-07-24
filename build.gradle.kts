@@ -524,6 +524,16 @@ tasks.register<JavaExec>("verifyLateMixinCallSites") {
     mainClass.set("dev.mcrepl.universal.LateMixinCallSiteFixture")
 }
 
+val verifyStoredJarLateMixinCallSites by tasks.registering(JavaExec::class) {
+    dependsOn(universalStoredJar, tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Exercises value-returning late hooks through the tree-shaken wrapper runtime."
+    classpath = files(universalStoredJar.flatMap { it.archiveFile }) +
+        testTarget.output + hookBridge.output
+    mainClass.set("dev.mcrepl.universal.LateMixinCallSiteFixture")
+    javaLauncher.set(java8Launcher)
+}
+
 tasks.register<JavaExec>("verifyLateMixinOperations") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
@@ -735,6 +745,7 @@ tasks.register("prepareMcRepl") {
         tasks.named("verifyMixinSelectorRemapper"),
         tasks.named("verifyLateMixinFrames"),
         tasks.named("verifyLateMixinCallSites"),
+        verifyStoredJarLateMixinCallSites,
         tasks.named("verifyLateMixinOperations"),
         tasks.named("verifyLateMixinRedirects"),
         tasks.named("verifyInstalledReplLifecycle"),

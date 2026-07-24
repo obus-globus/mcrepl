@@ -51,7 +51,7 @@ public final class HookBridge {
         int hookId) {
         try {
             Object dispatcher = System.getProperties().get(MIXIN_DISPATCHER_KEY);
-            if (dispatcher == null) return noOp(type);
+            if (dispatcher == null) return inactive(type);
             Method method = cachedMixinLink;
             if (dispatcher != cachedMixinDispatcher || method == null) {
                 method = dispatcher.getClass().getMethod("link", Integer.TYPE, MethodType.class);
@@ -65,15 +65,34 @@ public final class HookBridge {
             return (CallSite) linked;
         } catch (InvocationTargetException failure) {
             reportOnce(failure.getCause() == null ? failure : failure.getCause());
-            return noOp(type);
+            return inactive(type);
         } catch (Throwable failure) {
             reportOnce(failure);
-            return noOp(type);
+            return inactive(type);
         }
     }
 
-    private static ConstantCallSite noOp(MethodType type) {
-        return new ConstantCallSite(MethodHandles.dropArguments(NO_OP, 0, type.parameterList()));
+    private static ConstantCallSite inactive(MethodType type) {
+        MethodHandle target;
+        Class<?> result = type.returnType();
+        if (result == Void.TYPE) {
+            target = MethodHandles.dropArguments(NO_OP, 0, type.parameterList());
+        } else if (type.parameterCount() > 0 && type.parameterType(0) == result) {
+            // A return modifier receives the original result first, so a missing or failed
+            // dispatcher can safely preserve the unmodified game result.
+            target = MethodHandles.identity(result);
+            if (type.parameterCount() > 1) {
+                target = MethodHandles.dropArguments(
+                    target, 1, type.parameterList().subList(1, type.parameterCount()));
+            }
+        } else {
+            MethodHandle throwing = MethodHandles.throwException(
+                result, IllegalStateException.class);
+            throwing = MethodHandles.insertArguments(
+                throwing, 0, new IllegalStateException("mcREPL hook is inactive"));
+            target = MethodHandles.dropArguments(throwing, 0, type.parameterList());
+        }
+        return new ConstantCallSite(target);
     }
 
     private static void noOp() {}

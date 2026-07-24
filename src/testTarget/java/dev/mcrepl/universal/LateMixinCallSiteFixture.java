@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
@@ -19,6 +20,7 @@ public final class LateMixinCallSiteFixture {
 
     public static void main(String[] arguments) throws Throwable {
         System.clearProperty(PROPERTY);
+        verifyBootstrapFallbacks();
         verifyValueCallSites();
         WeakReference<ClassLoader> loader = exercise();
         for (int attempt = 0; attempt < 100 && loader.get() != null; attempt++) {
@@ -29,6 +31,28 @@ public final class LateMixinCallSiteFixture {
         check(loader.get() == null, "severed call site releases disposable payload loader");
         System.clearProperty(PROPERTY);
         System.out.println("PASS: severable exact-typed Mixin call sites");
+    }
+
+    private static void verifyBootstrapFallbacks() throws Throwable {
+        System.getProperties().remove(LateMixinDispatcher.PROPERTY_KEY);
+        Class<?> bridge = Class.forName("dev.mcrepl.universal.hook.HookBridge");
+        Method bootstrap = bridge.getMethod(
+            "bootstrap", MethodHandles.Lookup.class, String.class, MethodType.class,
+            Integer.TYPE);
+        MethodType referenceType =
+            MethodType.methodType(Object.class, Object.class, String.class);
+        CallSite reference = (CallSite) bootstrap.invoke(
+            null, MethodHandles.lookup(), "mcrepl$hook", referenceType, Integer.valueOf(7170));
+        MethodHandle invoker = reference.dynamicInvoker();
+        Object original = new Object();
+        Object retained = (Object) invoker.invokeExact(original, "inactive");
+        check(retained == original,
+            "inactive value-producing bridge preserves the original result");
+
+        MethodType voidType = MethodType.methodType(Void.TYPE, String.class);
+        CallSite noOp = (CallSite) bootstrap.invoke(
+            null, MethodHandles.lookup(), "mcrepl$hook", voidType, Integer.valueOf(7170));
+        noOp.dynamicInvoker().invokeExact("inactive");
     }
 
     private static void verifyValueCallSites() throws Throwable {
@@ -93,7 +117,8 @@ public final class LateMixinCallSiteFixture {
         Method handler = handlerClass.getDeclaredMethod("accept", String.class);
         LateMixinDispatcher dispatcher = new LateMixinDispatcher();
         int hookId = 7171;
-        dispatcher.register(hookId, handler);
+        dispatcher.register(
+            hookId, handler, LateMixinDispatcher.FailureMode.SWALLOW);
         CallSite site = dispatcher.link(
             hookId, MethodType.methodType(Void.TYPE, String.class));
         MethodHandle invoker = site.dynamicInvoker();
