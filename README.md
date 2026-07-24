@@ -130,6 +130,21 @@ java -jar mcrepl.jar installed <pid>
 java -jar mcrepl.jar uninstall <pid> PlayerESP
 ```
 
+[`repls/Fullbright.java`](repls/Fullbright.java) installs reversible client-side fullbright across
+the complete client catalog. Through 1.21.1 it replaces Minecraft's final lightmap pixels
+immediately before upload, after calculation-changing launch transformers such as the original
+1.7.10 HardcoreDarkness mod. Minecraft 1.21.2+ generates the lightmap on the GPU, so that branch
+overrides only reads of the gamma option selected by object identity; the saved option is never
+changed. Install and restoration were visually verified in GTNH 2.7.3 with
+HardcoreDarkness-MC1.7.10-1.7 active. Uninstall restores the transformed method:
+
+```text
+java -jar mcrepl.jar check repls/Fullbright.java
+java -jar mcrepl.jar build repls/Fullbright.java
+java -jar mcrepl.jar run <pid|+> repls/Fullbright.mcrepl --mode=client-main
+java -jar mcrepl.jar uninstall <pid|+> Fullbright
+```
+
 [`repls/PerfRepl.java`](repls/PerfRepl.java) is the first payload-owned chunk-renderer prototype.
 Its convention-discovered sidecar subclasses Vanilla's `SectionRenderDispatcher`, keeps profiling
 state in ordinary fields, and loads a packaged backend marker. An exact constructor redirect makes
