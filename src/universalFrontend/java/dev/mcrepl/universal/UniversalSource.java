@@ -334,7 +334,10 @@ final class UniversalSource {
             @Override
             public Void visitMemberReference(MemberReferenceTree tree, Void unused) {
                 scan(tree.getQualifierExpression(), unused);
-                for (ExpressionTree argument : tree.getTypeArguments()) scan(argument, unused);
+                List<? extends ExpressionTree> typeArguments = tree.getTypeArguments();
+                if (typeArguments != null) {
+                    for (ExpressionTree argument : typeArguments) scan(argument, unused);
+                }
                 return null;
             }
 

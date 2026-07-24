@@ -64,6 +64,9 @@ public final class UniversalSourceFixture {
         check(legacy.source.contains("static final int VALUE = 7"), "field normalized");
         check(legacy.source.contains("class Era"), "nested type normalized");
         check(legacy.source.contains("int legitimate$dollar"), "unannotated dollar name retained");
+        check(legacy.source.contains(
+            "java.util.Comparator.comparing(java.io.File::getName)"),
+            "method-reference qualifier imports qualified");
         check(legacy.source.contains("\"send$legacy\""), "string literal was not rewritten");
         check(!legacy.source.contains("@Ver"), "@Ver annotations removed");
         check(!legacy.source.contains("@ReplTarget"), "@ReplTarget annotation removed");
@@ -186,12 +189,16 @@ public final class UniversalSourceFixture {
     private static String source() {
         return imports()
             + "import java.util.List;\n"
+            + "import java.util.Comparator;\n"
+            + "import java.io.File;\n"
             + "import java.time.Instant;\n"
             + "@ReplTarget(versions=\"[1.7.10,26.2]\", defaultMapping=\"mojmap\")\n"
             + "@SourceMapping(value=\"mcp\", versions=\"[,1.12.2]\")\n"
             + "public class UniversalFixtureRepl {\n"
             + "  public UniversalFixtureRepl() {}\n"
-            + "  public static Object run(Object context) { send(); List(); return VALUE; }\n"
+            + "  public static Object run(Object context) {\n"
+            + "    Comparator.comparing(File::getName); send(); List(); return VALUE;\n"
+            + "  }\n"
             + "  private static void List() {}\n"
             + "  @Ver(\"[,1.12.2]\") private static void send$legacy() {\n"
             + "    List<String> values = new java.util.ArrayList<String>();\n"
