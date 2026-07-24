@@ -2,6 +2,9 @@ package dev.mcrepl.universal;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /** Plain-JVM regression for complete, command-addressable CLI help. */
 public final class CliHelpFixture {
@@ -28,6 +31,15 @@ public final class CliHelpFixture {
         check(run.contains("run(java.util.Map<String, Object> context)"),
             "managed run context signature");
 
+        String toggle = capture("toggle", "--help");
+        check(toggle.equals(capture("help", "toggle")), "toggle help aliases");
+        check(toggle.contains("toggle <pid|+> <source.java|bundle.mcrepl>"),
+            "toggle accepts both authoring forms");
+        check(toggle.contains("install it when absent"), "toggle lifecycle contract");
+        check(toggle.contains("--mode=async|client-main|server-main"),
+            "toggle installation mode");
+        check(!toggle.contains("--replace"), "toggle does not conflate replacement");
+
         String prepare = capture("prepare", "-h");
         check(prepare.contains("--out=<submission.zip>"), "prepare output");
         check(prepare.contains("--offline"), "prepare offline option");
@@ -51,7 +63,11 @@ public final class CliHelpFixture {
         String installed = capture("installed", "--help");
         check(installed.contains("installed <pid|+>"), "installed-list command");
         String uninstall = capture("uninstall", "--help");
-        check(uninstall.contains("uninstall <pid|+> <entry-class>"), "explicit uninstall command");
+        check(uninstall.contains(
+            "uninstall <pid|+> <entry-class|source.java|bundle.mcrepl>"),
+            "symmetric uninstall command");
+        check(uninstall.contains("same entry-class identity used by run"),
+            "uninstall artifact resolution");
 
         String mappings = capture("mappings", "status", "--help");
         check(mappings.equals(capture("help", "mappings", "status")),
@@ -63,6 +79,36 @@ public final class CliHelpFixture {
             "--mode applies to run", "prepare rejects run-only option");
         rejects(new String[] {"run", "0", "missing.java", "--out=classes.jar"},
             "--out applies to prepare", "run rejects prepare-only option");
+        rejects(new String[] {"toggle", "0", "missing.java"},
+            "source not found", "toggle validates source before target lookup");
+        rejects(new String[] {"toggle", "0", "missing.mcrepl"},
+            "universal bundle not found", "toggle validates bundle before target lookup");
+        rejects(new String[] {"toggle", "0", "missing.java", "--replace"},
+            "--replace applies to run, not toggle", "toggle rejects replacement option");
+        rejects(new String[] {"uninstall", "0", "missing.java"},
+            "source not found", "uninstall reports missing source as a path");
+        rejects(new String[] {"uninstall", "0", "missing.mcrepl"},
+            "universal bundle not found", "uninstall reports missing bundle as a path");
+
+        Path sourceDirectory = Files.createTempDirectory("mcrepl-lifecycle-help-");
+        Path source = sourceDirectory.resolve("Example.java");
+        try {
+            Files.write(source, (
+                "package fixture.lifecycle;\n"
+                    + "public final class Example {}\n").getBytes(StandardCharsets.UTF_8));
+            check("fixture.lifecycle.Example".equals(
+                LifecycleCommand.identity(source.toString(), null)),
+                "uninstall infers source entry identity without compilation");
+            check("fixture.Override".equals(
+                LifecycleCommand.identity(source.toString(), "fixture.Override")),
+                "uninstall honors the same explicit source entry identity");
+            check("fixture.lifecycle.Example".equals(
+                LifecycleCommand.identity("fixture.lifecycle.Example", null)),
+                "uninstall retains direct identity compatibility");
+        } finally {
+            Files.deleteIfExists(source);
+            Files.deleteIfExists(sourceDirectory);
+        }
         System.out.println("PASS: command-specific CLI help");
     }
 

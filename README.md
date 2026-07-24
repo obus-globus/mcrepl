@@ -99,6 +99,19 @@ matches the UI's **Show all JVMs** view. Every command whose first argument is a
 `+`; it resolves only when the filtered view contains exactly one candidate and otherwise fails with
 an explicit zero-match or ambiguity error.
 
+Managed REPL lifecycle has three explicit verbs: `run` turns a source or bundle on, `uninstall`
+turns it off, and `toggle` inverts its resident state. `run` remains create-only and `--replace`
+remains the deliberate update operation. Both `uninstall` and `toggle` accept the same `.java` or
+`.mcrepl` path used by `run`; `uninstall` also retains direct entry-class identities. Toggling an
+installed artifact reads only its entry identity and performs no compilation, remapping, or
+upload. `installed <pid|+>` returns the resident identities and lifecycle states as JSON:
+
+```text
+java -jar mcrepl.jar toggle <pid|+> repls/PlayerESP.mcrepl --mode=client-main
+java -jar mcrepl.jar installed <pid|+>
+java -jar mcrepl.jar uninstall <pid|+> repls/PlayerESP.mcrepl
+```
+
 [`repls/EnableFlight.java`](repls/EnableFlight.java) is a complete client-side universal REPL. It
 uses typed Minecraft calls and exact mapping/API branches across every catalogued Vanilla, Fabric,
 Legacy Fabric, Forge, and NeoForge client target from 1.7.10 through 26.2:
@@ -115,8 +128,9 @@ and a later abilities sync can clear the change.
 [`repls/PlayerESP.java`](repls/PlayerESP.java) demonstrates persistent post-load hooks. It uses one
 source file and typed API branches to draw player AABBs across the same complete client catalog.
 The default `run` is create-only, so re-running it reports an installed-identity conflict. Use
-`uninstall <pid|+> PlayerESP` to remove it, or `run ... --replace` for a server-serialized
-generation replacement.
+`toggle <pid|+> repls/PlayerESP.mcrepl` for click-like inversion,
+`uninstall <pid|+> repls/PlayerESP.mcrepl` to remove it, or `run ... --replace` for a
+server-serialized generation replacement.
 `stop` also removes it and verifies restoration. The
 1.21.11+/26.2 branch uses Vanilla's always-on-top gizmos, while classic releases use an immediate
 always-on-top line pass. Intermediate releases retain Vanilla's line format, shaders, and batching

@@ -39,6 +39,23 @@ public final class UniversalBundleFixture {
         check(!new String(first, StandardCharsets.ISO_8859_1).contains("class UniversalFixture"),
             "bundle does not contain source");
         verifySharedLayers(first);
+        expectFailure(new CheckedRunnable() {
+            @Override
+            public void run() throws Exception {
+                UniversalBundle.entryClass(first);
+            }
+        }, "do not share one lifecycle entry class");
+
+        UniversalBundle.Variant sharedOld = variant(
+            "1.7.10", "forge", "client", "forge-srg:1.7.10", 8,
+            "fixture.Shared", "shared-old", false);
+        UniversalBundle.Variant sharedModern = variant(
+            "1.21.4", "fabric", "server", "intermediary", 21,
+            "fixture.Shared", "shared-modern", false);
+        byte[] lifecycleBundle = UniversalBundle.pack(
+            SOURCE_HASH, "fixture-catalog", Arrays.asList(sharedOld, sharedModern));
+        check("fixture.Shared".equals(UniversalBundle.entryClass(lifecycleBundle)),
+            "bundle exposes one target-independent lifecycle identity");
 
         UniversalBundle.Selected selectedOld = UniversalBundle.select(
             first, target("1.7.10", "forge", "client", "forge-srg:1.7.10", 8));

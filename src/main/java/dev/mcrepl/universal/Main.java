@@ -70,8 +70,12 @@ public final class Main {
             System.out.println(request(TargetCandidates.resolveActivePid(arguments[1]), "GET", "/info", null));
         } else if ("installed".equals(command) && arguments.length == 2) {
             LifecycleCommand.installed(arguments[1]);
-        } else if ("uninstall".equals(command) && arguments.length == 3) {
-            LifecycleCommand.uninstall(arguments[1], arguments[2]);
+        } else if ("uninstall".equals(command) && arguments.length >= 3) {
+            LifecycleCommand.uninstall(
+                java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
+        } else if ("toggle".equals(command) && arguments.length >= 3) {
+            LifecycleCommand.toggle(
+                java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
         } else if ("exec".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
@@ -339,6 +343,8 @@ public final class Main {
     private static boolean commandUsage(String command) {
         if ("run".equals(command)) {
             SourceCommand.usage(true);
+        } else if ("toggle".equals(command)) {
+            SourceCommand.usage("toggle");
         } else if ("prepare".equals(command)) {
             SourceCommand.usage(false);
         } else if ("mappings".equals(command)) {
@@ -363,8 +369,7 @@ public final class Main {
         } else if ("installed".equals(command)) {
             simpleUsage("installed <pid|+>", "List resident REPL installations as JSON.");
         } else if ("uninstall".equals(command)) {
-            simpleUsage("uninstall <pid|+> <entry-class>",
-                "Remove one resident REPL and run its optional cleanup.");
+            uninstallUsage();
         } else if ("stop".equals(command)) {
             simpleUsage("stop <pid|+>",
                 "Uninstall resident REPLs, verify hook restoration, and stop mcREPL.");
@@ -378,6 +383,15 @@ public final class Main {
         System.out.println("Usage: java -jar mcrepl.jar " + syntax);
         System.out.println();
         System.out.println(description);
+    }
+
+    private static void uninstallUsage() {
+        System.out.println(
+            "Usage: java -jar mcrepl.jar uninstall <pid|+>"
+                + " <entry-class|source.java|bundle.mcrepl> [--class=<binary-name>]");
+        System.out.println();
+        System.out.println("Remove one resident REPL and run its optional cleanup.");
+        System.out.println("Source and bundle paths are resolved to the same entry-class identity used by run.");
     }
 
     private static void executionUsage(String command) {
@@ -420,7 +434,8 @@ public final class Main {
         System.out.println("  attach <pid|+>     Attach or upgrade mcREPL in a running JVM.");
         System.out.println("  info <pid|+>       Print target and service information.");
         System.out.println("  installed <pid|+>  List resident REPL installations.");
-        System.out.println("  uninstall ...      Remove one resident REPL by entry class.");
+        System.out.println("  uninstall ...      Turn off a resident REPL by identity, source, or bundle.");
+        System.out.println("  toggle ...         Turn a source or bundle REPL off when present, on when absent.");
         System.out.println("  exec ...           Execute compiled bytecode asynchronously.");
         System.out.println("  exec-server ...    Execute compiled bytecode on the server main thread.");
         System.out.println("  exec-client ...    Execute compiled bytecode on the client main thread.");

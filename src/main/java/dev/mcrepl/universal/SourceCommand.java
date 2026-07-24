@@ -22,19 +22,34 @@ final class SourceCommand {
     private SourceCommand() {}
 
     static void usage(boolean execute) {
-        System.out.println("Usage: java -jar mcrepl.jar " + (execute ? "run" : "prepare")
+        usage(execute ? "run" : "prepare");
+    }
+
+    static void usage(String command) {
+        boolean execute = "run".equals(command) || "toggle".equals(command);
+        if (!execute && !"prepare".equals(command)) {
+            throw new IllegalArgumentException("unsupported source command help: " + command);
+        }
+        System.out.println("Usage: java -jar mcrepl.jar " + command
             + " <pid|+> <" + (execute ? "source.java|bundle.mcrepl" : "source.java") + ">"
             + (execute ? " [options]" : " --out=<submission.zip> [options]"));
         System.out.println();
-        System.out.println(execute
-            ? "Compile/remap Java source, or select and execute a precompiled universal bundle."
-            : "Compile and optionally remap Java source into an mcREPL submission archive.");
+        if ("toggle".equals(command)) {
+            System.out.println(
+                "Uninstall an installed REPL, or compile/select and install it when absent.");
+        } else {
+            System.out.println(execute
+                ? "Compile/remap Java source, or select and execute a precompiled universal bundle."
+                : "Compile and optionally remap Java source into an mcREPL submission archive.");
+        }
         System.out.println("Use '+' as the PID only when exactly one filtered Minecraft candidate exists.");
         System.out.println();
         System.out.println("Options:");
         if (execute) {
             System.out.println("  --mode=async|client-main|server-main  Execution lane; default: async.");
-            System.out.println("  --replace                             Atomically replace the same entry class.");
+            if ("run".equals(command)) {
+                System.out.println("  --replace                             Atomically replace the same entry class.");
+            }
         } else {
             System.out.println("  --out=<submission.zip>                Required output archive path.");
         }
@@ -61,7 +76,10 @@ final class SourceCommand {
     }
 
     static void run(String[] arguments, boolean execute) throws Exception {
-        Options options = Options.parse(arguments, execute);
+        run(Options.parse(arguments, execute, execute ? "run" : "prepare"), execute);
+    }
+
+    static void run(Options options, boolean execute) throws Exception {
         options.pid = TargetCandidates.resolveActivePid(options.pid);
         Map<String, Object> info = Json.decodeObject(Main.request(options.pid, "GET", "/info", null));
         int protocol = number(info.get("protocol"), "target info protocol");
@@ -271,7 +289,7 @@ final class SourceCommand {
         }
     }
 
-    private static final class Options {
+    static final class Options {
         String pid;
         File source;
         String mode = "async";
@@ -290,16 +308,22 @@ final class SourceCommand {
         boolean replace;
 
         static Options parse(String[] arguments, boolean execute) throws IOException {
+            return parse(arguments, execute, execute ? "run" : "prepare");
+        }
+
+        static Options parse(String[] arguments, boolean execute, String command) throws IOException {
             if (arguments.length < 2) {
                 throw new IllegalArgumentException(
-                    (execute ? "run" : "prepare") + " requires <pid|+> <source.java>");
+                    command + " requires <pid|+> <source.java>");
             }
             Options result = new Options();
             result.pid = arguments[0];
             result.source = new File(arguments[1]).getCanonicalFile();
             for (String argument : Arrays.copyOfRange(arguments, 2, arguments.length)) {
                 if (argument.startsWith("--mode=")) {
-                    if (!execute) throw new IllegalArgumentException("--mode applies to run, not prepare");
+                    if (!execute) {
+                        throw new IllegalArgumentException("--mode applies to run or toggle, not prepare");
+                    }
                     result.mode = argument.substring(7);
                 } else if (argument.startsWith("--class=")) result.className = argument.substring(8);
                 else if (argument.startsWith("--source-namespace=")) {
@@ -317,7 +341,9 @@ final class SourceCommand {
                 } else if (argument.startsWith("--release=")) {
                     result.release = Integer.valueOf(argument.substring(10));
                 } else if (argument.startsWith("--out=")) {
-                    if (execute) throw new IllegalArgumentException("--out applies to prepare, not run");
+                    if (execute) {
+                        throw new IllegalArgumentException("--out applies to prepare, not " + command);
+                    }
                     result.output = new File(argument.substring(6)).getCanonicalFile();
                 } else if (argument.startsWith("--minecraft=")) {
                     result.minecraftVersion = argument.substring("--minecraft=".length());
@@ -327,7 +353,9 @@ final class SourceCommand {
                 else if ("--refresh".equals(argument)) result.refresh = true;
                 else if ("--verbose".equals(argument)) result.verbose = true;
                 else if ("--replace".equals(argument)) {
-                    if (!execute) throw new IllegalArgumentException("--replace applies to run, not prepare");
+                    if (!"run".equals(command)) {
+                        throw new IllegalArgumentException("--replace applies to run, not " + command);
+                    }
                     result.replace = true;
                 }
                 else throw new IllegalArgumentException("unknown source option: " + argument);

@@ -125,26 +125,36 @@ final class UniversalBundle {
         return compress(zip(entries));
     }
 
+    /**
+     * Reads the lifecycle identity without selecting, unpacking, or validating a target payload.
+     * Universal REPL variants must retain one entry-class identity across every target.
+     */
+    static String entryClass(byte[] bundle) throws Exception {
+        Map<String, byte[]> entries = bundleEntries(bundle);
+        Map<String, Object> manifest = manifest(entries);
+        List<Object> rows = list(manifest.get("variants"), "manifest variants");
+        if (rows.isEmpty() || rows.size() > MAX_VARIANTS) {
+            throw new IllegalArgumentException(
+                "bundle variant count is outside 1.." + MAX_VARIANTS);
+        }
+        String entryClass = null;
+        for (Object rawRow : rows) {
+            DecodedVariant variant = DecodedVariant.decode(
+                object(rawRow, "bundle variant"));
+            if (entryClass == null) {
+                entryClass = variant.entryClass;
+            } else if (!entryClass.equals(variant.entryClass)) {
+                throw new IllegalArgumentException(
+                    "bundle variants do not share one lifecycle entry class: "
+                        + entryClass + " and " + variant.entryClass);
+            }
+        }
+        return entryClass;
+    }
+
     static Selected select(byte[] bundle, Map<String, Object> targetInfo) throws Exception {
-        if (bundle == null || bundle.length == 0 || bundle.length > MAX_BUNDLE_BYTES) {
-            throw new IllegalArgumentException("bundle size is outside 1.." + MAX_BUNDLE_BYTES);
-        }
-        Map<String, byte[]> entries = unzip(expand(bundle));
-        byte[] manifestBytes = entries.get(MANIFEST);
-        if (manifestBytes == null) throw new IllegalArgumentException("bundle has no " + MANIFEST);
-        if (manifestBytes.length > MAX_MANIFEST_BYTES) {
-            throw new IllegalArgumentException("bundle manifest exceeds " + MAX_MANIFEST_BYTES + " bytes");
-        }
-        Map<String, Object> manifest = Json.decodeObject(
-            new String(manifestBytes, StandardCharsets.UTF_8));
-        requireEquals("mcrepl-universal", string(manifest.get("format"), "manifest format"),
-            "manifest format");
-        if (number(manifest.get("schema"), "manifest schema") != SCHEMA) {
-            throw new IllegalArgumentException("unsupported bundle schema " + manifest.get("schema"));
-        }
-        requireText(string(manifest.get("toolVersion"), "tool version"), "tool version", 128);
-        requireSha256(string(manifest.get("sourceSha256"), "source SHA-256"), "source SHA-256");
-        requireText(string(manifest.get("catalogIdentity"), "catalog identity"), "catalog identity", 512);
+        Map<String, byte[]> entries = bundleEntries(bundle);
+        Map<String, Object> manifest = manifest(entries);
         List<Object> rows = list(manifest.get("variants"), "manifest variants");
         if (rows.isEmpty() || rows.size() > MAX_VARIANTS) {
             throw new IllegalArgumentException("bundle variant count is outside 1.." + MAX_VARIANTS);
@@ -199,6 +209,32 @@ final class UniversalBundle {
             SubmissionArchive.pack(selected.classes, selected.resources),
             selected.entryClass, selected.selectorKey(),
             string(manifest.get("sourceSha256"), "source SHA-256"), selected.requirements);
+    }
+
+    private static Map<String, byte[]> bundleEntries(byte[] bundle) throws Exception {
+        if (bundle == null || bundle.length == 0 || bundle.length > MAX_BUNDLE_BYTES) {
+            throw new IllegalArgumentException("bundle size is outside 1.." + MAX_BUNDLE_BYTES);
+        }
+        return unzip(expand(bundle));
+    }
+
+    private static Map<String, Object> manifest(Map<String, byte[]> entries) {
+        byte[] manifestBytes = entries.get(MANIFEST);
+        if (manifestBytes == null) throw new IllegalArgumentException("bundle has no " + MANIFEST);
+        if (manifestBytes.length > MAX_MANIFEST_BYTES) {
+            throw new IllegalArgumentException("bundle manifest exceeds " + MAX_MANIFEST_BYTES + " bytes");
+        }
+        Map<String, Object> manifest = Json.decodeObject(
+            new String(manifestBytes, StandardCharsets.UTF_8));
+        requireEquals("mcrepl-universal", string(manifest.get("format"), "manifest format"),
+            "manifest format");
+        if (number(manifest.get("schema"), "manifest schema") != SCHEMA) {
+            throw new IllegalArgumentException("unsupported bundle schema " + manifest.get("schema"));
+        }
+        requireText(string(manifest.get("toolVersion"), "tool version"), "tool version", 128);
+        requireSha256(string(manifest.get("sourceSha256"), "source SHA-256"), "source SHA-256");
+        requireText(string(manifest.get("catalogIdentity"), "catalog identity"), "catalog identity", 512);
+        return manifest;
     }
 
     private static byte[] zip(Map<String, byte[]> supplied) throws IOException {

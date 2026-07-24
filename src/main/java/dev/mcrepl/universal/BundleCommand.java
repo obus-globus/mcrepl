@@ -9,26 +9,12 @@ final class BundleCommand {
     private BundleCommand() {}
 
     static void run(String[] arguments) throws Exception {
-        if (arguments.length < 2) throw new IllegalArgumentException("run bundle requires <pid|+> <file.mcrepl>");
-        File bundleFile = new File(arguments[1]);
-        if (!bundleFile.isFile() || !bundleFile.getName().endsWith(".mcrepl")) {
-            throw new IllegalArgumentException("universal bundle not found: " + bundleFile);
-        }
-        String mode = "async";
-        boolean replace = false;
-        for (int index = 2; index < arguments.length; index++) {
-            String argument = arguments[index];
-            if (argument.startsWith("--mode=")) mode = argument.substring("--mode=".length());
-            else if ("--replace".equals(argument)) replace = true;
-            else throw new IllegalArgumentException("unknown bundle execution option: " + argument);
-        }
-        if (!"async".equals(mode) && !"client-main".equals(mode) && !"server-main".equals(mode)) {
-            throw new IllegalArgumentException("unsupported execution mode: " + mode);
-        }
-        if (bundleFile.length() <= 0L || bundleFile.length() > UniversalBundle.MAX_BUNDLE_BYTES) {
-            throw new IllegalArgumentException("bundle size is outside 1.." + UniversalBundle.MAX_BUNDLE_BYTES);
-        }
-        String pid = TargetCandidates.resolveActivePid(arguments[0]);
+        execute(prepare(arguments, "run"));
+    }
+
+    static Prepared prepare(String[] arguments, String command) throws Exception {
+        Options options = Options.parse(arguments, command);
+        String pid = TargetCandidates.resolveActivePid(options.pid);
         Map<String, Object> initial = requestTarget(pid);
         Map<String, Object> info = TargetReadiness.await(
             initial,
@@ -39,21 +25,30 @@ final class BundleCommand {
                 }
             },
             TargetReadiness.BUNDLE_WAIT_MILLIS);
-        byte[] bundle = Files.readAllBytes(bundleFile.toPath());
+        byte[] bundle = Files.readAllBytes(options.bundleFile.toPath());
         UniversalBundle.Selected selected = UniversalBundle.select(bundle, info);
-        Map<String, Object> capable = CapabilityNegotiation.ensure(pid, selected.requirements, info);
-        if (capable != info) selected = UniversalBundle.select(bundle, capable);
+        return new Prepared(options, pid, bundle, info, selected);
+    }
+
+    static void execute(Prepared prepared) throws Exception {
+        UniversalBundle.Selected selected = prepared.selected;
+        Map<String, Object> capable = CapabilityNegotiation.ensure(
+            prepared.pid, selected.requirements, prepared.info);
+        if (capable != prepared.info) {
+            selected = UniversalBundle.select(prepared.bundle, capable);
+        }
         System.err.println("[mcrepl] selected universal target=" + selected.selector
             + " sourceSha256=" + selected.sourceSha256);
         String path = "/exec?class=" + Main.encode(selected.entryClass)
             + "&method=run"
-            + "&mode=" + Main.encode(mode)
-            + (replace ? "&replace=true" : "");
+            + "&mode=" + Main.encode(prepared.options.mode)
+            + (prepared.options.replace ? "&replace=true" : "");
         System.out.println(Main.request(
-            pid, "POST", path, selected.submissionArchive, SubmissionArchive.CONTENT_TYPE));
+            prepared.pid, "POST", path,
+            selected.submissionArchive, SubmissionArchive.CONTENT_TYPE));
     }
 
-    private static Map<String, Object> requestTarget(String pid) throws Exception {
+    static Map<String, Object> requestTarget(String pid) throws Exception {
         Map<String, Object> info =
             Json.decodeObject(Main.request(pid, "GET", "/target", null));
         Object protocol = info.get("protocol");
@@ -64,5 +59,80 @@ final class BundleCommand {
                     + Bootstrap.PROTOCOL + " (attach the current mcrepl.jar first)");
         }
         return info;
+    }
+
+    static final class Options {
+        final String pid;
+        final File bundleFile;
+        final String mode;
+        final boolean replace;
+
+        private Options(String pid, File bundleFile, String mode, boolean replace) {
+            this.pid = pid;
+            this.bundleFile = bundleFile;
+            this.mode = mode;
+            this.replace = replace;
+        }
+
+        static Options parse(String[] arguments, String command) throws Exception {
+            if (arguments.length < 2) {
+                throw new IllegalArgumentException(
+                    command + " bundle requires <pid|+> <file.mcrepl>");
+            }
+            File bundleFile = new File(arguments[1]).getCanonicalFile();
+            if (!bundleFile.isFile()
+                || !bundleFile.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".mcrepl")) {
+                throw new IllegalArgumentException("universal bundle not found: " + bundleFile);
+            }
+            String mode = "async";
+            boolean replace = false;
+            for (int index = 2; index < arguments.length; index++) {
+                String argument = arguments[index];
+                if (argument.startsWith("--mode=")) {
+                    mode = argument.substring("--mode=".length());
+                } else if ("--replace".equals(argument)) {
+                    if (!"run".equals(command)) {
+                        throw new IllegalArgumentException(
+                            "--replace applies to run, not " + command);
+                    }
+                    replace = true;
+                } else {
+                    throw new IllegalArgumentException(
+                        "unknown bundle execution option: " + argument);
+                }
+            }
+            if (!"async".equals(mode)
+                && !"client-main".equals(mode)
+                && !"server-main".equals(mode)) {
+                throw new IllegalArgumentException("unsupported execution mode: " + mode);
+            }
+            if (bundleFile.length() <= 0L
+                || bundleFile.length() > UniversalBundle.MAX_BUNDLE_BYTES) {
+                throw new IllegalArgumentException(
+                    "bundle size is outside 1.." + UniversalBundle.MAX_BUNDLE_BYTES);
+            }
+            return new Options(arguments[0], bundleFile, mode, replace);
+        }
+    }
+
+    static final class Prepared {
+        final Options options;
+        final String pid;
+        final byte[] bundle;
+        final Map<String, Object> info;
+        final UniversalBundle.Selected selected;
+
+        private Prepared(
+            Options options,
+            String pid,
+            byte[] bundle,
+            Map<String, Object> info,
+            UniversalBundle.Selected selected) {
+            this.options = options;
+            this.pid = pid;
+            this.bundle = bundle;
+            this.info = info;
+            this.selected = selected;
+        }
     }
 }
