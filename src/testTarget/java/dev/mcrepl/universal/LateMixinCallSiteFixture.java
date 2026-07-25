@@ -82,6 +82,20 @@ public final class LateMixinCallSiteFixture {
         int retained = (int) guarded.invokeExact(73, "failure");
         check(retained == 73, "failed identity hook retains original primitive");
 
+        Method failingReference = LateMixinCallSiteFixture.class.getDeclaredMethod(
+            "failReference", Object.class, String.class);
+        failingReference.setAccessible(true);
+        dispatcher.register(
+            8184, failingReference, LateMixinDispatcher.FailureMode.IDENTITY);
+        MethodHandle guardedReference = dispatcher.link(
+            8184, MethodType.methodType(Object.class, Object.class, String.class))
+            .dynamicInvoker();
+        Object original = new Object();
+        Object retainedReference =
+            (Object) guardedReference.invokeExact(original, "reference failure");
+        check(retainedReference == original,
+            "failed identity hook retains original reference");
+
         dispatcher.register(
             8183, failing, LateMixinDispatcher.FailureMode.PROPAGATE);
         MethodHandle propagating = dispatcher.link(
@@ -152,6 +166,10 @@ public final class LateMixinCallSiteFixture {
     }
 
     private static int failInt(int original, String label) {
+        throw new IllegalStateException(label);
+    }
+
+    private static Object failReference(Object original, String label) {
         throw new IllegalStateException(label);
     }
 
