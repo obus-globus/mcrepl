@@ -118,7 +118,8 @@ final class InjectorUi {
         table.setAutoCreateRowSorter(true);
         table.getColumnModel().getColumn(0).setPreferredWidth(90);
         table.getColumnModel().getColumn(0).setMaxWidth(120);
-        table.getColumnModel().getColumn(1).setPreferredWidth(140);
+        table.getColumnModel().getColumn(1).setPreferredWidth(115);
+        table.getColumnModel().getColumn(1).setMaxWidth(140);
         table.getSelectionModel().addListSelectionListener(event -> {
             if (event.getValueIsAdjusting()) return;
             updateButtons();
