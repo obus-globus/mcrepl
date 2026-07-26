@@ -29,8 +29,10 @@ import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
@@ -48,7 +50,23 @@ import javax.swing.table.AbstractTableModel;
 final class InjectorUi {
     private final JFrame frame = new JFrame("Universal mcREPL Injector");
     private final CandidateTableModel model = new CandidateTableModel();
-    private final JTable table = new JTable(model);
+    private final JTable table = new JTable(model) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public String getToolTipText(MouseEvent event) {
+            int viewRow = rowAtPoint(event.getPoint());
+            if (viewRow < 0) return null;
+            TargetCandidates.Candidate candidate =
+                model.candidateAt(convertRowIndexToModel(viewRow));
+            if (candidate == null) return null;
+            if (candidate.command.length() <= 240) {
+                return "<html><div width=\"480\">" + html(candidate.command) + "</div></html>";
+            }
+            return "<html>" + html(candidate.summary())
+                + "<br><i>Right-click to view the full Java command.</i></html>";
+        }
+    };
     private final JTextArea log = new JTextArea();
     private final JScrollPane logPane = new JScrollPane(log);
     private final JLabel status = new JLabel("Looking for running JVMs…");
@@ -93,8 +111,8 @@ final class InjectorUi {
 
     private void build() {
         frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        frame.setMinimumSize(new Dimension(620, 420));
-        frame.setSize(720, 500);
+        frame.setMinimumSize(new Dimension(540, 390));
+        frame.setSize(620, 460);
         frame.setLocationByPlatform(true);
         frame.addWindowListener(new WindowAdapter() {
             @Override
@@ -127,6 +145,16 @@ final class InjectorUi {
             processPendingIfReady();
         });
         table.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent event) {
+                showCandidateMenu(event);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent event) {
+                showCandidateMenu(event);
+            }
+
             @Override
             public void mouseClicked(MouseEvent event) {
                 if (event.getClickCount() == 2
@@ -198,6 +226,37 @@ final class InjectorUi {
         updateButtons();
     }
 
+    private void showCandidateMenu(MouseEvent event) {
+        if (!event.isPopupTrigger()) return;
+        int viewRow = table.rowAtPoint(event.getPoint());
+        if (viewRow < 0) return;
+        table.setRowSelectionInterval(viewRow, viewRow);
+        final TargetCandidates.Candidate candidate =
+            model.candidateAt(table.convertRowIndexToModel(viewRow));
+        if (candidate == null) return;
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem showCommand = new JMenuItem("Show full Java command");
+        showCommand.addActionListener(action -> showCommand(candidate));
+        menu.add(showCommand);
+        menu.show(table, event.getX(), event.getY());
+    }
+
+    private void showCommand(TargetCandidates.Candidate candidate) {
+        JTextArea command = new JTextArea(candidate.command, 12, 76);
+        command.setEditable(false);
+        command.setLineWrap(true);
+        command.setWrapStyleWord(false);
+        command.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        command.setCaretPosition(0);
+        JScrollPane scroll = new JScrollPane(command);
+        scroll.setPreferredSize(new Dimension(700, 280));
+        JOptionPane.showMessageDialog(
+            frame,
+            scroll,
+            "Java command — PID " + candidate.pid,
+            JOptionPane.PLAIN_MESSAGE);
+    }
+
     private void refreshCandidates() {
         if (busy) return;
         setBusy(true, "Scanning running JVMs…");
@@ -214,7 +273,7 @@ final class InjectorUi {
                     applyFilter();
                     int likely = model.likelyCount();
                     status.setText(likely == 0
-                        ? "No obvious Minecraft JVM found; use “All JVMs” if it is running."
+                        ? "No likely Minecraft JVM found."
                         : likely + " likely Minecraft JVM" + (likely == 1 ? "" : "s") + " found.");
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
@@ -656,6 +715,10 @@ final class InjectorUi {
             return row >= 0 && row < visible.size() ? visible.get(row).pid : null;
         }
 
+        TargetCandidates.Candidate candidateAt(int row) {
+            return row >= 0 && row < visible.size() ? visible.get(row) : null;
+        }
+
         int indexOf(String pid) {
             for (int i = 0; i < visible.size(); i++) {
                 if (visible.get(i).pid.equals(pid)) return i;
@@ -677,7 +740,7 @@ final class InjectorUi {
         public String getColumnName(int column) {
             if (column == 0) return "PID";
             if (column == 1) return "Detected as";
-            return "Java command";
+            return "Instance";
         }
 
         @Override
@@ -685,7 +748,7 @@ final class InjectorUi {
             TargetCandidates.Candidate candidate = visible.get(row);
             if (column == 0) return candidate.pid;
             if (column == 1) return candidate.detection();
-            return candidate.command;
+            return candidate.summary();
         }
     }
 }

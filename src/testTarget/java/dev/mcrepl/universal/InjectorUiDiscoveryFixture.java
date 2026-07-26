@@ -24,6 +24,9 @@ public final class InjectorUiDiscoveryFixture {
         expect(true, "cpw.mods.bootstraplauncher.BootstrapLauncher");
         expect(true, "fabric-server-launch.jar nogui");
         expect(true, "-jar server.jar nogui");
+        expect(false, "C:\\Games\\PrismLauncher\\libraries\\helper.jar "
+            + "dev.kostromdan.mods.crash_assistant.app.class_loading.Boot -recursiveStart");
+        expect(false, "C:\\Games\\PrismLauncher\\libraries\\helper.jar com.example.Helper");
         expect(false, "org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.3.1");
         expect(false, "com.intellij.idea.Main");
         expect(false, null);
@@ -65,6 +68,10 @@ public final class InjectorUiDiscoveryFixture {
             "Windows title is retained as fallback evidence");
         JvmDiscovery.appendWindowTitle(titled, "64720", "N/A");
         check(!titled.get("64720").contains("N/A"), "non-window tasklist marker is ignored");
+        TargetCandidates.Candidate titledCandidate = new TargetCandidates.Candidate(
+            "64720", titled.get("64720"), true, false);
+        check("Minecraft 1.21.3".equals(titledCandidate.summary()),
+            "compact instance summary prefers the window title");
 
         ReplArtifactAction.Installed old = new ReplArtifactAction.Installed(
             "Example", "installed", "client-main", "old-hash", 4L, true);

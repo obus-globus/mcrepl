@@ -14,7 +14,7 @@ final class TargetCandidates {
         System.out.println("Usage: java -jar mcrepl.jar candidates [--all]");
         System.out.println();
         System.out.println("List running JVMs that are likely Minecraft targets or already run mcREPL.");
-        System.out.println("Pass --all to include other running JVMs, matching the UI's Show all JVMs view.");
+        System.out.println("Pass --all to include other running JVMs, matching the UI's All JVMs view.");
         System.out.println();
         System.out.println("A PID argument of '+' selects the target only when exactly one filtered candidate exists.");
     }
@@ -87,9 +87,15 @@ final class TargetCandidates {
     static boolean isLikelyMinecraftCommand(String command) {
         if (command == null) return false;
         String value = command.toLowerCase(Locale.ROOT);
+        if (value.contains("dev.kostromdan.mods.crash_assistant")) return false;
+        boolean launcherEntrypoint =
+            value.contains("org.prismlauncher.entrypoint")
+                || value.contains("org.multimc.entrypoint");
+        boolean launcherParent = value.contains("[parent=")
+            && (value.contains("prismlauncher") || value.contains("multimc"));
         return value.contains("minecraft")
-            || value.contains("prismlauncher")
-            || value.contains("multimc")
+            || launcherEntrypoint
+            || launcherParent
             || value.contains("fabric-server-launch")
             || value.contains("knotclient")
             || value.contains("knotserver")
@@ -165,6 +171,30 @@ final class TargetCandidates {
         String detection() {
             if (active) return "mcREPL active";
             return likelyMinecraft ? "Minecraft likely" : "Other JVM";
+        }
+
+        String summary() {
+            String window = annotation(command, "[window=");
+            if (window != null) return window;
+            String value = command.toLowerCase(Locale.ROOT);
+            if (value.contains("org.prismlauncher.entrypoint")) return "Prism Launcher Minecraft";
+            if (value.contains("org.multimc.entrypoint")) return "MultiMC Minecraft";
+            if (value.contains("knotclient")) return "Fabric client";
+            if (value.contains("knotserver")) return "Fabric server";
+            if (value.contains("net.minecraft.client.main.main")) return "Minecraft client";
+            if (value.contains("gradledaemon")) return "Gradle daemon";
+            if (command.length() <= 72) return command;
+            return command.substring(0, 69) + "…";
+        }
+
+        private static String annotation(String command, String marker) {
+            String lower = command.toLowerCase(Locale.ROOT);
+            int start = lower.lastIndexOf(marker);
+            if (start < 0) return null;
+            start += marker.length();
+            int end = command.indexOf(']', start);
+            if (end <= start) return null;
+            return command.substring(start, end);
         }
     }
 }
