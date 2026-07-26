@@ -1,19 +1,29 @@
 package dev.mcrepl.universal;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
@@ -29,10 +39,12 @@ import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import javax.swing.Timer;
+import javax.swing.TransferHandler;
 import javax.swing.UIManager;
 import javax.swing.table.AbstractTableModel;
 
-/** Small dependency-free launcher for selecting a JVM and loading this JAR as an agent. */
+/** Dependency-free launcher, artifact drop target, and resident REPL manager. */
 final class InjectorUi {
     private final JFrame frame = new JFrame("Universal mcREPL Injector");
     private final CandidateTableModel model = new CandidateTableModel();
@@ -42,10 +54,22 @@ final class InjectorUi {
     private final JButton refresh = new JButton("Refresh");
     private final JButton inject = new JButton("Inject mcREPL");
     private final JCheckBox showAll = new JCheckBox("Show all JVMs");
+    private final JPanel installedRows = new JPanel();
+    private final List<JButton> installedButtons = new ArrayList<JButton>();
+    private final List<File> pendingArtifacts = new ArrayList<File>();
+    private final Timer installedTimer;
+    private final Timer pendingTimer;
     private boolean busy;
+    private boolean installedRefreshRunning;
 
     private InjectorUi() {
         build();
+        installedTimer = new Timer(2_000, event -> refreshInstalled());
+        installedTimer.start();
+        pendingTimer = new Timer(1_500, event -> {
+            if (!pendingArtifacts.isEmpty() && !busy) refreshCandidates();
+        });
+        pendingTimer.start();
     }
 
     static void open() {
@@ -67,16 +91,24 @@ final class InjectorUi {
 
     private void build() {
         frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        frame.setMinimumSize(new Dimension(680, 420));
-        frame.setSize(820, 520);
+        frame.setMinimumSize(new Dimension(720, 560));
+        frame.setSize(900, 700);
         frame.setLocationByPlatform(true);
+        frame.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent event) {
+                installedTimer.stop();
+                pendingTimer.stop();
+            }
+        });
 
         JPanel heading = new JPanel(new BorderLayout(0, 4));
         heading.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
-        JLabel title = new JLabel("Inject mcREPL into a running Minecraft JVM");
+        JLabel title = new JLabel("Inject mcREPL and manage REPLs");
         title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 2.0f));
         heading.add(title, BorderLayout.NORTH);
-        heading.add(new JLabel("Select an instance below. Likely Minecraft processes are shown first."),
+        heading.add(new JLabel(
+            "Select Minecraft, then drop .mcrepl or .java files anywhere in this window."),
             BorderLayout.SOUTH);
         frame.add(heading, BorderLayout.NORTH);
 
@@ -85,11 +117,18 @@ final class InjectorUi {
         table.getColumnModel().getColumn(0).setPreferredWidth(90);
         table.getColumnModel().getColumn(0).setMaxWidth(120);
         table.getColumnModel().getColumn(1).setPreferredWidth(140);
-        table.getSelectionModel().addListSelectionListener(event -> updateButtons());
+        table.getSelectionModel().addListSelectionListener(event -> {
+            if (event.getValueIsAdjusting()) return;
+            updateButtons();
+            refreshInstalled();
+            processPendingIfReady();
+        });
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent event) {
-                if (event.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(event) && inject.isEnabled()) {
+                if (event.getClickCount() == 2
+                    && SwingUtilities.isLeftMouseButton(event)
+                    && inject.isEnabled()) {
                     injectSelected();
                 }
             }
@@ -99,14 +138,25 @@ final class InjectorUi {
         log.setLineWrap(true);
         log.setWrapStyleWord(true);
         log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        log.setText("Ready. Refresh if Minecraft was started after this window opened.\n");
+        log.setText("Ready. Drop a universal bundle or Java source anywhere in this window.\n");
 
         JScrollPane candidates = new JScrollPane(table);
         candidates.setBorder(BorderFactory.createTitledBorder("Running JVMs"));
+
+        installedRows.setLayout(new BoxLayout(installedRows, BoxLayout.Y_AXIS));
+        showInstalledMessage("Select a Minecraft JVM to inspect its installed REPLs.");
+        JScrollPane installed = new JScrollPane(installedRows);
+        installed.setBorder(BorderFactory.createTitledBorder("Installed REPLs in selected JVM"));
+        installed.getVerticalScrollBar().setUnitIncrement(12);
+
+        JSplitPane targets = new JSplitPane(JSplitPane.VERTICAL_SPLIT, candidates, installed);
+        targets.setResizeWeight(0.52d);
+        targets.setBorder(BorderFactory.createEmptyBorder());
+
         JScrollPane output = new JScrollPane(log);
         output.setBorder(BorderFactory.createTitledBorder("Status log"));
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, candidates, output);
-        split.setResizeWeight(0.62d);
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, targets, output);
+        split.setResizeWeight(0.70d);
         split.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
         frame.add(split, BorderLayout.CENTER);
 
@@ -132,6 +182,9 @@ final class InjectorUi {
                 frame.dispose();
             }
         });
+
+        TransferHandler drop = new ArtifactDropHandler();
+        installDropHandler(frame.getRootPane(), drop);
         updateButtons();
     }
 
@@ -161,6 +214,7 @@ final class InjectorUi {
                 } finally {
                     setBusy(false, status.getText());
                 }
+                processPendingIfReady();
             }
         }.execute();
     }
@@ -168,13 +222,13 @@ final class InjectorUi {
     private void applyFilter() {
         String selectedPid = selectedPid();
         model.applyFilter(showAll.isSelected());
-        if (model.getRowCount() == 0 && !showAll.isSelected() && model.hasAny()) {
-            showAll.setSelected(true);
-            model.applyFilter(true);
-        }
+        table.clearSelection();
         restoreSelection(selectedPid);
-        if (table.getSelectedRow() < 0 && model.getRowCount() > 0) table.setRowSelectionInterval(0, 0);
+        if (table.getSelectedRow() < 0 && model.getRowCount() == 1) {
+            table.setRowSelectionInterval(0, 0);
+        }
         updateButtons();
+        processPendingIfReady();
     }
 
     private void injectSelected() {
@@ -185,22 +239,11 @@ final class InjectorUi {
         new SwingWorker<String, Void>() {
             @Override
             protected String doInBackground() throws Exception {
-                return Main.attach(pid, new Main.ProgressListener() {
-                    @Override
-                    public void message(final String message) {
-                        SwingUtilities.invokeLater(new Runnable() {
-                            @Override
-                            public void run() {
-                                append(message);
-                            }
-                        });
-                    }
-                });
+                return Main.attach(pid, progressListener());
             }
 
             @Override
             protected void done() {
-                boolean refreshAfter = false;
                 try {
                     String info = get();
                     append("Injection complete.\n" + info);
@@ -210,7 +253,6 @@ final class InjectorUi {
                         "mcREPL is now active in JVM " + pid + ".",
                         "Injection complete",
                         JOptionPane.INFORMATION_MESSAGE);
-                    refreshAfter = true;
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     showFailure("Injection interrupted", interrupted);
@@ -219,9 +261,232 @@ final class InjectorUi {
                 } finally {
                     setBusy(false, status.getText());
                 }
-                if (refreshAfter) refreshCandidates();
+                refreshInstalled();
+                refreshCandidates();
             }
         }.execute();
+    }
+
+    private void queueArtifacts(List<File> dropped) {
+        List<File> accepted = acceptedArtifacts(dropped);
+        if (accepted.isEmpty()) {
+            showFailure(
+                "Unsupported drop",
+                new IllegalArgumentException("Drop one or more .mcrepl or .java files."));
+            return;
+        }
+        pendingArtifacts.addAll(accepted);
+        append("Queued " + accepted.size() + " artifact"
+            + (accepted.size() == 1 ? "" : "s") + ": " + names(accepted));
+        processPendingIfReady();
+    }
+
+    private void processPendingIfReady() {
+        if (busy || pendingArtifacts.isEmpty()) return;
+        final String pid = selectedPid();
+        if (pid == null) {
+            int candidates = model.getRowCount();
+            status.setText(candidates == 0
+                ? "Dropped REPL queued; waiting for a Minecraft JVM."
+                : "Dropped REPL queued; select the target Minecraft JVM.");
+            return;
+        }
+        final List<File> batch = new ArrayList<File>(pendingArtifacts);
+        pendingArtifacts.clear();
+        setBusy(true, "Running " + batch.size() + " dropped artifact"
+            + (batch.size() == 1 ? "" : "s") + " in PID " + pid + "…");
+        new SwingWorker<DropBatch, String>() {
+            @Override
+            protected DropBatch doInBackground() throws Exception {
+                if (!Main.ping(pid)) {
+                    publish("mcREPL is not active in PID " + pid + "; attaching first…");
+                    Main.attach(pid, new Main.ProgressListener() {
+                        @Override
+                        public void message(String message) {
+                            publish(message);
+                        }
+                    });
+                }
+                DropBatch result = new DropBatch();
+                for (File artifact : batch) {
+                    publish("Processing " + artifact.getName() + "…");
+                    try {
+                        ReplArtifactAction.Result action =
+                            ReplArtifactAction.apply(pid, artifact);
+                        result.succeeded++;
+                        publish(action.action.label + " " + action.identity + '.');
+                        publish(action.response);
+                    } catch (Throwable failure) {
+                        result.failures.add(artifact.getName() + ": " + failure);
+                        publish("Failed " + artifact.getName() + ": " + failure);
+                    }
+                }
+                return result;
+            }
+
+            @Override
+            protected void process(List<String> messages) {
+                for (String message : messages) append(message);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    DropBatch result = get();
+                    status.setText(result.failures.isEmpty()
+                        ? "Finished " + result.succeeded + " artifact"
+                            + (result.succeeded == 1 ? "" : "s") + " in PID " + pid + '.'
+                        : "Finished with " + result.failures.size() + " failure"
+                            + (result.failures.size() == 1 ? "" : "s") + '.');
+                    if (!result.failures.isEmpty()) {
+                        JOptionPane.showMessageDialog(
+                            frame,
+                            join(result.failures),
+                            "Some dropped artifacts failed",
+                            JOptionPane.ERROR_MESSAGE);
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    showFailure("Dropped artifact processing interrupted", interrupted);
+                } catch (ExecutionException failure) {
+                    showFailure("Could not attach to selected JVM", failure.getCause());
+                } finally {
+                    setBusy(false, status.getText());
+                }
+                refreshInstalled();
+                processPendingIfReady();
+            }
+        }.execute();
+    }
+
+    private void refreshInstalled() {
+        final String pid = selectedPid();
+        if (pid == null) {
+            showInstalledMessage("Select a Minecraft JVM to inspect its installed REPLs.");
+            return;
+        }
+        if (busy || installedRefreshRunning) return;
+        installedRefreshRunning = true;
+        new SwingWorker<ReplArtifactAction.Snapshot, Void>() {
+            @Override
+            protected ReplArtifactAction.Snapshot doInBackground() throws Exception {
+                if (!Main.ping(pid)) return null;
+                return ReplArtifactAction.installed(pid);
+            }
+
+            @Override
+            protected void done() {
+                installedRefreshRunning = false;
+                if (!pid.equals(selectedPid())) return;
+                try {
+                    ReplArtifactAction.Snapshot snapshot = get();
+                    if (snapshot == null) {
+                        showInstalledMessage(
+                            "mcREPL is not attached. Use Inject or drop a REPL to attach automatically.");
+                    } else {
+                        showInstalled(snapshot, pid);
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException failure) {
+                    showInstalledMessage("Could not read installed REPLs: "
+                        + String.valueOf(failure.getCause()));
+                }
+            }
+        }.execute();
+    }
+
+    private void showInstalled(ReplArtifactAction.Snapshot snapshot, final String pid) {
+        installedRows.removeAll();
+        installedButtons.clear();
+        if (snapshot.installed.isEmpty()) {
+            addInstalledMessage("No resident REPLs.");
+        } else {
+            for (final ReplArtifactAction.Installed record : snapshot.installed) {
+                JPanel row = new JPanel(new BorderLayout(8, 2));
+                row.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0, 0, 1, 0, table.getGridColor()),
+                    BorderFactory.createEmptyBorder(7, 8, 7, 8)));
+                JLabel identity = new JLabel(record.identity);
+                identity.setFont(identity.getFont().deriveFont(Font.BOLD));
+                row.add(identity, BorderLayout.NORTH);
+                String detail = value(record.state, "unknown")
+                    + " · " + value(record.executionMode, "unknown mode")
+                    + " · generation " + record.generation;
+                row.add(new JLabel(detail), BorderLayout.CENTER);
+                JButton uninstall = new JButton("Uninstall");
+                uninstall.setEnabled(!busy);
+                uninstall.addActionListener(event -> uninstall(pid, record.identity));
+                installedButtons.add(uninstall);
+                row.add(uninstall, BorderLayout.EAST);
+                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+                installDropHandler(row, frame.getRootPane().getTransferHandler());
+                installedRows.add(row);
+            }
+            installedRows.add(Box.createVerticalGlue());
+        }
+        installedRows.revalidate();
+        installedRows.repaint();
+    }
+
+    private void showInstalledMessage(String message) {
+        installedRows.removeAll();
+        installedButtons.clear();
+        addInstalledMessage(message);
+        installedRows.revalidate();
+        installedRows.repaint();
+    }
+
+    private void addInstalledMessage(String message) {
+        JPanel row = new JPanel(new BorderLayout());
+        row.setBorder(BorderFactory.createEmptyBorder(12, 10, 12, 10));
+        row.add(new JLabel("<html>" + html(message) + "</html>"), BorderLayout.NORTH);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+        installDropHandler(row, frame.getRootPane().getTransferHandler());
+        installedRows.add(row);
+        installedRows.add(Box.createVerticalGlue());
+    }
+
+    private void uninstall(final String pid, final String identity) {
+        if (busy) return;
+        setBusy(true, "Uninstalling " + identity + "…");
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return Main.lifecycleRequest(
+                    pid, "/uninstall?class=" + Main.encode(identity));
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    append("Uninstalled " + identity + ".\n" + get());
+                    status.setText("Uninstalled " + identity + '.');
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    showFailure("Uninstall interrupted", interrupted);
+                } catch (ExecutionException failure) {
+                    showFailure("Could not uninstall " + identity, failure.getCause());
+                } finally {
+                    setBusy(false, status.getText());
+                }
+                refreshInstalled();
+            }
+        }.execute();
+    }
+
+    private Main.ProgressListener progressListener() {
+        return new Main.ProgressListener() {
+            @Override
+            public void message(final String message) {
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        append(message);
+                    }
+                });
+            }
+        };
     }
 
     private void setBusy(boolean value, String message) {
@@ -234,6 +499,7 @@ final class InjectorUi {
         refresh.setEnabled(!busy);
         showAll.setEnabled(!busy);
         inject.setEnabled(!busy && selectedPid() != null);
+        for (JButton button : installedButtons) button.setEnabled(!busy);
     }
 
     private String selectedPid() {
@@ -264,6 +530,86 @@ final class InjectorUi {
         JOptionPane.showMessageDialog(frame, String.valueOf(real), title, JOptionPane.ERROR_MESSAGE);
     }
 
+    static List<File> acceptedArtifacts(List<File> files) {
+        List<File> accepted = new ArrayList<File>();
+        if (files == null) return accepted;
+        for (File file : files) {
+            if (file == null || !file.isFile()) continue;
+            String name = file.getName().toLowerCase(Locale.ROOT);
+            if (name.endsWith(".mcrepl") || name.endsWith(".java")) accepted.add(file);
+        }
+        return accepted;
+    }
+
+    private static String names(List<File> files) {
+        List<String> names = new ArrayList<String>();
+        for (File file : files) names.add(file.getName());
+        return join(names);
+    }
+
+    private static String join(List<String> values) {
+        StringBuilder result = new StringBuilder();
+        for (String value : values) {
+            if (result.length() > 0) result.append(System.lineSeparator());
+            result.append(value);
+        }
+        return result.toString();
+    }
+
+    private static String value(String value, String fallback) {
+        return value == null || value.isEmpty() ? fallback : value;
+    }
+
+    private static String html(String value) {
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private static void installDropHandler(Component component, TransferHandler handler) {
+        if (component instanceof JComponent) {
+            ((JComponent) component).setTransferHandler(handler);
+        }
+        if (component instanceof Container) {
+            for (Component child : ((Container) component).getComponents()) {
+                installDropHandler(child, handler);
+            }
+        }
+    }
+
+    private final class ArtifactDropHandler extends TransferHandler {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public boolean canImport(TransferSupport support) {
+            if (!support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) return false;
+            if (support.isDrop()) support.setDropAction(COPY);
+            return true;
+        }
+
+        @Override
+        public boolean importData(TransferSupport support) {
+            if (!canImport(support)) return false;
+            try {
+                Transferable transferable = support.getTransferable();
+                Object value = transferable.getTransferData(DataFlavor.javaFileListFlavor);
+                if (!(value instanceof List)) return false;
+                List<File> files = new ArrayList<File>();
+                for (Object item : (List<?>) value) {
+                    if (item instanceof File) files.add((File) item);
+                }
+                queueArtifacts(files);
+                return true;
+            } catch (Exception failure) {
+                showFailure("Could not read dropped files", failure);
+                return false;
+            }
+        }
+    }
+
+    private static final class DropBatch {
+        int succeeded;
+        final List<String> failures = new ArrayList<String>();
+    }
+
     @SuppressWarnings("serial")
     private static final class CandidateTableModel extends AbstractTableModel {
         private final List<TargetCandidates.Candidate> all =
@@ -280,10 +626,6 @@ final class InjectorUi {
             visible.clear();
             visible.addAll(TargetCandidates.filtered(all, showAll));
             fireTableDataChanged();
-        }
-
-        boolean hasAny() {
-            return !all.isEmpty();
         }
 
         int likelyCount() {

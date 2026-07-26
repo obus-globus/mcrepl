@@ -31,6 +31,10 @@ final class BundleCommand {
     }
 
     static void execute(Prepared prepared) throws Exception {
+        System.out.println(execute(prepared, prepared.options.replace));
+    }
+
+    static String execute(Prepared prepared, boolean replace) throws Exception {
         UniversalBundle.Selected selected = prepared.selected;
         Map<String, Object> capable = CapabilityNegotiation.ensure(
             prepared.pid, selected.requirements, prepared.info);
@@ -42,10 +46,10 @@ final class BundleCommand {
         String path = "/exec?class=" + Main.encode(selected.entryClass)
             + "&method=run"
             + "&mode=" + Main.encode(prepared.options.mode)
-            + (prepared.options.replace ? "&replace=true" : "");
-        System.out.println(Main.request(
+            + (replace ? "&replace=true" : "");
+        return Main.request(
             prepared.pid, "POST", path,
-            selected.submissionArchive, SubmissionArchive.CONTENT_TYPE));
+            selected.submissionArchive, SubmissionArchive.CONTENT_TYPE);
     }
 
     static Map<String, Object> requestTarget(String pid) throws Exception {

@@ -80,6 +80,15 @@ final class SourceCommand {
     }
 
     static void run(Options options, boolean execute) throws Exception {
+        Prepared prepared = prepare(options);
+        if (execute) {
+            System.out.println(execute(prepared, options.replace));
+        } else {
+            write(prepared);
+        }
+    }
+
+    static Prepared prepare(Options options) throws Exception {
         options.pid = TargetCandidates.resolveActivePid(options.pid);
         Map<String, Object> info = Json.decodeObject(Main.request(options.pid, "GET", "/info", null));
         int protocol = number(info.get("protocol"), "target info protocol");
@@ -162,41 +171,62 @@ final class SourceCommand {
             report(options, compiled, targetJava, archive.length, hash,
                 prepared.resources.size(), prepared.sourceSha256,
                 compileClasspath, mapping, snapshot);
-            if (execute) {
-                Map<String, Object> target = Json.decodeObject(
-                    Main.request(options.pid, "GET", "/target", null));
-                CapabilityNegotiation.ensure(options.pid, prepared.requirements, target);
-                String path = "/exec?class=" + Main.encode(entryClass)
-                    + "&method=run"
-                    + "&mode=" + Main.encode(options.mode)
-                    + (options.replace ? "&replace=true" : "");
-                System.out.println(Main.request(
-                    options.pid, "POST", path, archive, SubmissionArchive.CONTENT_TYPE));
-            } else {
-                writeAtomically(options.output.toPath(), archive);
-                Map<String, Object> result = new LinkedHashMap<String, Object>();
-                result.put("ok", Boolean.TRUE);
-                result.put("output", options.output.getCanonicalPath());
-                result.put("entryClass", entryClass);
-                result.put("sourceNamespace", options.sourceNamespace);
-                result.put("targetJavaFeature", Integer.valueOf(targetJava));
-                result.put("compiler", compiled.compilerIdentity);
-                result.put("release", Integer.valueOf(compiled.release));
-                result.put("classCount", Integer.valueOf(compiled.classes.size()));
-                result.put("resourceCount", Integer.valueOf(prepared.resources.size()));
-                result.put("sourceSha256", prepared.sourceSha256);
-                result.put("archiveBytes", Integer.valueOf(archive.length));
-                result.put("sha256", hash);
-                if (mapping != null) result.put("mappingProfile", mapping.report);
-                if (snapshot != null) {
-                    result.put("targetSnapshot", snapshot.abiKey);
-                    result.put("targetSnapshotFile", snapshot.file.getCanonicalPath());
-                }
-                System.out.println(Json.encode(result));
-            }
+            return new Prepared(
+                options,
+                targetJava,
+                compiled,
+                entryClass,
+                archive,
+                hash,
+                prepared.resources.size(),
+                prepared.sourceSha256,
+                prepared.requirements,
+                mapping,
+                snapshot);
         } finally {
             deleteTree(temporary);
         }
+    }
+
+    static String execute(Prepared prepared, boolean replace) throws Exception {
+        Map<String, Object> target = Json.decodeObject(
+            Main.request(prepared.options.pid, "GET", "/target", null));
+        CapabilityNegotiation.ensure(
+            prepared.options.pid, prepared.requirements, target);
+        String path = "/exec?class=" + Main.encode(prepared.entryClass)
+            + "&method=run"
+            + "&mode=" + Main.encode(prepared.options.mode)
+            + (replace ? "&replace=true" : "");
+        return Main.request(
+            prepared.options.pid,
+            "POST",
+            path,
+            prepared.archive,
+            SubmissionArchive.CONTENT_TYPE);
+    }
+
+    private static void write(Prepared prepared) throws Exception {
+        Options options = prepared.options;
+        writeAtomically(options.output.toPath(), prepared.archive);
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("ok", Boolean.TRUE);
+        result.put("output", options.output.getCanonicalPath());
+        result.put("entryClass", prepared.entryClass);
+        result.put("sourceNamespace", options.sourceNamespace);
+        result.put("targetJavaFeature", Integer.valueOf(prepared.targetJava));
+        result.put("compiler", prepared.compiled.compilerIdentity);
+        result.put("release", Integer.valueOf(prepared.compiled.release));
+        result.put("classCount", Integer.valueOf(prepared.compiled.classes.size()));
+        result.put("resourceCount", Integer.valueOf(prepared.resourceCount));
+        result.put("sourceSha256", prepared.sourceSha256);
+        result.put("archiveBytes", Integer.valueOf(prepared.archive.length));
+        result.put("sha256", prepared.archiveSha256);
+        if (prepared.mapping != null) result.put("mappingProfile", prepared.mapping.report);
+        if (prepared.snapshot != null) {
+            result.put("targetSnapshot", prepared.snapshot.abiKey);
+            result.put("targetSnapshotFile", prepared.snapshot.file.getCanonicalPath());
+        }
+        System.out.println(Json.encode(result));
     }
 
     private static void report(
@@ -238,7 +268,7 @@ final class SourceCommand {
         return ((Number) value).intValue();
     }
 
-    private static String sha256(byte[] bytes) throws Exception {
+    static String sha256(byte[] bytes) throws Exception {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
         StringBuilder result = new StringBuilder(digest.length * 2);
         for (byte value : digest) result.append(String.format("%02x", value & 0xff));
@@ -375,6 +405,45 @@ final class SourceCommand {
                 throw new IllegalArgumentException("--minecraft applies to mapped source namespaces, not runtime");
             }
             return result;
+        }
+    }
+
+    static final class Prepared {
+        final Options options;
+        final int targetJava;
+        final SourceCompiler.Result compiled;
+        final String entryClass;
+        final byte[] archive;
+        final String archiveSha256;
+        final int resourceCount;
+        final String sourceSha256;
+        final ExecutionRequirements requirements;
+        final MappedSourceProvider.Resolution mapping;
+        final AttachedTargetSnapshot.Snapshot snapshot;
+
+        private Prepared(
+            Options options,
+            int targetJava,
+            SourceCompiler.Result compiled,
+            String entryClass,
+            byte[] archive,
+            String archiveSha256,
+            int resourceCount,
+            String sourceSha256,
+            ExecutionRequirements requirements,
+            MappedSourceProvider.Resolution mapping,
+            AttachedTargetSnapshot.Snapshot snapshot) {
+            this.options = options;
+            this.targetJava = targetJava;
+            this.compiled = compiled;
+            this.entryClass = entryClass;
+            this.archive = archive;
+            this.archiveSha256 = archiveSha256;
+            this.resourceCount = resourceCount;
+            this.sourceSha256 = sourceSha256;
+            this.requirements = requirements;
+            this.mapping = mapping;
+            this.snapshot = snapshot;
         }
     }
 }

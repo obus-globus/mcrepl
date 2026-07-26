@@ -32,7 +32,13 @@ Java 8 bytecode, all-`STORED` encoding, manifest launch, and CLI startup on Java
 
 Running without arguments opens the graphical injector. It lists live JVMs, prioritizes likely
 Minecraft processes—including Prism Launcher and MultiMC launches—and loads the same JAR through
-dynamic attach. Explicit commands remain available:
+dynamic attach. The selected instance also shows its resident REPLs with per-entry uninstall
+buttons. Drop one or more `.mcrepl` bundles or `.java` sources anywhere on the window to attach when
+needed and process them in order. A new identity installs, a changed payload of the same identity
+updates atomically, and dropping the identical installed payload toggles it off. If no instance is
+available yet, the drop stays queued while the window waits; when several instances are available,
+it waits for an explicit selection. Dropped Java source requires a compiler in the GUI's Java
+runtime, while precompiled bundles remain JRE-safe. Explicit commands remain available:
 
 ```text
 java -jar mcrepl.jar candidates

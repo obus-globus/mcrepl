@@ -1,5 +1,7 @@
 package dev.mcrepl.universal;
 
+import java.io.File;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -11,7 +13,7 @@ import java.util.Map;
 public final class InjectorUiDiscoveryFixture {
     private InjectorUiDiscoveryFixture() {}
 
-    public static void main(String[] arguments) {
+    public static void main(String[] arguments) throws Exception {
         expect(true, "net.minecraft.client.main.Main");
         expect(true, "net.fabricmc.loader.impl.launch.knot.KnotClient");
         expect(true, "org.prismlauncher.EntryPoint");
@@ -63,6 +65,34 @@ public final class InjectorUiDiscoveryFixture {
             "Windows title is retained as fallback evidence");
         JvmDiscovery.appendWindowTitle(titled, "64720", "N/A");
         check(!titled.get("64720").contains("N/A"), "non-window tasklist marker is ignored");
+
+        ReplArtifactAction.Installed old = new ReplArtifactAction.Installed(
+            "Example", "installed", "client-main", "old-hash", 4L, true);
+        ReplArtifactAction.Snapshot snapshot = new ReplArtifactAction.Snapshot(
+            "running", Collections.singletonList(old));
+        check(ReplArtifactAction.decide(snapshot, "Other", "new-hash")
+                == ReplArtifactAction.Decision.INSTALL,
+            "new dropped identity installs");
+        check(ReplArtifactAction.decide(snapshot, "Example", "new-hash")
+                == ReplArtifactAction.Decision.REPLACE,
+            "changed dropped identity updates");
+        check(ReplArtifactAction.decide(snapshot, "Example", "old-hash")
+                == ReplArtifactAction.Decision.UNINSTALL,
+            "identical dropped payload toggles off");
+
+        File java = Files.createTempFile("mcrepl-ui-", ".java").toFile();
+        File bundle = Files.createTempFile("mcrepl-ui-", ".mcrepl").toFile();
+        File text = Files.createTempFile("mcrepl-ui-", ".txt").toFile();
+        try {
+            List<File> accepted = InjectorUi.acceptedArtifacts(
+                Arrays.asList(text, bundle, java, new File("missing.java")));
+            check(accepted.equals(Arrays.asList(bundle, java)),
+                "drop target accepts existing Java and bundle files in order");
+        } finally {
+            java.delete();
+            bundle.delete();
+            text.delete();
+        }
         System.out.println("PASS: shared UI/CLI JVM candidate discovery fixture");
     }
 
