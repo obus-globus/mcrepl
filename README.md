@@ -101,7 +101,7 @@ graph for that instance and uses its selected source mapping automatically. An e
 
 `candidates` is the CLI form of the graphical injector's filtered process view: it lists JVMs
 classified as likely Minecraft plus processes where mcREPL is already active. `candidates --all`
-matches the UI's **Show all JVMs** view. Every command whose first argument is a PID also accepts
+matches the UI's **All JVMs** view. Every command whose first argument is a PID also accepts
 `+`; it resolves only when the filtered view contains exactly one candidate and otherwise fails with
 an explicit zero-match or ambiguity error.
 

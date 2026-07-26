@@ -50,10 +50,12 @@ final class InjectorUi {
     private final CandidateTableModel model = new CandidateTableModel();
     private final JTable table = new JTable(model);
     private final JTextArea log = new JTextArea();
+    private final JScrollPane logPane = new JScrollPane(log);
     private final JLabel status = new JLabel("Looking for running JVMs…");
     private final JButton refresh = new JButton("Refresh");
-    private final JButton inject = new JButton("Inject mcREPL");
-    private final JCheckBox showAll = new JCheckBox("Show all JVMs");
+    private final JButton inject = new JButton("Inject");
+    private final JButton showLog = new JButton("Show log");
+    private final JCheckBox showAll = new JCheckBox("All JVMs");
     private final JPanel installedRows = new JPanel();
     private final List<JButton> installedButtons = new ArrayList<JButton>();
     private final List<File> pendingArtifacts = new ArrayList<File>();
@@ -91,8 +93,8 @@ final class InjectorUi {
 
     private void build() {
         frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        frame.setMinimumSize(new Dimension(720, 560));
-        frame.setSize(900, 700);
+        frame.setMinimumSize(new Dimension(620, 420));
+        frame.setSize(720, 500);
         frame.setLocationByPlatform(true);
         frame.addWindowListener(new WindowAdapter() {
             @Override
@@ -103,12 +105,12 @@ final class InjectorUi {
         });
 
         JPanel heading = new JPanel(new BorderLayout(0, 4));
-        heading.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
-        JLabel title = new JLabel("Inject mcREPL and manage REPLs");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 2.0f));
+        heading.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
+        JLabel title = new JLabel("mcREPL Injector");
+        title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 1.0f));
         heading.add(title, BorderLayout.NORTH);
         heading.add(new JLabel(
-            "Select Minecraft, then drop .mcrepl or .java files anywhere in this window."),
+            "Select Minecraft, then drop .mcrepl or .java anywhere in this window."),
             BorderLayout.SOUTH);
         frame.add(heading, BorderLayout.NORTH);
 
@@ -153,17 +155,21 @@ final class InjectorUi {
         targets.setResizeWeight(0.52d);
         targets.setBorder(BorderFactory.createEmptyBorder());
 
-        JScrollPane output = new JScrollPane(log);
-        output.setBorder(BorderFactory.createTitledBorder("Status log"));
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, targets, output);
-        split.setResizeWeight(0.70d);
-        split.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
-        frame.add(split, BorderLayout.CENTER);
+        targets.setDividerSize(5);
+        targets.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 6));
+        logPane.setBorder(BorderFactory.createTitledBorder("Status log"));
+        logPane.setPreferredSize(new Dimension(100, 135));
+        logPane.setVisible(false);
+        JPanel center = new JPanel(new BorderLayout(0, 4));
+        center.add(targets, BorderLayout.CENTER);
+        center.add(logPane, BorderLayout.SOUTH);
+        frame.add(center, BorderLayout.CENTER);
 
         JPanel actions = new JPanel(new BorderLayout());
-        actions.setBorder(BorderFactory.createEmptyBorder(8, 12, 12, 12));
+        actions.setBorder(BorderFactory.createEmptyBorder(6, 10, 8, 10));
         actions.add(status, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        buttons.add(showLog);
         buttons.add(showAll);
         buttons.add(refresh);
         buttons.add(inject);
@@ -171,8 +177,11 @@ final class InjectorUi {
         frame.add(actions, BorderLayout.SOUTH);
 
         refresh.addActionListener(event -> refreshCandidates());
+        showLog.addActionListener(event -> toggleLog());
         showAll.addActionListener(event -> applyFilter());
         inject.addActionListener(event -> injectSelected());
+        showAll.setToolTipText("Include JVMs that do not look like Minecraft");
+        inject.setToolTipText("Attach mcREPL to the selected JVM");
         frame.getRootPane().setDefaultButton(inject);
         frame.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
             .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "close");
@@ -204,7 +213,7 @@ final class InjectorUi {
                     applyFilter();
                     int likely = model.likelyCount();
                     status.setText(likely == 0
-                        ? "No obvious Minecraft JVM found; use “Show all JVMs” if it is running."
+                        ? "No obvious Minecraft JVM found; use “All JVMs” if it is running."
                         : likely + " likely Minecraft JVM" + (likely == 1 ? "" : "s") + " found.");
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
@@ -497,6 +506,7 @@ final class InjectorUi {
 
     private void updateButtons() {
         refresh.setEnabled(!busy);
+        showLog.setEnabled(true);
         showAll.setEnabled(!busy);
         inject.setEnabled(!busy && selectedPid() != null);
         for (JButton button : installedButtons) button.setEnabled(!busy);
@@ -521,6 +531,15 @@ final class InjectorUi {
         log.append(message);
         if (!message.endsWith("\n")) log.append("\n");
         log.setCaretPosition(log.getDocument().getLength());
+    }
+
+    private void toggleLog() {
+        boolean visible = !logPane.isVisible();
+        logPane.setVisible(visible);
+        showLog.setText(visible ? "Hide log" : "Show log");
+        frame.getContentPane().revalidate();
+        frame.getContentPane().repaint();
+        if (visible) log.setCaretPosition(log.getDocument().getLength());
     }
 
     private void showFailure(String title, Throwable failure) {
