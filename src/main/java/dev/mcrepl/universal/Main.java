@@ -222,14 +222,16 @@ public final class Main {
         int queryAt = path.indexOf('?');
         String requestPath = queryAt < 0 ? path : path.substring(0, queryAt);
         String requestQuery = queryAt < 0 ? null : path.substring(queryAt + 1);
-        URL url = new java.net.URI(
+        // Query values are already form-encoded by callers. Do not quote '%' again.
+        String base = new java.net.URI(
             "http",
             null,
             discovery.getProperty("host"),
             Integer.parseInt(discovery.getProperty("port")),
             requestPath,
-            requestQuery,
-            null).toURL();
+            null,
+            null).toASCIIString();
+        URL url = new java.net.URI(base + (requestQuery == null ? "" : "?" + requestQuery)).toURL();
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         connection.setConnectTimeout(2_000);
         connection.setReadTimeout(readTimeoutMillis);

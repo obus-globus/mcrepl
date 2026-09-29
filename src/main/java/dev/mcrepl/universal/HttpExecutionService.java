@@ -31,12 +31,15 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 final class HttpExecutionService {
     private static final long SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS = 120_000L;
+    // At most two of the four transport workers may wait for submitted work.
+    private final Semaphore executionRequests = new Semaphore(2);
     private final Control control;
     private final AgentOptions options;
     private String token;
@@ -215,10 +218,17 @@ final class HttpExecutionService {
     private final class ExecHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            boolean admitted = false;
             try {
                 if (!authenticate(exchange)) return;
                 if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                     send(exchange, 405, map("ok", Boolean.FALSE, "error", "POST required"));
+                    return;
+                }
+                admitted = executionRequests.tryAcquire();
+                if (!admitted) {
+                    send(exchange, 503, map("ok", Boolean.FALSE,
+                        "code", "execution-busy", "error", "execution request limit reached"));
                     return;
                 }
                 Map<String, String> query = query(exchange.getRequestURI());
@@ -298,6 +308,7 @@ final class HttpExecutionService {
             } catch (Throwable failure) {
                 send(exchange, 500, failure(failure));
             } finally {
+                if (admitted) executionRequests.release();
                 exchange.close();
             }
         }
@@ -322,10 +333,17 @@ final class HttpExecutionService {
     private final class UninstallHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            boolean admitted = false;
             try {
                 if (!authenticate(exchange)) return;
                 if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                     send(exchange, 405, map("ok", Boolean.FALSE, "error", "POST required"));
+                    return;
+                }
+                admitted = executionRequests.tryAcquire();
+                if (!admitted) {
+                    send(exchange, 503, map("ok", Boolean.FALSE,
+                        "code", "execution-busy", "error", "execution request limit reached"));
                     return;
                 }
                 Map<String, String> query = query(exchange.getRequestURI());
@@ -382,6 +400,7 @@ final class HttpExecutionService {
             } catch (Throwable failure) {
                 send(exchange, 500, failure(failure));
             } finally {
+                if (admitted) executionRequests.release();
                 exchange.close();
             }
         }

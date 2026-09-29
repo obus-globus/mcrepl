@@ -35,7 +35,9 @@ Minecraft processes—including Prism Launcher and MultiMC launches—and loads 
 dynamic attach. The selected instance also shows its resident REPLs with per-entry uninstall
 buttons. Drop one or more `.mcrepl` bundles or `.java` sources anywhere on the window to attach when
 needed and process them in order. A new identity installs, a changed payload of the same identity
-updates atomically, and dropping the identical installed payload toggles it off. If no instance is
+updates through a serialized replacement, and dropping the identical installed payload toggles it off.
+Preparation failures preserve the old installation; if the new `run` fails after the old installation
+has been removed, the old installation is not restored. If no instance is
 available yet, the drop stays queued while the window waits; when several instances are available,
 it waits for an explicit selection. Dropped Java source requires a compiler in the GUI's Java
 runtime, while precompiled bundles remain JRE-safe. Explicit commands remain available:
@@ -328,7 +330,9 @@ the injector when the system temporary filesystem is mounted `noexec`; native at
 Synchronized work is cancellable only while queued. If its timeout expires after Minecraft's thread
 has begun executing it, the response is HTTP 504 with `executionState=running-result-unknown`; the
 code may still be running and must not be blindly retried. Transport and snippet executors are
-separate, so stuck asynchronous snippets do not consume the authenticated status/stop workers.
+separate, and at most two execution/uninstall requests may wait at once, leaving transport workers
+available for authenticated status/stop requests. Additional execution/uninstall requests receive
+HTTP 503 with `code=execution-busy` before being submitted.
 Managed asynchronous cleanup uses a separate bounded lifecycle executor and the same 120-second
 deadline; a started timeout is reported as `cleanup-running-result-unknown` while its installation
 record remains in progress.
