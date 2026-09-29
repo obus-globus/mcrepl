@@ -577,6 +577,7 @@ final class ForgeProvider {
         addIdentity(profiles, "26.1.1", "63.0.2", "26.1.1-63.0.2");
         addIdentity(profiles, "26.1.2", "64.0.11", "26.1.2-64.0.11");
         addIdentity(profiles, "26.2", "65.0.5", "26.2-65.0.5");
+        addIdentity(profiles, "26.3", "66.0.8", "26.3-66.0.8");
         return profiles;
     }
 

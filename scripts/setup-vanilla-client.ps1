@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string] $Version = '26.2',
+    [string] $Version = '26.3',
     [switch] $IncludeAssets
 )
 

@@ -17,11 +17,11 @@ import java.util.Map;
  * 1.7.10 HardcoreDarkness mod.
  */
 @ReplTarget(
-    versions = "[1.7.10,26.2]",
+    versions = "[1.7.10,26.3]",
     loaders = "*",
     sides = "client",
     defaultMapping = "feather")
-@SourceMapping(value = "mojmap", versions = "[1.14.4,26.2]")
+@SourceMapping(value = "mojmap", versions = "[1.14.4,26.3]")
 public final class Fullbright {
     private Fullbright() {}
 
@@ -120,7 +120,7 @@ public final class Fullbright {
      * Minecraft 1.21.2 moved lightmap generation to a GPU shader. Override only the gamma option
      * value seen by callers, selected by identity, while leaving every other option untouched.
      */
-    @Ver(versions = "[1.21.2,26.2]")
+    @Ver(versions = "[1.21.2,26.3]")
     @Mixin(net.minecraft.client.OptionInstance.class)
     static final class LightmapHook$gpuLightmap {
         @ModifyReturn(method = "get")

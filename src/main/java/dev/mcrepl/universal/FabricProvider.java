@@ -438,6 +438,7 @@ final class FabricProvider {
 
     private static Map<String, Profile> profiles() {
         Map<String, Profile> profiles = new LinkedHashMap<String, Profile>();
+        identity(profiles, "26.3");
         identity(profiles, "26.2");
         identity(profiles, "26.1.2");
         identity(profiles, "26.1.1");

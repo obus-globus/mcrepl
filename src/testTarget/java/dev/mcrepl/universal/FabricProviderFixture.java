@@ -21,10 +21,10 @@ public final class FabricProviderFixture {
         for (Map<String, Object> profile : profiles) {
             versions.add(String.valueOf(profile.get("minecraftVersion")));
         }
-        check(profiles.size() == 47, "generated Fabric profile count");
+        check(profiles.size() == 48, "generated Fabric profile count");
         check(versions.contains("1.14") && versions.contains("1.16.1")
             && versions.contains("1.21.11") && versions.contains("26.1")
-            && versions.contains("26.2"), "Fabric release boundaries");
+            && versions.contains("26.2") && versions.contains("26.3"), "Fabric release boundaries");
         verifyPreMojmapYarn(cache);
 
         MappedSourceProvider.Resolution intermediary = MappedSourceProvider.resolve(

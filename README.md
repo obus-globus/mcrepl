@@ -2,7 +2,7 @@
 
 mcREPL is a single Java 8-compatible JAR that can run as a Fabric or Forge mod, a startup Java
 agent, a late-attached Java agent, a CLI, or a graphical injector. It targets Vanilla, Fabric,
-Forge, and NeoForge runtimes from the legacy Java 8 era through the current 26.2 generation without
+Forge, and NeoForge runtimes from the legacy Java 8 era through the current 26.3 generation without
 bundling a Minecraft mapping set or emulating a loader API.
 
 The JAR provides authenticated loopback execution, raw-class submission, independent `exec-client`
@@ -12,6 +12,23 @@ through a bootstrap-visible, JDK-only bridge. Mod-only Fabric uses loader-provid
 adapter, while mod-only Forge uses its native tick event bus; a submitted hook REPL automatically
 upgrades either mod-only endpoint through the Java agent. Submitted code targets the real game
 namespace and class loader directly.
+
+Minecraft 26.3 is included for Vanilla, Fabric, Forge (representative build 66.0.8), and
+NeoForge (26.3.0.34-beta). Both client and dedicated-server targets use Mojmap identity
+names and Java 25. Late attachment and startup/mod activation passed the
+[26.3 server verification](docs/MINECRAFT_26_3.md); client compilation and hook-bytecode
+checks passed, while live-client certification remains unchanged.
+The official [26.3 release](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3),
+[Fabric update](https://www.fabricmc.net/2026/09/15/263.html),
+[Forge builds](https://files.minecraftforge.net/net/minecraftforge/forge/index_26.3.html), and
+[NeoForge metadata](https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml)
+provide the release coordinates. Existing caches automatically refresh Mojang's manifest when
+an online lookup cannot find the requested version; offline lookups remain offline.
+
+Run `./gradlew.bat verifyMinecraft263` for actual client/server artifact and offline-cache
+verification across all four loaders. For example source coverage, run
+`java -jar build/libs/mcrepl.jar check repls/Fullbright.java --minecraft=26.3`
+(and likewise `EnableFlight.java` and `PlayerESP.java`).
 
 ## Build and run
 
@@ -122,7 +139,7 @@ java -jar mcrepl.jar uninstall <pid|+> repls/PlayerESP.mcrepl
 
 [`repls/EnableFlight.java`](repls/EnableFlight.java) is a complete client-side universal REPL. It
 uses typed Minecraft calls and exact mapping/API branches across every catalogued Vanilla, Fabric,
-Legacy Fabric, Forge, and NeoForge client target from 1.7.10 through 26.2:
+Legacy Fabric, Forge, and NeoForge client target from 1.7.10 through 26.3:
 
 ```text
 java -jar mcrepl.jar check repls/EnableFlight.java
@@ -140,7 +157,7 @@ The default `run` is create-only, so re-running it reports an installed-identity
 `uninstall <pid|+> repls/PlayerESP.mcrepl` to remove it, or `run ... --replace` for a
 server-serialized generation replacement.
 `stop` also removes it and verifies restoration. The
-1.21.11+/26.2 branch uses Vanilla's always-on-top gizmos, while classic releases use an immediate
+1.21.11+/26.3 branch uses Vanilla's always-on-top gizmos, while classic releases use an immediate
 always-on-top line pass. Intermediate releases retain Vanilla's line format, shaders, and batching
 but use a no-depth render state/pipeline, so every branch remains visible through terrain:
 
@@ -238,7 +255,7 @@ distributions. Six dedicated-server boundaries from 1.14.4 through 26.2 are live
 three newest profiles also have client/integrated-server proof. It resolves official Mojang metadata
 and ProGuard mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game
 artifact and libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
-runtimes. The named 26.2 artifacts use an explicit identity profile without a redundant generated
+runtimes. The named 26.1+ artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
 execution independently selects the client or server lane. Twenty-one of the 32 stable releases
 before Mojmap availability have exact pinned MCP profiles: 15 reuse authenticated Forge/MCP mapping
@@ -250,7 +267,7 @@ client path also validates the official library overlay. All 32 releases from 1.
 also use checksum-pinned Ornithe Calamus and Feather Gen2 artifacts. They generate side-correct
 Feather compile JARs and remap submissions Feather→Calamus→official, then continue into the target's
 Vanilla obfuscated, Fabric/Legacy Fabric Intermediary, or Forge SRG runtime. No neighboring release
-is aliased. Every one of the 47 Fabric combinations in the generated target inventory has an exact
+is aliased. Every one of the 48 Fabric combinations in the generated target inventory has an exact
 friendly-name profile. Versions 1.14 through 1.21.11 use checksum-pinned official-to-Intermediary
 Tiny v1 artifacts; 1.14–1.14.3 layer exact Yarn mappings because official Mojmap did not yet exist,
 while 1.14.4 onward accept Mojmap. Named 26.1+ distributions use the loader-reported
@@ -258,7 +275,7 @@ official/Mojmap identity path. Fabric 1.21.4 additionally pins Yarn `1.21.4+buil
 generate side-correct named compile JARs through Tiny v2 and remap submissions back to Intermediary.
 The provider deliberately exposes
 Minecraft classes only; Fabric API, loader-development artifacts, target mods, and access wideners
-are not yet automatic compile dependencies. There is no fabricated Yarn profile for 26.2: its
+are not yet automatic compile dependencies. There is no fabricated Yarn profile for 26.1+: its
 friendly default remains Mojmap. Every one of the 16 Legacy Fabric combinations in
 the generated release inventory, from 1.7.10 through 1.13.2, has an exact checksum-pinned Legacy
 Yarn/Intermediary profile. The provider generates named compile JARs from each authenticated target
@@ -266,7 +283,7 @@ Intermediary artifact and remaps submissions directly back to Intermediary. Laun
 builds derive the same compile input from the authenticated official distribution through the exact
 official-to-Intermediary edge, so they do not require a running Legacy Fabric instance.
 
-Every one of the 54 Forge combinations in the generated target inventory has an exact profile for
+Every one of the 55 Forge combinations in the generated target inventory has an exact profile for
 its selected Loader build. The 15 historical releases through 1.14.3 compile MCP source and cover
 classic SRG, compressed SRG, and TSRG1 with checksum-pinned stable MCP names. Versions 1.14.4 through
 1.16.5 compile Mojmap through TSRG1, and 1.17.1 through 1.20.4 use official TSRG2. Forge 50 / Minecraft
@@ -282,8 +299,8 @@ that version across all available loaders for a fast boundary loop. `build` perf
 and writes a deterministic, source-free, whole-stream XZ/LZMA2 `.mcrepl` bundle; identical class and
 resource bytes are content-addressed once across all target variants. Its default output is beside
 the `.java` file. The
-built-in catalog currently contains 214 version/loader combinations and treats client and dedicated
-server separately, for 428 possible compile targets. The canonical `.java` remains the maintained
+built-in catalog currently contains 218 version/loader combinations and treats client and dedicated
+server separately, for 436 possible compile targets. The canonical `.java` remains the maintained
 artifact. See [`UNIVERSAL_REPL_SPEC.md`](specs/UNIVERSAL_REPL_SPEC.md) for the source and bundle contract.
 
 For a quick authoring check using the small closed-range test REPL:
@@ -298,7 +315,7 @@ the defaults exercise `UniversalSmokeRepl` without starting Minecraft.
 
 NeoForge has its own javafml entrypoint and metadata, runtime/side/version detection, and mod-only
 tick adapters for the original 1.20.2-1.20.4 event layout and the current split server/client tick
-events. The stable release catalog records all 22 available NeoForge/Minecraft combinations. Thirteen
+events. The stable release catalog records all 23 available NeoForge/Minecraft combinations. Thirteen
 carry pinned representative Loader profiles; the other named-runtime releases use the same
 authoritative Mojmap identity provider. Mojmap source uses an authenticated
 Mojmap→official→TSRG2 plan on the historical Forge-namespace 1.20.1 release. Live server execution passes that 1.20.1 release, the original
@@ -376,7 +393,7 @@ multi-class source submission in every real game:
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-Run mapped friendly-name source against all 75 generated stable Vanilla releases. The runner selects
+Run mapped friendly-name source against all 76 generated stable Vanilla releases. The runner selects
 the exact MCP or Feather profile below 1.14.4 and official Mojmap thereafter; use
 `-MinecraftVersion` for a focused subset:
 
@@ -480,7 +497,7 @@ Run all five generated mapped-server catalogs in one checkpointed invocation:
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-This is a 214-release/loader acceptance run, not an anchor suite. Each row executes mapped source online,
+This is a 218-release/loader acceptance run, not an anchor suite. Each row executes mapped source online,
 then repeats it from the CLI mapping cache with network access disabled. The aggregate report checks
 the child reports' JAR hash, completion flag, exact result count, and PASS status.
 
@@ -556,8 +573,8 @@ Generate the complete target combination matrix from authoritative loader metada
 
 This records Vanilla for every stable release, Fabric or Legacy Fabric where its metadata publishes
 the game version, Forge where a promoted/Maven build exists, and NeoForge where an exact Maven line
-exists. The current report contains 214 combinations: 75 Vanilla, 47 Fabric, 16 Legacy Fabric,
-54 Forge, and 22 NeoForge.
+exists. The current report contains 218 combinations: 76 Vanilla, 48 Fabric, 16 Legacy Fabric,
+55 Forge, and 23 NeoForge.
 
 Provision and execute the generated loader combinations rather than a hand-maintained anchor list:
 
@@ -577,7 +594,7 @@ metadata for Fabric, Legacy Fabric, legacy/plain/modern Forge, and both NeoForge
 The complete live run is available through this driver but has not yet been recorded.
 
 The single server-activation acceptance entry point combines those 695 loader cases with late-agent
-and startup-agent execution on all 75 Vanilla releases:
+and startup-agent execution on all 76 Vanilla releases:
 
 ```powershell
 .\scripts\run-all-server-release-matrices.ps1 `
@@ -586,10 +603,10 @@ and startup-agent execution on all 75 Vanilla releases:
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-Its generated contract is 845 cases. `-Resume` reuses only PASS rows carrying the same distribution
+Its generated contract is 862 cases. `-Resume` reuses only PASS rows carrying the same distribution
 JAR hash; the aggregate refuses incomplete, stale, short, or non-PASS child reports.
 
-Provision and execute client-main synchronization across all 47 generated Fabric releases and all
+Provision and execute client-main synchronization across all 48 generated Fabric releases and all
 five activation combinations:
 
 ```powershell
@@ -640,8 +657,8 @@ client contract through one driver:
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-`-PlanOnly` currently emits and verifies exactly 845 cases: 150 Vanilla, 235 Fabric, 80 Legacy
-Fabric, 270 Forge, and 110 NeoForge. As with the server aggregate, green lane wrappers cannot hide
+`-PlanOnly` currently emits and verifies exactly 862 cases: 152 Vanilla, 240 Fabric, 80 Legacy
+Fabric, 275 Forge, and 115 NeoForge. As with the server aggregate, green lane wrappers cannot hide
 missing or stale child rows.
 
 Run the entire generated release acceptance surface with one command and one resumable aggregate:
@@ -654,8 +671,8 @@ Run the entire generated release acceptance surface with one command and one res
 ```
 
 The client lane runs concurrently with the server work; mapped-server execution finishes before the
-server activation lane reuses those owned server roots. The aggregate verifies 1,904 concrete cases:
-214 mapped-server releases, 845 server activation cases, and 845 client activation cases.
+server activation lane reuses those owned server roots. The aggregate verifies 1,942 concrete cases:
+218 mapped-server releases, 862 server activation cases, and 862 client activation cases.
 `-PlanOnly` verifies the same counts without launching a game. A live run holds the tested JAR open
 read-only and verifies its digest again before reporting completion, so a concurrent rebuild cannot
 silently produce mixed-artifact evidence.

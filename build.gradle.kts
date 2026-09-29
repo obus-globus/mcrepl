@@ -653,6 +653,16 @@ tasks.register<JavaExec>("verifyCliHelp") {
     mainClass.set("dev.mcrepl.universal.CliHelpFixture")
 }
 
+tasks.register<JavaExec>("verifyMinecraft263") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Opt-in verification of 26.3 artifacts for all four loaders and both sides."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.Minecraft263Fixture")
+    args(project.findProperty("mcreplTestCache")?.toString()
+        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
+}
+
 tasks.register<JavaExec>("verifyMojangProvider") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"

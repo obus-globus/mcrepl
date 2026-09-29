@@ -250,7 +250,18 @@ final class MojangProvider {
             "mojang", "version-manifest-v2", VERSION_MANIFEST, null, null,
             ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
         Map<String, Object> manifestJson = readJson(manifest.file);
-        Map<String, Object> versionEntry = findVersion(manifestJson, version);
+        Map<String, Object> versionEntry;
+        try {
+            versionEntry = findVersion(manifestJson, version);
+        } catch (IllegalArgumentException absent) {
+            // An existing cache may predate this release. Refresh only the mutable manifest;
+            // offline requests and explicit refreshes must not trigger a second download.
+            if (offline || refresh) throw absent;
+            manifest = cache.fetch(
+                "mojang", "version-manifest-v2", VERSION_MANIFEST, null, null,
+                ArtifactCache.MAX_METADATA_BYTES, false, true);
+            versionEntry = findVersion(readJson(manifest.file), version);
+        }
         ArtifactCache.Resolved versionMetadata = cache.fetch(
             "mojang", "version/" + version, new URL(requiredString(versionEntry, "url")),
             "SHA-1", requiredString(versionEntry, "sha1"),

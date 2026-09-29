@@ -3,12 +3,13 @@ param(
     [string] $Java = $env:JAVA25_HOME,
     [string] $CliJava = $Java,
     [ValidateSet('agent-only', 'premain-only')]
-    [string] $Activation = 'agent-only'
+    [string] $Activation = 'agent-only',
+    [string] $Version = '26.3'
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$client = Join-Path $projectRoot '.clients\vanilla-26.2'
+$client = Join-Path $projectRoot ".clients\vanilla-$Version"
 $game = Join-Path $client 'run'
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $clientSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\ClientThreadSnippet.class'
@@ -78,7 +79,7 @@ if ($Activation -eq 'premain-only') { $arguments += "-javaagent:$jar=port=0" }
 $arguments += @(
     '-cp', $classpath, [string]$metadata.mainClass,
     '--username', 'mcREPL',
-    '--version', '26.2',
+    '--version', $Version,
     '--gameDir', $game,
     '--assetsDir', $assets,
     '--assetIndex', [string]$metadata.assetIndex.id,
@@ -109,7 +110,7 @@ try {
         throw "Client-main execution failed: $($clientMain | ConvertTo-Json -Compress)"
     }
     $mappedClientArguments = @('run', [string]$process.Id, $mappedClientSource,
-        '--source-namespace=mojmap', '--minecraft=26.2', '--mode=client-main')
+        '--source-namespace=mojmap', "--minecraft=$Version", '--mode=client-main')
     $mappedClientOutput = Invoke-Cli $mappedClientArguments
     $mappedClient = (($mappedClientOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
     if (-not $mappedClient.ok -or
@@ -144,11 +145,11 @@ try {
         throw "Integrated server-main execution failed: $($serverMain | ConvertTo-Json -Compress)"
     }
     $mappedServerArguments = @('run', [string]$process.Id, $mappedServerSource,
-        '--source-namespace=mojmap', '--minecraft=26.2', '--mode=server-main')
+        '--source-namespace=mojmap', "--minecraft=$Version", '--mode=server-main')
     $mappedServerOutput = Invoke-Cli $mappedServerArguments
     $mappedServer = (($mappedServerOutput -split "`n") | Select-Object -Last 1) | ConvertFrom-Json
     if (-not $mappedServer.ok -or
-        $mappedServer.result -notlike 'mojmap-integrated;version=26.2;same=true;mode=server-main;thread=Server thread*') {
+        $mappedServer.result -notlike "mojmap-integrated;version=$Version;same=true;mode=server-main;thread=Server thread*") {
         throw "Mapped integrated-server source failed: $mappedServerOutput"
     }
     $mappedServerOfflineOutput = Invoke-Cli ($mappedServerArguments + '--offline')
@@ -165,7 +166,7 @@ try {
         -not $info.mainThread.serverMainAvailable) {
         throw "Unexpected client state: $($info | ConvertTo-Json -Depth 8 -Compress)"
     }
-    if ($info.target.minecraftVersion -ne '26.2' -or
+    if ($info.target.minecraftVersion -ne $Version -or
         $info.target.minecraftVersionConfidence -ne 'authoritative' -or
         $info.target.loader -ne 'vanilla' -or $info.target.runtimeNamespace -ne 'mojmap' -or
         $info.target.distributionSide -ne 'client' -or -not $info.target.integratedServerRunning -or
@@ -175,7 +176,7 @@ try {
 
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $jar).Hash
     [ordered]@{
-        profile = 'vanilla-client-26.2'
+        profile = "vanilla-client-$Version"
         activation = $Activation
         sha256 = $hash
         info = $info
@@ -188,7 +189,7 @@ try {
         mappedIntegratedServerExecution = $mappedServer
         mappedIntegratedServerOfflineExecution = $mappedServerOffline
     } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $logs "last-$Activation.json") -Encoding UTF8
-    Write-Host "PASS: vanilla-client-26.2 activation=$Activation pid=$($process.Id)"
+    Write-Host "PASS: vanilla-client-$Version activation=$Activation pid=$($process.Id)"
     Write-Host "clientMain=$($clientMain.result)"
     Write-Host "mappedClient=$($mappedClient.result)"
     Write-Host "serverMain=$($serverMain.result)"
