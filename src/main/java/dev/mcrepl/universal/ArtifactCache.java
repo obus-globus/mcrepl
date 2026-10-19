@@ -18,16 +18,19 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
-import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Content-addressed, hash-verifying cache used by mapping artifact providers. */
 final class ArtifactCache {
     static final long MAX_METADATA_BYTES = 32L * 1024L * 1024L;
     static final long MAX_ARTIFACT_BYTES = 1024L * 1024L * 1024L;
+    /** Game and library JARs are verified by several providers per resolution; hash each once. */
+    private static final Map<String, FileDigest> DIGESTS = new ConcurrentHashMap<String, FileDigest>();
 
     private final File root;
     private final File objects;
@@ -84,18 +87,12 @@ final class ArtifactCache {
                     if (cached != null) return cached;
                 }
                 if (offline) {
-                    throw new IOException("artifact is not present in the verified cache (offline): " + logicalId);
+                    throw new IOException(
+                        "artifact is absent from or failed verification in the cache (offline): " + logicalId);
                 }
                 Download download = download(url, maximumBytes, expectedAlgorithm, expectedHash);
                 try {
-                    File object = new File(objects, download.sha256);
-                    if (object.isFile()) {
-                        verifyFile(object, "SHA-256", download.sha256, download.size);
-                        Files.deleteIfExists(download.temporary.toPath());
-                    } else {
-                        atomicMove(download.temporary.toPath(), object.toPath());
-                        object.setReadOnly();
-                    }
+                    File object = publishObject(download.temporary, download.sha256, download.size);
                     Properties properties = new Properties();
                     properties.setProperty("provider", provider);
                     properties.setProperty("logicalId", logicalId);
@@ -107,7 +104,7 @@ final class ArtifactCache {
                         properties.setProperty("upstreamHash", expectedHash.toLowerCase(Locale.ROOT));
                     }
                     writeProperties(ref, properties);
-                    return new Resolved(object, download.sha256, download.size, download.url, logicalId);
+                    return new Resolved(object, download.sha256);
                 } finally {
                     Files.deleteIfExists(download.temporary.toPath());
                 }
@@ -168,64 +165,67 @@ final class ArtifactCache {
         });
     }
 
-    File importStream(String logicalKey, InputStream input, long maximumBytes) throws Exception {
+    File importStream(InputStream input, long maximumBytes) throws Exception {
         File temp = File.createTempFile("import-", ".tmp", temporary);
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             long size = copy(input, temp, maximumBytes, digest, null);
-            String hash = hex(digest.digest());
-            File object = new File(objects, hash);
-            File lockFile = new File(locks, "object-" + hash + ".lock");
-            return locked(lockFile, new LockedOperation<File>() {
-                @Override
-                public File run() throws Exception {
-                    if (object.isFile()) {
-                        verifyFile(object, "SHA-256", hash, size);
-                        return object;
-                    }
-                    atomicMove(temp.toPath(), object.toPath());
-                    object.setReadOnly();
-                    return object;
-                }
-            });
+            return publishObject(temp, hex(digest.digest()), size);
         } finally {
             Files.deleteIfExists(temp.toPath());
         }
     }
 
+    /**
+     * Moves verified bytes to their content address. Distinct refs can share one object, so this
+     * takes the object's own lock and replaces an existing object that no longer verifies.
+     */
+    private File publishObject(final File verified, final String hash, final long size) throws Exception {
+        final File object = new File(objects, hash);
+        return locked(new File(locks, "object-" + hash + ".lock"), new LockedOperation<File>() {
+            @Override
+            public File run() throws Exception {
+                if (object.isFile()) {
+                    try {
+                        verifyFile(object, "SHA-256", hash, size);
+                        return object;
+                    } catch (IOException corrupted) {
+                        makeWritableAndDelete(object);
+                    }
+                }
+                atomicMove(verified.toPath(), object.toPath());
+                object.setReadOnly();
+                return object;
+            }
+        });
+    }
+
+    /** SHA-256 of a file, memoized per process by canonical path, size, and modification time. */
     static String sha256(File file) throws Exception {
         return digest(file, "SHA-256");
     }
 
     private Resolved readRef(File ref, String expectedAlgorithm, String expectedHash) throws Exception {
-        Properties properties = new Properties();
-        InputStream input = new FileInputStream(ref);
-        try {
-            properties.load(input);
-        } finally {
-            input.close();
-        }
+        Properties properties = loadProperties(ref);
         String hash = properties.getProperty("sha256");
-        String sizeText = properties.getProperty("size");
-        String urlText = properties.getProperty("url");
-        if (!lowerHex(hash, 64) || sizeText == null || urlText == null) return null;
+        long size = parseSize(properties.getProperty("size"));
+        if (!lowerHex(hash, 64) || size < 0L) return null;
         if (expectedAlgorithm != null) {
             if (!expectedAlgorithm.equalsIgnoreCase(properties.getProperty("upstreamAlgorithm"))
                 || !expectedHash.equalsIgnoreCase(properties.getProperty("upstreamHash"))) return null;
         }
-        long size;
-        try {
-            size = Long.parseLong(sizeText);
-        } catch (NumberFormatException invalid) {
-            return null;
-        }
         File object = new File(objects, hash);
         if (!object.isFile()) return null;
-        verifyFile(object, "SHA-256", hash, size);
+        try {
+            verifyFile(object, "SHA-256", hash, size);
+        } catch (IOException corrupted) {
+            // A fresh download republishes the object over the corrupted bytes.
+            return null;
+        }
+        // An object whose bytes do not carry the pinned upstream hash is a repointed ref, not a
+        // cache miss; never silently replace it.
         if (expectedAlgorithm != null) verifyFile(object, expectedAlgorithm, expectedHash, size);
-        URL url = new URL(urlText);
-        requireHttps(url);
-        return new Resolved(object, hash, size, url, properties.getProperty("logicalId"));
+        return new Resolved(object, hash);
     }
 
     private Download download(
@@ -323,6 +323,11 @@ final class ArtifactCache {
     }
 
     private static String digest(File file, String algorithm) throws Exception {
+        String key = algorithm + '\n' + file.getCanonicalPath();
+        long size = file.length();
+        long modified = file.lastModified();
+        FileDigest known = DIGESTS.get(key);
+        if (known != null && known.size == size && known.modified == modified) return known.hex;
         MessageDigest digest = MessageDigest.getInstance(algorithm);
         InputStream input = new BufferedInputStream(new FileInputStream(file));
         try {
@@ -332,7 +337,9 @@ final class ArtifactCache {
         } finally {
             input.close();
         }
-        return hex(digest.digest());
+        String result = hex(digest.digest());
+        DIGESTS.put(key, new FileDigest(size, modified, result));
+        return result;
     }
 
     private void writeProperties(File output, Properties properties) throws IOException {
@@ -478,16 +485,22 @@ final class ArtifactCache {
     static final class Resolved {
         final File file;
         final String sha256;
-        final long size;
-        final URL url;
-        final String logicalId;
 
-        Resolved(File file, String sha256, long size, URL url, String logicalId) {
+        Resolved(File file, String sha256) {
             this.file = file;
             this.sha256 = sha256;
+        }
+    }
+
+    private static final class FileDigest {
+        final long size;
+        final long modified;
+        final String hex;
+
+        FileDigest(long size, long modified, String hex) {
             this.size = size;
-            this.url = url;
-            this.logicalId = logicalId;
+            this.modified = modified;
+            this.hex = hex;
         }
     }
 

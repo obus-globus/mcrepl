@@ -25,6 +25,8 @@ import org.objectweb.asm.ClassReader;
 final class MojangProvider {
     private static final URL VERSION_MANIFEST;
     private static final String ENGINE_VERSION = "mojang-proguard-asm-4";
+    private static final Map<String, GameArtifacts> EXTRACTED_SERVERS =
+        new java.util.concurrent.ConcurrentHashMap<String, GameArtifacts>();
 
     static {
         try {
@@ -290,7 +292,7 @@ final class MojangProvider {
                 distribution.file,
                 resolveClientLibraries(cache, versionJson, offline, refresh));
         } else {
-            artifacts = extractServer(cache, distribution.file);
+            artifacts = extractServer(cache, distribution);
         }
         return new Distribution(
             version, side, artifacts.gameJar, artifacts.libraries,
@@ -308,21 +310,27 @@ final class MojangProvider {
             "SHA-1", requiredString(metadata, "sha1"), maximumBytes, offline, refresh);
     }
 
-    private static GameArtifacts extractServer(ArtifactCache cache, File outer) throws Exception {
-        ZipFile zip = new ZipFile(outer);
+    private static GameArtifacts extractServer(
+        ArtifactCache cache,
+        ArtifactCache.Resolved outer) throws Exception {
+        // Bundled 1.18+ servers carry the game and every library as nested JARs. Each extraction
+        // copies and hashes all of them, so a process extracts one verified bundle only once.
+        String key = cache.root().getPath() + '\n' + outer.sha256;
+        GameArtifacts known = EXTRACTED_SERVERS.get(key);
+        if (known != null && known.present()) return known;
+        ZipFile zip = new ZipFile(outer.file);
         try {
             List<? extends ZipEntry> versions = matching(zip, "META-INF/versions/", ".jar");
             File game;
             if (versions.isEmpty()) {
-                game = outer;
+                game = outer.file;
             } else {
                 if (versions.size() != 1) {
                     throw new IOException("server bundle contains " + versions.size() + " version JARs");
                 }
                 InputStream input = zip.getInputStream(versions.get(0));
                 try {
-                    game = cache.importStream(versions.get(0).getName(), input,
-                        ArtifactCache.MAX_ARTIFACT_BYTES);
+                    game = cache.importStream(input, ArtifactCache.MAX_ARTIFACT_BYTES);
                 } finally {
                     input.close();
                 }
@@ -334,14 +342,16 @@ final class MojangProvider {
                 InputStream input = zip.getInputStream(entry);
                 File library;
                 try {
-                    library = cache.importStream(entry.getName(), input, ArtifactCache.MAX_ARTIFACT_BYTES);
+                    library = cache.importStream(input, ArtifactCache.MAX_ARTIFACT_BYTES);
                 } finally {
                     input.close();
                 }
                 String path = library.getCanonicalPath();
                 if (seen.add(path)) libraries.add(library);
             }
-            return new GameArtifacts(game, libraries);
+            GameArtifacts result = new GameArtifacts(game, libraries);
+            EXTRACTED_SERVERS.put(key, result);
+            return result;
         } finally {
             zip.close();
         }
@@ -664,7 +674,13 @@ final class MojangProvider {
 
         GameArtifacts(File gameJar, List<File> libraries) {
             this.gameJar = gameJar;
-            this.libraries = libraries;
+            this.libraries = Collections.unmodifiableList(new ArrayList<File>(libraries));
+        }
+
+        boolean present() {
+            if (!gameJar.isFile()) return false;
+            for (File library : libraries) if (!library.isFile()) return false;
+            return true;
         }
     }
 
