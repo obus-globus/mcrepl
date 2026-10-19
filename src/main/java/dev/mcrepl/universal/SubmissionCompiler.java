@@ -47,9 +47,14 @@ final class SubmissionCompiler {
         }
         Map<String, byte[]> classes = compiled.classes;
         ExecutionRequirements requirements = ExecutionRequirements.fromClasses(classes);
-        Set<String> staticHandlers = requirements.mixinApi > 0
-            ? MixinCompileValidator.validate(classes, classpath)
-            : Collections.<String>emptySet();
+        Set<String> staticHandlers = Collections.emptySet();
+        if (requirements.mixinApi > 0) {
+            MixinCompileValidator.Validation validation =
+                MixinCompileValidator.validate(classes, classpath);
+            staticHandlers = validation.staticHandlers;
+            requirements = new ExecutionRequirements(
+                requirements.instrumentation, validation.mixinApi, requirements.managedLifecycle);
+        }
         if (mapping != null) {
             for (MappedSourceProvider.Stage stage : mapping.stages) {
                 ClassHierarchy hierarchy = ClassHierarchy.fromJar(stage.sourceHierarchyJar);

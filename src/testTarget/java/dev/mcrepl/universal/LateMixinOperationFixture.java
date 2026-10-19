@@ -15,7 +15,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Handle;
@@ -140,22 +139,26 @@ public final class LateMixinOperationFixture {
     }
 
     private static void verifyCompileValidator() throws Exception {
-        Map<String, byte[]> definitions = new LinkedHashMap<String, byte[]>();
-        for (Class<?> definition : Arrays.<Class<?>>asList(
-            Definition.class, InferredStaticDefinition.class, PreferenceDefinition.class)) {
-            String resource = '/' + definition.getName().replace('.', '/') + ".class";
-            definitions.put(definition.getName(), readResource(resource));
-        }
-        File classes = new File(LateMixinOperationFixture.class.getProtectionDomain()
-            .getCodeSource().getLocation().toURI());
-        Set<String> staticHandlers =
-            MixinCompileValidator.validate(definitions, Collections.singletonList(classes));
-        check(staticHandlers.equals(Collections.singleton(MixinSelectorRemapper.handlerKey(
-                InferredStaticDefinition.class.getName().replace('.', '/'),
-                "replaceStaticOwner",
-                "(Ldev/mcrepl/universal/fixture/RicherMixinTarget;I)I"))),
-            "compile validation reports only the inferred owner-leading static target");
+        MixinCompileValidator.Validation established = validate(Definition.class);
+        check(established.mixinApi == ExecutionRequirements.BASELINE_MIXIN_API_VERSION
+                && established.staticHandlers.isEmpty(),
+            "established operations keep the baseline Mixin API requirement");
+        MixinCompileValidator.Validation inferredReplace =
+            validate(InferredStaticReplaceDefinition.class);
+        check(inferredReplace.mixinApi == ExecutionRequirements.BASELINE_MIXIN_API_VERSION,
+            "an inferred static @Replace target also resolves on baseline runtimes");
+        check(inferredReplace.staticHandlers.equals(Collections.singleton(
+                MixinSelectorRemapper.handlerKey(
+                    InferredStaticReplaceDefinition.class.getName().replace('.', '/'),
+                    "replaceStaticOwner",
+                    "(Ldev/mcrepl/universal/fixture/RicherMixinTarget;I)I"))),
+            "compile validation reports the inferred owner-leading static target");
+        check(validate(InferredStaticDefinition.class).mixinApi == 7,
+            "a static @Inject target requires Mixin API 7");
+        check(validate(PreferenceDefinition.class).mixinApi == 7,
+            "preferring the instance form over a matching static one requires Mixin API 7");
         new LateMixinManager(null).stage(Definition.class);
+        new LateMixinManager(null).stage(InferredStaticReplaceDefinition.class);
         new LateMixinManager(null).stage(InferredStaticDefinition.class);
         new LateMixinManager(null).stage(PreferenceDefinition.class);
 
@@ -163,7 +166,7 @@ public final class LateMixinOperationFixture {
             Class.class, Method.class, String.class, Integer.TYPE, Boolean.TYPE, Boolean.TYPE);
         resolve.setAccessible(true);
         Method inferred = (Method) resolve.invoke(null, RicherMixinTarget.class,
-            InferredStaticDefinition.class.getDeclaredMethod(
+            InferredStaticReplaceDefinition.class.getDeclaredMethod(
                 "replaceStaticOwner", RicherMixinTarget.class, Integer.TYPE),
             "staticOwner", Integer.valueOf(0), Boolean.FALSE, Boolean.FALSE);
         check(java.lang.reflect.Modifier.isStatic(inferred.getModifiers()),
@@ -180,6 +183,16 @@ public final class LateMixinOperationFixture {
             "preferred", Integer.valueOf(1), Boolean.TRUE, Boolean.TRUE);
         check(java.lang.reflect.Modifier.isStatic(selected.getModifiers()),
             "staticTarget selects the static form when both exist");
+    }
+
+    private static MixinCompileValidator.Validation validate(Class<?> definition)
+        throws Exception {
+        Map<String, byte[]> definitions = new LinkedHashMap<String, byte[]>();
+        definitions.put(definition.getName(),
+            readResource('/' + definition.getName().replace('.', '/') + ".class"));
+        File classes = new File(LateMixinOperationFixture.class.getProtectionDomain()
+            .getCodeSource().getLocation().toURI());
+        return MixinCompileValidator.validate(definitions, Collections.singletonList(classes));
     }
 
     private static void verifyCallSites(byte[] bytes) {
@@ -255,13 +268,18 @@ public final class LateMixinOperationFixture {
     }
 
     @Mixin(RicherMixinTarget.class)
-    public static final class InferredStaticDefinition {
-        private InferredStaticDefinition() {}
+    public static final class InferredStaticReplaceDefinition {
+        private InferredStaticReplaceDefinition() {}
 
         @Replace(method = "staticOwner")
         public static int replaceStaticOwner(RicherMixinTarget target, int input) {
             return input + 1;
         }
+    }
+
+    @Mixin(RicherMixinTarget.class)
+    public static final class InferredStaticDefinition {
+        private InferredStaticDefinition() {}
 
         @Inject(method = "touch", at = @At("HEAD"))
         public static void beforeTouch(int input) {

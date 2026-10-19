@@ -29,13 +29,10 @@ final class MixinCompileValidator {
 
     private MixinCompileValidator() {}
 
-    /**
-     * Validates every definition against the compile classpath and returns the
-     * {@link MixinSelectorRemapper#handlerKey keys} of handlers that resolved to a static target
-     * although their first target-argument is the target class itself.
-     */
-    static Set<String> validate(Map<String, byte[]> classes, List<File> classpath) throws Exception {
+    /** Validates every definition against the compile classpath. */
+    static Validation validate(Map<String, byte[]> classes, List<File> classpath) throws Exception {
         Set<String> staticHandlers = new HashSet<String>();
+        int mixinApi = ExecutionRequirements.BASELINE_MIXIN_API_VERSION;
         for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
             Definition definition = readDefinition(entry.getKey(), entry.getValue());
             if (definition == null) continue;
@@ -54,9 +51,29 @@ final class MixinCompileValidator {
                     staticHandlers.add(MixinSelectorRemapper.handlerKey(
                         definition.className, hook.handlerName, hook.handlerDescriptor));
                 }
+                // API 7 added static @Inject targets and the instance preference that resolves a
+                // selector matching both forms, which older runtimes reject as ambiguous.
+                if ("INJECT".equals(hook.operation) ? hook.targetStatic : hook.bothForms) {
+                    mixinApi = 7;
+                }
             }
         }
-        return staticHandlers;
+        return new Validation(staticHandlers, mixinApi);
+    }
+
+    static final class Validation {
+        /**
+         * {@link MixinSelectorRemapper#handlerKey Keys} of handlers that resolved to a static
+         * target although their first target-argument is the target class itself.
+         */
+        final Set<String> staticHandlers;
+        /** Oldest Mixin API capability that resolves and runs every validated hook. */
+        final int mixinApi;
+
+        Validation(Set<String> staticHandlers, int mixinApi) {
+            this.staticHandlers = staticHandlers;
+            this.mixinApi = mixinApi;
+        }
     }
 
     private static Definition readDefinition(final String className, byte[] bytes) {
@@ -299,6 +316,7 @@ final class MixinCompileValidator {
                         : descriptor.equals(hook.instanceDescriptor);
                 if (selected) {
                     // Without staticTarget an owner-leading handler prefers the instance method.
+                    hook.bothForms = matches[0] > 0 && !"REDIRECT".equals(hook.operation);
                     if (matches[0]++ == 0 || !isStatic) {
                         hook.targetDescriptor = descriptor;
                         hook.targetStatic = isStatic;
@@ -599,6 +617,8 @@ final class MixinCompileValidator {
         String targetDescriptor;
         boolean targetStatic;
         int targetAccess;
+        /** Both the instance and the static form exist; the instance one was preferred. */
+        boolean bothForms;
         /** Whether a @Redirect selects a static operation. */
         boolean operationStatic;
         String selectedOwner;

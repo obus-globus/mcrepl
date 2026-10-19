@@ -11,7 +11,13 @@ import org.objectweb.asm.Opcodes;
 
 /** Exact execution capabilities inferred by the CLI and enforced again by the target endpoint. */
 final class ExecutionRequirements {
+    /** Mixin API capability this runtime advertises. */
     static final int MIXIN_API_VERSION = 7;
+    /**
+     * Capability required by a Mixin payload that compile validation did not prove to need a newer
+     * one, so payloads using only long-standing features still run on older runtimes.
+     */
+    static final int BASELINE_MIXIN_API_VERSION = 6;
     static final int MANAGED_LIFECYCLE_VERSION = 2;
     static final ExecutionRequirements NONE = new ExecutionRequirements(false, 0, 0);
 
@@ -48,7 +54,7 @@ final class ExecutionRequirements {
         }
         return mixins || cleanup
             ? new ExecutionRequirements(
-                mixins, mixins ? MIXIN_API_VERSION : 0, MANAGED_LIFECYCLE_VERSION)
+                mixins, mixins ? BASELINE_MIXIN_API_VERSION : 0, MANAGED_LIFECYCLE_VERSION)
             : NONE;
     }
 

@@ -58,7 +58,7 @@ public final class MixinSelectorRemapperFixture {
         classes.put("example.Hook", remapped);
         ExecutionRequirements requirements = ExecutionRequirements.fromClasses(classes);
         check(requirements.instrumentation
-                && requirements.mixinApi == ExecutionRequirements.MIXIN_API_VERSION
+                && requirements.mixinApi == ExecutionRequirements.BASELINE_MIXIN_API_VERSION
                 && requirements.managedLifecycle == ExecutionRequirements.MANAGED_LIFECYCLE_VERSION,
             "Mixin annotation infers exact execution requirements");
         Map<String, byte[]> cleanupClasses = new LinkedHashMap<String, byte[]>();
@@ -80,8 +80,10 @@ public final class MixinSelectorRemapperFixture {
         Files.write(new File(named, "Renderer.class").toPath(), renderer());
         Map<String, byte[]> definitions = new LinkedHashMap<String, byte[]>();
         definitions.put("example.StaticHook", staticMixin());
-        Set<String> staticHandlers = MixinCompileValidator.validate(
+        MixinCompileValidator.Validation validation = MixinCompileValidator.validate(
             definitions, Collections.singletonList(classpath));
+        check(validation.mixinApi == 7, "a static @Inject target requires Mixin API 7");
+        Set<String> staticHandlers = validation.staticHandlers;
         check(staticHandlers.equals(Collections.singleton(MixinSelectorRemapper.handlerKey(
                 "example/StaticHook", "replaceStatic", "(Lnamed/Renderer;I)I"))),
             "compile validation proves the owner-leading handler targets a static method");
