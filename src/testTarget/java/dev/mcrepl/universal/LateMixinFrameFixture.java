@@ -58,6 +58,7 @@ public final class LateMixinFrameFixture {
             .invoke(instance, Integer.valueOf(-4))).intValue() == 4,
             "an unhooked frame-less Java 6 method still verifies after promotion");
         verifyDispatcherLink();
+        verifyNestSchema(original);
         System.out.println("Late Mixin typed TAIL/frame/version fixture passed: bytes="
             + transformed.length);
     }
@@ -124,6 +125,26 @@ public final class LateMixinFrameFixture {
         handler.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
+    }
+
+    private static void verifyNestSchema(byte[] original) {
+        ClassReader reader = new ClassReader(original);
+        ClassWriter writer = new ClassWriter(reader, 0);
+        reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public void visit(
+                int version, int access, String name, String signature,
+                String superName, String[] interfaces) {
+                super.visit(version, access, name, signature, superName, interfaces);
+                super.visitNestHost("fixture/Host");
+            }
+        }, 0);
+        try {
+            StructuralVerifier.verifyMethodBodyOnly(original, writer.toByteArray());
+        } catch (IllegalStateException expected) {
+            return;
+        }
+        throw new AssertionError("schema verification accepted a changed nest host");
     }
 
     private static void verifyTypedCallSite(byte[] bytes) {

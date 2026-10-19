@@ -26,6 +26,10 @@ final class StructuralVerifier {
         require(equal(before.name, after.name), "class name changed");
         require(equal(before.superName, after.superName), "superclass changed");
         require(before.interfaces.equals(after.interfaces), "interfaces changed");
+        require(equal(before.nestHost, after.nestHost)
+            && before.nestMembers.equals(after.nestMembers), "nest metadata changed");
+        require(before.permittedSubclasses.equals(after.permittedSubclasses),
+            "permitted subclasses changed");
         require(before.fields.equals(after.fields), "field schema changed");
         require(before.methods.equals(after.methods), "method schema changed");
     }
@@ -46,6 +50,21 @@ final class StructuralVerifier {
                 shape.name = name;
                 shape.superName = superName;
                 shape.interfaces.addAll(Arrays.asList(interfaces == null ? new String[0] : interfaces));
+            }
+
+            @Override
+            public void visitNestHost(String nestHost) {
+                shape.nestHost = nestHost;
+            }
+
+            @Override
+            public void visitNestMember(String nestMember) {
+                shape.nestMembers.add(nestMember);
+            }
+
+            @Override
+            public void visitPermittedSubclass(String permittedSubclass) {
+                shape.permittedSubclasses.add(permittedSubclass);
             }
 
             @Override
@@ -88,6 +107,9 @@ final class StructuralVerifier {
         String name;
         String superName;
         final List<String> interfaces = new ArrayList<String>();
+        String nestHost;
+        final List<String> nestMembers = new ArrayList<String>();
+        final List<String> permittedSubclasses = new ArrayList<String>();
         final List<String> fields = new ArrayList<String>();
         final List<String> methods = new ArrayList<String>();
     }
