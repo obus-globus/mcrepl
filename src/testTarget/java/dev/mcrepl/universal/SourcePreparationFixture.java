@@ -49,6 +49,7 @@ public final class SourcePreparationFixture {
                 throw new AssertionError("unexpected source execution result: " + result);
             }
 
+            verifyExternalJavac(new File(arguments[0]), temporary, compiled.classes.keySet());
             verifyCentralMismatchRejected(first);
             verifyMismatchedClassRejected(compiled.classes.values().iterator().next());
             verifyClasspathConflicts(temporary, compiled.classes.values().iterator().next());
@@ -130,6 +131,30 @@ public final class SourcePreparationFixture {
         Object result = graphEntry.getMethod("run").invoke(null);
         if (!"sidecar:82".equals(result)) {
             throw new AssertionError("sidecar/resource execution result differs: " + result);
+        }
+    }
+
+    /** External javac receives its options through an @argfile; paths with spaces must survive. */
+    private static void verifyExternalJavac(File source, Path temporary, java.util.Set<String> expected)
+        throws Exception {
+        File javac = new File(System.getProperty("java.home"), "bin/javac"
+            + (File.separatorChar == '\\' ? ".exe" : ""));
+        if (!javac.isFile()) throw new AssertionError("fixture JDK has no javac: " + javac);
+        Path spaced = temporary.resolve("class path with spaces");
+        Files.createDirectories(spaced);
+        SourceCompiler.Result external = SourceCompiler.compile(
+            source,
+            Collections.singletonList(spaced.toFile()),
+            temporary.resolve("external classes").toFile(),
+            8,
+            Integer.valueOf(8),
+            javac);
+        if (!external.classes.keySet().equals(expected)) {
+            throw new AssertionError("external javac produced " + external.classes.keySet());
+        }
+        if (!"\"a/b c\\\"d\"".equals(SourceCompiler.argumentFileQuote(
+            File.separatorChar == '\\' ? "a\\b c\"d" : "a/b c\"d"))) {
+            throw new AssertionError("argfile quoting differs");
         }
     }
 

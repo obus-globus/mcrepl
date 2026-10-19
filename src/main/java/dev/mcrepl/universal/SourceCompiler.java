@@ -119,15 +119,19 @@ final class SourceCompiler {
         CompilerProbe probe = probe(javac);
         int release = selectRelease(targetJavaFeature, requestedRelease, probe.feature);
         List<String> options = compilerOptions(release, probe.feature, classpath, true);
-        List<String> command = new ArrayList<String>();
-        command.add(javac.getAbsolutePath());
-        command.addAll(options);
-        command.add("-d");
-        command.add(outputDirectory.getAbsolutePath());
-        for (File source : sources) command.add(source.getAbsolutePath());
+        List<String> arguments = new ArrayList<String>(options);
+        arguments.add("-d");
+        arguments.add(outputDirectory.getAbsolutePath());
+        for (File source : sources) arguments.add(source.getAbsolutePath());
+        // An attached modpack classpath easily exceeds Windows' 32K command-line limit.
+        File argumentFile = new File(outputDirectory, ".mcrepl-javac.args");
+        StringBuilder argumentText = new StringBuilder();
+        for (String argument : arguments) argumentText.append(argumentFileQuote(argument)).append('\n');
+        Files.write(argumentFile.toPath(), argumentText.toString().getBytes(StandardCharsets.UTF_8));
 
         File log = new File(outputDirectory, ".mcrepl-javac.log");
-        ProcessBuilder builder = new ProcessBuilder(command);
+        ProcessBuilder builder = new ProcessBuilder(
+            javac.getAbsolutePath(), "@" + argumentFile.getAbsolutePath());
         builder.redirectErrorStream(true);
         builder.redirectOutput(log);
         Process process = builder.start();
@@ -151,29 +155,46 @@ final class SourceCompiler {
         }
         String output = readBounded(log, MAX_DIAGNOSTIC_BYTES);
         Files.deleteIfExists(log.toPath());
+        Files.deleteIfExists(argumentFile.toPath());
         if (process.exitValue() != 0) {
             throw new IOException("external javac exited " + process.exitValue() + ":\n" + output);
         }
         return new Result(collectClasses(outputDirectory.toPath()), probe.identity, release, options);
     }
 
+    /**
+     * Quotes one javac @argfile argument. Both javac 8 and 9+ treat a backslash inside quotes as an
+     * escape, so Windows separators become forward slashes and remaining specials are escaped.
+     */
+    static String argumentFileQuote(String argument) {
+        String value = File.separatorChar == '\\' ? argument.replace('\\', '/') : argument;
+        return '"' + value.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+    }
+
     private static CompilerProbe probe(File javac) throws IOException {
-        ProcessBuilder builder = new ProcessBuilder(javac.getAbsolutePath(), "-version");
-        builder.redirectErrorStream(true);
-        Process process = builder.start();
-        byte[] output;
+        // Output goes to a file so the timeout applies even if javac never closes its stdout.
+        File log = File.createTempFile("mcrepl-javac-probe-", ".log");
+        String identity;
+        Process process;
         try {
-            output = readBounded(process.getInputStream(), 64 * 1024);
-            if (!process.waitFor(10L, TimeUnit.SECONDS)) {
+            ProcessBuilder builder = new ProcessBuilder(javac.getAbsolutePath(), "-version");
+            builder.redirectErrorStream(true);
+            builder.redirectOutput(log);
+            process = builder.start();
+            try {
+                if (!process.waitFor(10L, TimeUnit.SECONDS)) {
+                    process.destroyForcibly();
+                    throw new IOException("timed out probing " + javac);
+                }
+            } catch (InterruptedException interrupted) {
                 process.destroyForcibly();
-                throw new IOException("timed out probing " + javac);
+                Thread.currentThread().interrupt();
+                throw new IOException("javac probe was interrupted", interrupted);
             }
-        } catch (InterruptedException interrupted) {
-            process.destroyForcibly();
-            Thread.currentThread().interrupt();
-            throw new IOException("javac probe was interrupted", interrupted);
+            identity = readBounded(log, 64 * 1024).trim();
+        } finally {
+            Files.deleteIfExists(log.toPath());
         }
-        String identity = new String(output, StandardCharsets.UTF_8).trim();
         if (process.exitValue() != 0) throw new IOException("cannot probe javac: " + identity);
         int feature = parseJavacFeature(identity);
         return new CompilerProbe(identity, feature);
