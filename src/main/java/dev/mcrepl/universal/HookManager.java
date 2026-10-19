@@ -82,7 +82,7 @@ final class HookManager {
                         baseline = captureBaseline(supplied, loaded);
                         baselines.put(loaded, baseline);
                     }
-                    if (candidate.matches(baseline)) matches.add(new Match(candidate, loaded, baseline));
+                    if (candidate.matches(baseline)) matches.add(new Match(candidate, loaded));
                 }
             }
         } catch (Throwable failure) {
@@ -102,17 +102,12 @@ final class HookManager {
             return;
         }
 
-        Match match = null;
         for (Match candidate : matches) {
             if (candidate.plan == selectedPlan) {
-                match = candidate;
-                break;
+                install(supplied, candidate.target, selectedPlan);
+                return;
             }
         }
-        if (match == null) throw new IllegalStateException("selected hook evidence disappeared");
-        HookPlan plan = match.plan;
-        Class<?> loadedTarget = match.target;
-        install(supplied, loadedTarget, plan);
     }
 
     private void install(Instrumentation supplied, Class<?> loadedTarget, HookPlan knownPlan) {
@@ -359,7 +354,10 @@ final class HookManager {
                     failure = null;
                     return null;
                 }
-                if (!selected.matches(input)) {
+                // Exact evidence selects the plan for the installing retransformation only. Later
+                // retransformations (a post-load Mixin on the same class, for example) may change
+                // the call shapes that evidence counts; rejecting them would silently drop the hook.
+                if (latest == null && !selected.matches(input)) {
                     failure = new IllegalStateException(
                         "live bytes no longer match exact hook plan " + selected.id);
                     return null;
@@ -401,12 +399,10 @@ final class HookManager {
     private static final class Match {
         final HookPlan plan;
         final Class<?> target;
-        final byte[] baseline;
 
-        Match(HookPlan plan, Class<?> target, byte[] baseline) {
+        Match(HookPlan plan, Class<?> target) {
             this.plan = plan;
             this.target = target;
-            this.baseline = baseline;
         }
     }
 }

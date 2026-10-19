@@ -85,7 +85,7 @@ public final class MainThreadDispatcher {
             Throwable cause = failure.getCause();
             if (cause instanceof Exception) throw (Exception) cause;
             if (cause instanceof Error) throw (Error) cause;
-            throw new IllegalStateException("server-main task failed", cause);
+            throw new IllegalStateException(lane + " task failed", cause);
         } catch (TimeoutException timeout) {
             if (queue.remove(task)) queued.decrementAndGet();
             if (task.cancelQueued()) {

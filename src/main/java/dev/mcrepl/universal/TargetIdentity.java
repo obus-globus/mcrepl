@@ -57,19 +57,8 @@ final class TargetIdentity {
         ClassLoader gameLoader,
         String detectedLoader,
         String detectedSide,
-        boolean minecraftDetected) {
-        return detect(
-            instrumentation, gameLoader, detectedLoader, detectedSide, minecraftDetected, true);
-    }
-
-    static Map<String, Object> detect(
-        Instrumentation instrumentation,
-        ClassLoader gameLoader,
-        String detectedLoader,
-        String detectedSide,
-        boolean minecraftDetected,
         boolean includeOrigins) {
-        Probe probe = new Probe(detectedLoader, detectedSide, minecraftDetected);
+        Probe probe = new Probe(detectedLoader, detectedSide);
         if ("fabric".equals(detectedLoader)) probeFabric(gameLoader, probe);
         if ("forge".equals(detectedLoader)) probeForge(gameLoader, probe);
         if ("neoforge".equals(detectedLoader)) probeNeoForge(gameLoader, probe);
@@ -110,7 +99,7 @@ final class TargetIdentity {
         String version = string(target.get("minecraftVersion"));
         if (target.get("runtimeNamespace") != null) return;
         String namespace = null;
-        if (plan.contains("fabric-intermediary") || plan.contains("legacy-fabric-intermediary")) {
+        if (plan.contains("fabric-intermediary")) {
             namespace = "intermediary";
         } else if (plan.contains("forge-official-srg")) {
             namespace = "forge-official-srg:" + unknown(version);
@@ -133,7 +122,7 @@ final class TargetIdentity {
             Object instance = invokeStatic(api, "getInstance");
             String gameVersion = fabricModVersion(api, instance, "minecraft");
             if (gameVersion != null) {
-                probe.setVersion(gameVersion, "authoritative", "Fabric minecraft mod metadata");
+                probe.setVersion(gameVersion, "Fabric minecraft mod metadata");
             }
             probe.loaderVersion = fabricModVersion(api, instance, "fabricloader");
             if (probe.loaderVersion != null) probe.loaderEvidence.add("Fabric loader mod metadata");
@@ -177,7 +166,7 @@ final class TargetIdentity {
             String minecraft = firstString(versionInfo, "mcVersion", "minecraftVersion");
             String forge = firstString(versionInfo, "forgeVersion", "version");
             if (minecraft != null) {
-                probe.setVersion(minecraft, "authoritative", "Forge FMLLoader.versionInfo().mcVersion()");
+                probe.setVersion(minecraft, "Forge FMLLoader.versionInfo().mcVersion()");
                 modern = true;
             }
             if (forge != null) {
@@ -191,8 +180,7 @@ final class TargetIdentity {
                 Class<?> fmlLoader = named("net.minecraftforge.fml.loading.FMLLoader", loader);
                 String minecraft = staticStringField(fmlLoader, "mcVersion");
                 if (minecraft != null) {
-                    probe.setVersion(
-                        minecraft, "authoritative", "Forge FMLLoader.mcVersion field");
+                    probe.setVersion(minecraft, "Forge FMLLoader.mcVersion field");
                     modern = true;
                 }
                 if (probe.loaderVersion == null) {
@@ -216,7 +204,7 @@ final class TargetIdentity {
                             "getMCVersionString", "getMinecraftVersionString"));
                     }
                     if (minecraft != null) {
-                        probe.setVersion(minecraft, "authoritative", loaderName + " Minecraft version");
+                        probe.setVersion(minecraft, loaderName + " Minecraft version");
                         break;
                     }
                 } catch (Throwable ignored) {}
@@ -250,8 +238,7 @@ final class TargetIdentity {
             String neoforge = firstString(
                 versionInfo, "neoForgeVersion", "neoforgeVersion", "forgeVersion", "version");
             if (minecraft != null) {
-                probe.setVersion(
-                    minecraft, "authoritative", "NeoForge FMLLoader.versionInfo().mcVersion()");
+                probe.setVersion(minecraft, "NeoForge FMLLoader.versionInfo().mcVersion()");
             }
             if (neoforge != null) {
                 probe.loaderVersion = neoforge;
@@ -283,15 +270,7 @@ final class TargetIdentity {
             Object current = invokeStatic(shared, "getCurrentVersion");
             String version = firstString(current, "getName", "name", "getId", "id");
             if (version != null) {
-                probe.setVersion(version, "authoritative", "Minecraft SharedConstants current version");
-                return;
-            }
-        } catch (Throwable ignored) {}
-        try {
-            Class<?> server = named("net.minecraft.server.MinecraftServer", loader);
-            String version = firstString(server, "getServerVersion", "getMinecraftVersion");
-            if (version != null) {
-                probe.setVersion(normalizeVersion(version), "authoritative", "MinecraftServer version API");
+                probe.setVersion(version, "Minecraft SharedConstants current version");
                 return;
             }
         } catch (Throwable ignored) {}
@@ -299,7 +278,7 @@ final class TargetIdentity {
             Class<?> server = named("net.minecraft.server.MinecraftServer", loader);
             String version = embeddedGameVersion(server);
             if (version != null) {
-                probe.setVersion(version, "authoritative", "Minecraft game artifact version.json");
+                probe.setVersion(version, "Minecraft game artifact version.json");
                 return;
             }
         } catch (Throwable ignored) {}
@@ -310,8 +289,7 @@ final class TargetIdentity {
                 try {
                     String version = constantServerVersion(input);
                     if (version != null) {
-                        probe.setVersion(
-                            version, "authoritative", "MinecraftServer constant version method");
+                        probe.setVersion(version, "MinecraftServer constant version method");
                     }
                 } finally {
                     input.close();
@@ -466,12 +444,13 @@ final class TargetIdentity {
                 if (!seenCodeSources.add(codeSourceKey)) continue;
                 Map<String, Object> origin = fromUrl(codeSource.getLocation(), "loaded class " + name);
                 if (origin == null) continue;
-                addOrigin(compile, origin);
-                if (compile.size() >= MAX_ORIGINS) {
-                    if (!probe.warnings.contains("compile origins truncated at " + MAX_ORIGINS)) {
-                        probe.warnings.add("compile origins truncated at " + MAX_ORIGINS);
-                    }
+                if (compile.size() >= MAX_ORIGINS && !compile.containsKey(originKey(origin))) {
+                    // Keep scanning: later game classes still contribute game artifacts.
+                    String warning = "compile origins truncated at " + MAX_ORIGINS;
+                    if (!probe.warnings.contains(warning)) probe.warnings.add(warning);
+                    continue;
                 }
+                addOrigin(compile, origin);
             }
         }
         probe.compileOrigins.addAll(compile.values());
@@ -568,8 +547,12 @@ final class TargetIdentity {
         LinkedHashMap<String, Map<String, Object>> origins,
         Map<String, Object> origin) {
         if (origin == null) return;
-        String key = String.valueOf(origin.get("kind")) + ':' + origin.get("identifier");
+        String key = originKey(origin);
         if (!origins.containsKey(key) && origins.size() < MAX_ORIGINS) origins.put(key, origin);
+    }
+
+    private static String originKey(Map<String, Object> origin) {
+        return String.valueOf(origin.get("kind")) + ':' + origin.get("identifier");
     }
 
     private static boolean jdkOrMcrepl(String name) {
@@ -577,14 +560,18 @@ final class TargetIdentity {
             || name.startsWith("sun.") || name.startsWith("com.sun.") || name.startsWith("dev.mcrepl.");
     }
 
-    private static Class<?> loaded(Instrumentation instrumentation, String name, ClassLoader fallback) {
+    /**
+     * The class as the selected game loader sees it. A loaded copy in an unrelated loader, such as a
+     * mod's analysis copy, must not decide the game's runtime namespace.
+     */
+    private static Class<?> loaded(Instrumentation instrumentation, String name, ClassLoader loader) {
         if (instrumentation != null) {
             for (Class<?> type : instrumentation.getAllLoadedClasses()) {
-                if (name.equals(type.getName())) return type;
+                if (name.equals(type.getName()) && type.getClassLoader() == loader) return type;
             }
         }
         try {
-            return Class.forName(name, false, fallback);
+            return Class.forName(name, false, loader);
         } catch (Throwable ignored) {
             return null;
         }
@@ -659,8 +646,6 @@ final class TargetIdentity {
         String loader;
         String loaderVersion;
         final List<String> loaderEvidence = new ArrayList<String>();
-        final String detectedSide;
-        final boolean minecraftDetected;
         String distributionSide;
         String minecraftVersion;
         String minecraftVersionConfidence = "unknown";
@@ -672,21 +657,18 @@ final class TargetIdentity {
         final List<Map<String, Object>> compileOrigins = new ArrayList<Map<String, Object>>();
         final List<String> warnings = new ArrayList<String>();
 
-        Probe(String detectedLoader, String detectedSide, boolean minecraftDetected) {
+        Probe(String detectedLoader, String detectedSide) {
             this.loader = detectedLoader;
-            this.detectedSide = detectedSide;
-            this.minecraftDetected = minecraftDetected;
             this.distributionSide = "client".equals(detectedSide) ? "client"
                 : "server".equals(detectedSide) ? "dedicated-server" : "unknown";
         }
 
-        void setVersion(String version, String confidence, String evidence) {
+        /** Every version source probed here is authoritative; the last successful one wins. */
+        void setVersion(String version, String evidence) {
             String clean = normalizeVersion(version);
             if (clean == null || clean.isEmpty()) return;
-            if (minecraftVersion == null || "authoritative".equals(confidence)) {
-                minecraftVersion = clean;
-                minecraftVersionConfidence = confidence;
-            }
+            minecraftVersion = clean;
+            minecraftVersionConfidence = "authoritative";
             minecraftVersionEvidence.add(evidence + "=" + clean);
         }
 

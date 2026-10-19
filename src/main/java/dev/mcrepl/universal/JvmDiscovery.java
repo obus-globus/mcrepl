@@ -17,10 +17,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.BaseStream;
 
 /** Lists JVMs without making the UI depend on the optional JDK Attach API. */
 final class JvmDiscovery {
+    private static final long PROCESS_TIMEOUT_SECONDS = 15L;
+
     private JvmDiscovery() {}
 
     static List<Jvm> list() {
@@ -81,9 +85,7 @@ final class JvmDiscovery {
                 }
             }
             return true;
-        } catch (ClassNotFoundException unavailableOnJava8) {
-            return false;
-        } catch (Throwable unavailable) {
+        } catch (Throwable unavailableOnJava8OrDenied) {
             return false;
         } finally {
             if (stream != null) stream.close();
@@ -132,15 +134,13 @@ final class JvmDiscovery {
         } catch (Exception ignored) {}
     }
 
-    private static void discoverWindows(Map<String, String> found) throws Exception {
+    private static void discoverWindows(final Map<String, String> found) throws Exception {
         String script = "$ErrorActionPreference='Stop'; "
             + "Get-CimInstance Win32_Process -Filter \"Name='java.exe' OR Name='javaw.exe'\" | "
             + "ForEach-Object { $c=[string]$_.CommandLine; "
             + "'{0}:{1}' -f $_.ProcessId,[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c)) }";
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
-        int exit = readProcess(new String[] {
-            "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded
-        }, new LineConsumer() {
+        LineConsumer records = new LineConsumer() {
             @Override
             public void accept(String line) {
                 int separator = line.indexOf(':');
@@ -152,7 +152,15 @@ final class JvmDiscovery {
                     put(found, pid, command);
                 } catch (IllegalArgumentException ignored) {}
             }
-        });
+        };
+        int exit;
+        try {
+            exit = readProcess(new String[] {
+                "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded
+            }, records);
+        } catch (Exception powershellUnavailableOrStuck) {
+            exit = -1;
+        }
         if (exit != 0 || needsOperatingSystemFallback(found)) {
             discoverWindowsTaskList(found, "java.exe");
             discoverWindowsTaskList(found, "javaw.exe");
@@ -224,16 +232,31 @@ final class JvmDiscovery {
         });
     }
 
-    private static int readProcess(String[] command, LineConsumer consumer) throws Exception {
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-        BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-        try {
-            String line;
-            while ((line = reader.readLine()) != null) consumer.accept(line);
-        } finally {
-            reader.close();
+    /** Bounded, because a stuck WMI or ps query must not hang the CLI or the injector UI. */
+    private static int readProcess(String[] command, final LineConsumer consumer) throws Exception {
+        final Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        Thread collector = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+                try {
+                    String line;
+                    while ((line = reader.readLine()) != null) consumer.accept(line);
+                } catch (IOException ignored) {
+                    // The process ended or was destroyed; its exit status decides the outcome.
+                } finally {
+                    try { reader.close(); } catch (IOException ignored) {}
+                }
+            }
+        }, "mcrepl-jvm-discovery");
+        collector.setDaemon(true);
+        collector.start();
+        if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new TimeoutException(command[0] + " did not finish within " + PROCESS_TIMEOUT_SECONDS + " seconds");
         }
-        return process.waitFor();
+        collector.join(2_000L);
+        return process.exitValue();
     }
 
     private static List<String> parseCsv(String line) {

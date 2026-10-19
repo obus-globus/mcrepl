@@ -10,9 +10,6 @@ import java.util.Set;
 final class RuntimeDetector {
     private RuntimeDetector() {}
 
-    static Map<String, Object> detect(Instrumentation instrumentation) {
-        return detect(instrumentation, null);
-    }
 
     static Map<String, Object> detect(Instrumentation instrumentation, ClassLoader preferredLoader) {
         return detect(instrumentation, preferredLoader, true);
@@ -41,8 +38,7 @@ final class RuntimeDetector {
             if (reportedLoader == null) reportedLoader = ClassLoader.getSystemClassLoader();
         }
         Map<String, Object> target = TargetIdentity.detect(
-            instrumentation, reportedLoader, detection.loader, detection.side, detection.minecraft,
-            includeOrigins);
+            instrumentation, reportedLoader, detection.loader, detection.side, includeOrigins);
         result.put("minecraft", Boolean.valueOf(detection.minecraft));
         result.put("loader", detection.loader);
         result.put("side", detection.side);

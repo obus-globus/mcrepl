@@ -17,9 +17,6 @@ final class BaselineLedger {
         entry = new Entry(entry.plan, entry.target, entry.baselineHash, entry.transformedHash, hash(restored));
     }
 
-    synchronized void clear() {
-        entry = null;
-    }
 
     synchronized Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
