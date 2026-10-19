@@ -96,9 +96,11 @@ final class NeoForgeProvider {
         report.put("provider", "neoforge");
         report.put("sourceNamespace", "mojmap");
         report.put("loaderVersion", selected.loaderVersion);
+        report.put("mappingProfileLoaderVersion", LOADERS.get(version));
+        report.put("loaderVersionPolicy", "mapping-provenance-only");
         report.put("runtimeNamespace", selected.runtimeNamespace);
         report.put("identityProof", legacy
-            ? "authoritative-neoforge-version-loader-and-runtime"
+            ? "authoritative-neoforge-version-and-runtime"
             : "authoritative-neoforge-version-and-mojmap-runtime");
         report.put("mappingPipeline", legacy
             ? "mojmap->forge-official-srg" : "mojmap-identity");
@@ -142,12 +144,8 @@ final class NeoForgeProvider {
             targetInfo, "neoforge", "NeoForge", requestedVersion, true);
         String version = selected.version;
         boolean legacy = LEGACY_VERSION.equals(version);
-        // Only the 1.20.1 SRG runtime depends on its Loader build; named releases are identity.
-        if (legacy && !matchesLoaderVersion(version, LOADERS.get(version), selected.loaderVersion)) {
-            throw new IllegalArgumentException(
-                "NeoForge " + version + " profile requires Loader " + LOADERS.get(version)
-                    + "; target reports " + selected.loaderVersion);
-        }
+        // Like Forge, the Loader build is provenance only: every NeoForge 1.20.1 build ships the
+        // same MCPConfig, and named releases are identity.
         String expectedRuntime = legacy ? "forge-official-srg:" + version : "mojmap";
         if (!expectedRuntime.equals(selected.runtimeNamespace)) {
             throw new IllegalArgumentException(
@@ -184,15 +182,6 @@ final class NeoForgeProvider {
             "official-to-neoforge-srg", official.runtimeGameJar, officialToSrg);
     }
 
-    static boolean matchesLoaderVersion(
-        String minecraftVersion,
-        String pinnedLoaderVersion,
-        String detectedLoaderVersion) {
-        if (pinnedLoaderVersion.equals(detectedLoaderVersion)) return true;
-        String legacyPrefix = minecraftVersion + '-';
-        return pinnedLoaderVersion.startsWith(legacyPrefix)
-            && pinnedLoaderVersion.substring(legacyPrefix.length()).equals(detectedLoaderVersion);
-    }
 
     private static Map<String, String> releases() {
         InputStream input = NeoForgeProvider.class.getClassLoader().getResourceAsStream(RELEASES);

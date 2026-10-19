@@ -18,12 +18,7 @@ public final class NeoForgeProviderFixture {
             throw new AssertionError("failed: dynamic NeoForge Mojmap floor");
         }
 
-        if (!NeoForgeProvider.matchesLoaderVersion(
-                "1.20.1", "1.20.1-47.1.106", "47.1.106")
-            || NeoForgeProvider.matchesLoaderVersion(
-                "1.20.1", "1.20.1-47.1.106", "47.1.105")) {
-            throw new AssertionError("failed: historical NeoForge Loader normalization");
-        }
+
 
         Map<String, Object> legacy = target(
             "neoforge", "1.20.1", "authoritative", "forge-official-srg:1.20.1");
@@ -39,16 +34,24 @@ public final class NeoForgeProviderFixture {
         if (!online.report.get("mcpConfigSha256").equals(offline.report.get("mcpConfigSha256"))) {
             throw new AssertionError("failed: NeoForge 1.20.1 offline mapping profile");
         }
+        // The Loader build is provenance only; any 1.20.1 build shares the same MCPConfig.
+        Map<String, Object> otherBuild = target(
+            "neoforge", "1.20.1", "authoritative", "forge-official-srg:1.20.1");
+        object(otherBuild.get("target")).put("loaderVersion", "47.1.105");
+        MappedSourceProvider.Resolution compatible = MappedSourceProvider.resolve(
+            otherBuild, "mojmap", null, cache, true, false, false);
+        if (compatible.stages.size() != 2
+            || !"47.1.105".equals(compatible.report.get("loaderVersion"))
+            || !"1.20.1-47.1.106".equals(compatible.report.get("mappingProfileLoaderVersion"))
+            || !"mapping-provenance-only".equals(compatible.report.get("loaderVersionPolicy"))) {
+            throw new AssertionError("failed: non-pinned NeoForge 1.20.1 build");
+        }
 
         rejectsDirect(cache, target("forge", "1.21.4", "authoritative", "mojmap"),
             "requires a NeoForge target", "wrong loader");
         rejects(cache, target("neoforge", "1.21.4", "authoritative", "mojmap"),
             "mcp", null, "NeoForge source namespace is not implemented: mcp", "unrouted namespace");
-        Map<String, Object> wrongLoader = target(
-            "neoforge", "1.20.1", "authoritative", "forge-official-srg:1.20.1");
-        object(wrongLoader.get("target")).put("loaderVersion", "47.1.105");
-        rejects(cache, wrongLoader, "mojmap", null, "requires Loader 1.20.1-47.1.106",
-            "historical Loader pin");
+
         rejects(cache, target("neoforge", null, "unknown", "mojmap"),
             "mojmap", "1.21.4", "--minecraft can confirm it but cannot replace it",
             "unreported version override");
