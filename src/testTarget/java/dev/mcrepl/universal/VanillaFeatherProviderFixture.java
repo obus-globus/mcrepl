@@ -40,8 +40,6 @@ public final class VanillaFeatherProviderFixture {
             } finally {
                 zip.close();
             }
-            CompileClasspath.validateProviderClasspath(
-                online.compileClasspath, java.util.Collections.<File>emptyList());
             MappedSourceProvider.Resolution offline = MappedSourceProvider.resolve(
                 target, "feather", null, cache, true, false, false);
             check(online.report.get("compileJarSha256").equals(

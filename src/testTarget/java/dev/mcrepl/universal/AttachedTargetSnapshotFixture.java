@@ -31,9 +31,12 @@ public final class AttachedTargetSnapshotFixture {
 
             AttachedTargetSnapshot.Snapshot snapshot = AttachedTargetSnapshot.capture(
                 info, Arrays.asList(user), cache);
+            check(snapshot.reusedEntries == 0, "first capture hashes every entry");
             AttachedTargetSnapshot.Snapshot repeated = AttachedTargetSnapshot.capture(
                 info, Arrays.asList(user), cache);
             check(snapshot.abiKey.equals(repeated.abiKey), "unchanged snapshot key is deterministic");
+            check(repeated.reusedEntries == 3, "unchanged jars reuse their recorded hashes");
+            check(repeated.file.equals(snapshot.file), "snapshot record is found by identity and paths");
             check(snapshot.targetClasspath.equals(Arrays.asList(first, second)), "target order retained");
             check(snapshot.userClasspath.equals(Arrays.asList(user)), "user classpath retained");
             check(snapshot.file.isFile(), "snapshot JSON exists");
@@ -41,9 +44,7 @@ public final class AttachedTargetSnapshotFixture {
             File[] objects = new File(cacheRoot, "objects").listFiles();
             check(objects != null && objects.length == 0, "path-backed jars were not mirrored into objects");
 
-            AttachedTargetSnapshot.Snapshot loaded = AttachedTargetSnapshot.load(snapshot.file);
-            check(loaded.classpath.equals(snapshot.classpath), "snapshot reload preserves paths");
-            CompileClasspath.validateTargetClasspath(snapshot.targetClasspath, snapshot.userClasspath);
+            CompileClasspath.validateUserClasspath(snapshot.targetClasspath, snapshot.userClasspath);
             expectFailure(new CheckedRunnable() {
                 @Override
                 public void run() throws Exception {
@@ -51,13 +52,16 @@ public final class AttachedTargetSnapshotFixture {
                 }
             }, "conflicting compile class");
 
+            check(second.setLastModified(second.lastModified() + 2_000L), "touch target jar");
+            AttachedTargetSnapshot.Snapshot touched = AttachedTargetSnapshot.capture(
+                info, Arrays.asList(user), cache);
+            check(touched.reusedEntries == 2, "an entry with a new mtime is hashed again");
+            check(touched.abiKey.equals(snapshot.abiKey), "mtime alone does not change the ABI key");
+
             jar(root, "user.jar", "mod/api/Public.class", "changed");
-            expectFailure(new CheckedRunnable() {
-                @Override
-                public void run() throws Exception {
-                    AttachedTargetSnapshot.load(snapshot.file);
-                }
-            }, "stale target snapshot");
+            AttachedTargetSnapshot.Snapshot changed = AttachedTargetSnapshot.capture(
+                info, Arrays.asList(user), cache);
+            check(!changed.abiKey.equals(snapshot.abiKey), "changed user jar changes the ABI key");
             System.out.println("Attached target snapshot fixture passed: key=" + snapshot.abiKey);
         } finally {
             delete(root);

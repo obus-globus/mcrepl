@@ -154,10 +154,10 @@ final class SourceCommand {
             File compilationSource = universal == null
                 ? options.source : universal.materialize(temporary.resolve("specialized-source"));
             if (mapping == null) {
-                CompileClasspath.validateTargetClasspath(
+                CompileClasspath.validateUserClasspath(
                     snapshot.targetClasspath, snapshot.userClasspath);
             } else {
-                CompileClasspath.validateProviderClasspath(
+                CompileClasspath.validateUserClasspath(
                     mapping.compileClasspath, options.classpath);
             }
             MixinFrontend.addCompilerClasspath(compileClasspath);
@@ -264,7 +264,8 @@ final class SourceCommand {
             System.err.println("[mcrepl] targetSnapshot=" + snapshot.abiKey
                 + " file=" + snapshot.file
                 + " targetClasspath=" + snapshot.targetClasspath.size()
-                + " userClasspath=" + snapshot.userClasspath.size());
+                + " userClasspath=" + snapshot.userClasspath.size()
+                + " reusedHashes=" + snapshot.reusedEntries);
         }
         if (options.verbose) {
             System.err.println("[mcrepl] compilerOptions=" + compiled.options);

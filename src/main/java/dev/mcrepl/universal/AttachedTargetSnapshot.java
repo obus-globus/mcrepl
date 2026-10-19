@@ -6,12 +6,10 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -20,13 +18,19 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Strict, path-backed compatibility snapshot for instance-attached compilation. */
+/**
+ * Strict, path-backed compatibility snapshot for instance-attached compilation.
+ *
+ * <p>The snapshot record is stored under a name derived from the target identity and the ordered
+ * classpath paths, so the next attached compile finds it before hashing anything. A file entry
+ * whose size and modification time still match the record reuses its recorded SHA-256; any other
+ * entry, and every directory entry, is hashed again.
+ */
 final class AttachedTargetSnapshot {
-    private static final int SCHEMA = 1;
+    private static final int SCHEMA = 2;
     private static final int MAX_CLASSPATH_ENTRIES = 4096;
     private static final int MAX_DIRECTORY_CLASSES = 1_000_000;
 
@@ -77,108 +81,100 @@ final class AttachedTargetSnapshot {
         put(identity, "runtimeNamespaceRaw", target.get("runtimeNamespaceRaw"));
         put(identity, "javaFeature", info.get("javaFeature"));
 
-        List<Object> entries = new ArrayList<Object>();
+        List<Object> located = new ArrayList<Object>();
         for (int index = 0; index < all.size(); index++) {
-            File path = all.get(index);
-            EntryFingerprint fingerprint = fingerprint(path);
-            Map<String, Object> row = new LinkedHashMap<String, Object>();
-            row.put("order", Integer.valueOf(index));
-            row.put("origin", index < targetClasspath.size() ? "target" : "user");
-            row.put("kind", fingerprint.directory ? "directory" : "file");
-            row.put("path", path.getCanonicalPath());
-            row.put("size", Long.valueOf(fingerprint.size));
-            row.put("lastModified", Long.valueOf(path.lastModified()));
-            row.put("sha256", fingerprint.sha256);
-            entries.add(row);
+            located.add((index < targetClasspath.size() ? "target:" : "user:") + all.get(index).getPath());
         }
-
-        Map<String, Object> keyed = new LinkedHashMap<String, Object>();
-        keyed.put("schema", Integer.valueOf(SCHEMA));
-        keyed.put("target", identity);
-        keyed.put("classpath", entries);
-        String key = sha256(Json.encode(keyed).getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> document = new LinkedHashMap<String, Object>(keyed);
-        document.put("abiKey", key);
-        document.put("skippedOrigins", skipped);
-        byte[] json = Json.encode(document).getBytes(StandardCharsets.UTF_8);
-
+        Map<String, Object> locator = new LinkedHashMap<String, Object>();
+        locator.put("schema", Integer.valueOf(SCHEMA));
+        locator.put("target", identity);
+        locator.put("classpath", located);
         File directory = new File(cache.root(), "targets").getCanonicalFile();
         if (!directory.toPath().startsWith(cache.root().toPath())) {
             throw new IOException("target snapshot directory escapes cache root");
         }
-        Files.createDirectories(directory.toPath());
-        File output = new File(directory, key + ".json").getCanonicalFile();
-        writeAtomically(output.toPath(), json);
+        File output = new File(directory,
+            LocalFiles.sha256(Json.encode(locator).getBytes(StandardCharsets.UTF_8)) + ".json");
+        Map<String, Map<String, Object>> recorded = recordedEntries(output);
+
+        List<Object> keyedEntries = new ArrayList<Object>();
+        List<Object> storedEntries = new ArrayList<Object>();
+        int reused = 0;
+        for (int index = 0; index < all.size(); index++) {
+            File path = all.get(index);
+            long lastModified = path.lastModified();
+            EntryFingerprint fingerprint = reusable(recorded.get(path.getPath()), path, lastModified);
+            if (fingerprint == null) {
+                fingerprint = fingerprint(path);
+            } else {
+                reused++;
+            }
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("order", Integer.valueOf(index));
+            row.put("origin", index < targetClasspath.size() ? "target" : "user");
+            row.put("kind", fingerprint.directory ? "directory" : "file");
+            row.put("path", path.getPath());
+            row.put("size", Long.valueOf(fingerprint.size));
+            row.put("sha256", fingerprint.sha256);
+            keyedEntries.add(row);
+            Map<String, Object> stored = new LinkedHashMap<String, Object>(row);
+            stored.put("lastModified", Long.valueOf(lastModified));
+            storedEntries.add(stored);
+        }
+
+        // Modification times only validate reuse; the ABI key depends on content alone.
+        Map<String, Object> keyed = new LinkedHashMap<String, Object>();
+        keyed.put("schema", Integer.valueOf(SCHEMA));
+        keyed.put("target", identity);
+        keyed.put("classpath", keyedEntries);
+        String key = LocalFiles.sha256(Json.encode(keyed).getBytes(StandardCharsets.UTF_8));
+        Map<String, Object> document = new LinkedHashMap<String, Object>();
+        document.put("schema", Integer.valueOf(SCHEMA));
+        document.put("target", identity);
+        document.put("classpath", storedEntries);
+        document.put("abiKey", key);
+        document.put("skippedOrigins", skipped);
+        LocalFiles.writeAtomically(output.toPath(), Json.encode(document).getBytes(StandardCharsets.UTF_8));
         return new Snapshot(
             key, output,
             Collections.unmodifiableList(targetClasspath),
             Collections.unmodifiableList(users),
             Collections.unmodifiableList(all),
-            Collections.unmodifiableList(skipped));
+            Collections.unmodifiableList(skipped),
+            reused);
     }
 
+    /** Recorded rows by path; an absent, foreign-schema, or unreadable record simply reuses nothing. */
     @SuppressWarnings("unchecked")
-    static Snapshot load(File supplied) throws Exception {
-        File file = supplied.getCanonicalFile();
-        if (!file.isFile()) throw new IllegalArgumentException("target snapshot not found: " + file);
-        Map<String, Object> document = Json.decodeObject(
-            new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-        if (number(document.get("schema"), "snapshot schema") != SCHEMA) {
-            throw new IllegalArgumentException("unsupported target snapshot schema " + document.get("schema"));
+    private static Map<String, Map<String, Object>> recordedEntries(File record) {
+        Map<String, Map<String, Object>> result = new LinkedHashMap<String, Map<String, Object>>();
+        if (!record.isFile()) return result;
+        try {
+            Map<String, Object> document = Json.decodeObject(
+                new String(Files.readAllBytes(record.toPath()), StandardCharsets.UTF_8));
+            if (!Integer.valueOf(SCHEMA).equals(intValue(document.get("schema")))) return result;
+            Object rows = document.get("classpath");
+            if (!(rows instanceof List)) return result;
+            for (Object row : (List<Object>) rows) {
+                if (row instanceof Map && ((Map<String, Object>) row).get("path") instanceof String) {
+                    result.put((String) ((Map<String, Object>) row).get("path"), (Map<String, Object>) row);
+                }
+            }
+        } catch (IOException | IllegalArgumentException unreadable) {
+            result.clear();
         }
-        String expectedKey = string(document.get("abiKey"));
-        if (!lowerHex(expectedKey, 64)) throw new IllegalArgumentException("target snapshot ABI key is invalid");
-        Object rawTarget = document.get("target");
-        Object rawClasspath = document.get("classpath");
-        if (!(rawTarget instanceof Map) || !(rawClasspath instanceof List)) {
-            throw new IllegalArgumentException("target snapshot identity or classpath is invalid");
-        }
-        Map<String, Object> keyed = new LinkedHashMap<String, Object>();
-        keyed.put("schema", Integer.valueOf(SCHEMA));
-        keyed.put("target", rawTarget);
-        keyed.put("classpath", rawClasspath);
-        String actualKey = sha256(Json.encode(keyed).getBytes(StandardCharsets.UTF_8));
-        if (!expectedKey.equals(actualKey)) throw new IllegalArgumentException("target snapshot ABI key mismatch");
+        return result;
+    }
 
-        List<File> target = new ArrayList<File>();
-        List<File> user = new ArrayList<File>();
-        List<File> all = new ArrayList<File>();
-        int expectedOrder = 0;
-        for (Object raw : (List<Object>) rawClasspath) {
-            if (!(raw instanceof Map)) throw new IllegalArgumentException("target snapshot classpath row is invalid");
-            Map<String, Object> row = (Map<String, Object>) raw;
-            if (number(row.get("order"), "classpath order") != expectedOrder++) {
-                throw new IllegalArgumentException("target snapshot classpath order is invalid");
-            }
-            File path = new File(required(row, "path")).getCanonicalFile();
-            String kind = required(row, "kind");
-            String expectedHash = required(row, "sha256");
-            long expectedSize = longNumber(row.get("size"), "classpath size");
-            EntryFingerprint observed = fingerprint(path);
-            if (!"directory".equals(kind) && !"file".equals(kind)) {
-                throw new IllegalArgumentException("target snapshot classpath kind is invalid: " + kind);
-            }
-            if (observed.directory != "directory".equals(kind)
-                || observed.size != expectedSize || !observed.sha256.equals(expectedHash)) {
-                throw new IllegalArgumentException("stale target snapshot classpath entry: " + path);
-            }
-            all.add(path);
-            String origin = required(row, "origin");
-            if ("target".equals(origin)) target.add(path);
-            else if ("user".equals(origin)) user.add(path);
-            else throw new IllegalArgumentException("target snapshot classpath origin is invalid: " + origin);
-        }
-        List<String> skipped = new ArrayList<String>();
-        Object rawSkipped = document.get("skippedOrigins");
-        if (rawSkipped instanceof List) {
-            for (Object item : (List<Object>) rawSkipped) skipped.add(String.valueOf(item));
-        }
-        return new Snapshot(
-            expectedKey, file,
-            Collections.unmodifiableList(target),
-            Collections.unmodifiableList(user),
-            Collections.unmodifiableList(all),
-            Collections.unmodifiableList(skipped));
+    private static EntryFingerprint reusable(Map<String, Object> row, File path, long lastModified) {
+        if (row == null || !path.isFile() || !"file".equals(row.get("kind"))) return null;
+        Object size = row.get("size");
+        Object modified = row.get("lastModified");
+        Object sha256 = row.get("sha256");
+        if (!(size instanceof Number) || ((Number) size).longValue() != path.length()) return null;
+        if (!(modified instanceof Number) || ((Number) modified).longValue() != lastModified) return null;
+        if (!(sha256 instanceof String) || !((String) sha256).matches("[0-9a-f]{64}")) return null;
+        return new EntryFingerprint(false, path.length(), (String) sha256);
     }
 
     private static EntryFingerprint fingerprint(File supplied) throws Exception {
@@ -237,7 +233,7 @@ final class AttachedTargetSnapshot {
                 input.close();
             }
         }
-        return new EntryFingerprint(true, size, hex(digest.digest()));
+        return new EntryFingerprint(true, size, LocalFiles.hex(digest.digest()));
     }
 
     private static List<File> unique(List<File> supplied) throws IOException {
@@ -250,62 +246,16 @@ final class AttachedTargetSnapshot {
         return result;
     }
 
-    private static void writeAtomically(Path output, byte[] bytes) throws IOException {
-        Path temporary = Files.createTempFile(output.getParent(), output.getFileName().toString() + '-', ".tmp");
-        boolean moved = false;
-        try {
-            Files.write(temporary, bytes);
-            try {
-                Files.move(temporary, output,
-                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException unsupported) {
-                Files.move(temporary, output, StandardCopyOption.REPLACE_EXISTING);
-            }
-            moved = true;
-        } finally {
-            if (!moved) Files.deleteIfExists(temporary);
-        }
-    }
-
     private static void put(Map<String, Object> result, String name, Object value) {
         if (value != null) result.put(name, value);
-    }
-
-    private static String sha256(byte[] bytes) throws Exception {
-        return hex(MessageDigest.getInstance("SHA-256").digest(bytes));
-    }
-
-    private static String hex(byte[] bytes) {
-        StringBuilder result = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-        return result.toString();
-    }
-
-    private static boolean lowerHex(String value, int size) {
-        return value != null && value.length() == size && value.matches("[0-9a-f]+");
-    }
-
-    private static String required(Map<String, Object> row, String name) {
-        String value = string(row.get(name));
-        if (value == null || value.isEmpty()) throw new IllegalArgumentException(name + " is absent or invalid");
-        return value;
     }
 
     private static String string(Object value) {
         return value instanceof String ? (String) value : null;
     }
 
-    private static int number(Object value, String label) {
-        long result = longNumber(value, label);
-        if (result < Integer.MIN_VALUE || result > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException(label + " is outside integer range");
-        }
-        return (int) result;
-    }
-
-    private static long longNumber(Object value, String label) {
-        if (!(value instanceof Number)) throw new IllegalArgumentException(label + " is absent or invalid");
-        return ((Number) value).longValue();
+    private static Integer intValue(Object value) {
+        return value instanceof Number ? Integer.valueOf(((Number) value).intValue()) : null;
     }
 
     static final class Snapshot {
@@ -315,6 +265,8 @@ final class AttachedTargetSnapshot {
         final List<File> userClasspath;
         final List<File> classpath;
         final List<String> skippedOrigins;
+        /** Classpath files whose recorded hash was reused because size and mtime were unchanged. */
+        final int reusedEntries;
 
         Snapshot(
             String abiKey,
@@ -322,13 +274,15 @@ final class AttachedTargetSnapshot {
             List<File> targetClasspath,
             List<File> userClasspath,
             List<File> classpath,
-            List<String> skippedOrigins) {
+            List<String> skippedOrigins,
+            int reusedEntries) {
             this.abiKey = abiKey;
             this.file = file;
             this.targetClasspath = targetClasspath;
             this.userClasspath = userClasspath;
             this.classpath = classpath;
             this.skippedOrigins = skippedOrigins;
+            this.reusedEntries = reusedEntries;
         }
     }
 

@@ -98,8 +98,6 @@ final class UniversalCommand {
                     MappedSourceProvider.Resolution mapping = MappedSourceProvider.resolve(
                         target.targetInfo(), specialized.sourceMapping, target.minecraftVersion,
                         cache, options.offline, options.refresh, options.verbose);
-                    CompileClasspath.validateProviderClasspath(
-                        mapping.compileClasspath, java.util.Collections.<File>emptyList());
                     List<File> compilerClasspath = new ArrayList<File>(mapping.compileClasspath);
                     MixinFrontend.addCompilerClasspath(compilerClasspath);
 

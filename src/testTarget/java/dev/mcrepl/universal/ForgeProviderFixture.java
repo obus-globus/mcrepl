@@ -117,8 +117,6 @@ public final class ForgeProviderFixture {
         ((Map<String, Object>) info.get("target")).put("distributionSide", "client");
         MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(
             info, "mcp", null, cache, false, false, false);
-        CompileClasspath.validateProviderClasspath(
-            online.compileClasspath, java.util.Collections.<File>emptyList());
         boolean strictConflict = false;
         try {
             CompileClasspath.validate(online.compileClasspath);

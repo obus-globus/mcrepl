@@ -150,11 +150,14 @@ public final class SourcePreparationFixture {
         } catch (IllegalArgumentException expected) {
             // Expected.
         }
-        CompileClasspath.validateProviderClasspath(
+        Path unrelated = temporary.resolve("classpath-user/example");
+        Files.createDirectories(unrelated);
+        Files.write(unrelated.resolve("Other.class"), classBytes);
+        CompileClasspath.validateUserClasspath(
             Arrays.asList(first.getParent().toFile(), second.getParent().toFile()),
-            Collections.<File>emptyList());
+            Collections.singletonList(unrelated.getParent().toFile()));
         try {
-            CompileClasspath.validateProviderClasspath(
+            CompileClasspath.validateUserClasspath(
                 Collections.singletonList(first.getParent().toFile()),
                 Collections.singletonList(second.getParent().toFile()));
             throw new AssertionError("user classpath shadowed a provider class");

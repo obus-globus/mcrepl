@@ -27,18 +27,16 @@ final class CompileClasspath {
         scan(entries, classes, true);
     }
 
-    static void validateProviderClasspath(List<File> providerEntries, List<File> userEntries)
+    /**
+     * Models JVM classpath order: duplicates within the provider or attached-target entries are
+     * first-wins, while explicit --classpath additions may not shadow or disagree with any class.
+     * Base entries can only conflict with user entries, so they are not scanned without any.
+     */
+    static void validateUserClasspath(List<File> baseEntries, List<File> userEntries)
         throws Exception {
+        if (userEntries.isEmpty()) return;
         Map<String, Definition> classes = new LinkedHashMap<String, Definition>();
-        scan(providerEntries, classes, false);
-        scan(userEntries, classes, true);
-    }
-
-    /** Models JVM classpath order: target duplicates are first-wins, user additions may not shadow. */
-    static void validateTargetClasspath(List<File> targetEntries, List<File> userEntries)
-        throws Exception {
-        Map<String, Definition> classes = new LinkedHashMap<String, Definition>();
-        scan(targetEntries, classes, false);
+        scan(baseEntries, classes, false);
         scan(userEntries, classes, true);
     }
 
@@ -83,29 +81,25 @@ final class CompileClasspath {
         final Map<String, Definition> classes,
         final boolean rejectDifferentDuplicates) throws Exception {
         final Path base = root.toPath();
-        try {
-            Files.walkFileTree(base, new SimpleFileVisitor<Path>() {
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                    String name = base.relativize(file).toString().replace(File.separatorChar, '/');
-                    if (!ordinaryClass(name)) return FileVisitResult.CONTINUE;
-                    InputStream input = new BufferedInputStream(new FileInputStream(file.toFile()));
+        Files.walkFileTree(base, new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                String name = base.relativize(file).toString().replace(File.separatorChar, '/');
+                if (!ordinaryClass(name)) return FileVisitResult.CONTINUE;
+                InputStream input = new BufferedInputStream(new FileInputStream(file.toFile()));
+                try {
                     try {
-                        try {
-                            record(classes, name, digest(input), file.toString(),
-                                rejectDifferentDuplicates);
-                        } catch (java.security.NoSuchAlgorithmException impossible) {
-                            throw new IOException(impossible);
-                        }
-                    } finally {
-                        input.close();
+                        record(classes, name, digest(input), file.toString(),
+                            rejectDifferentDuplicates);
+                    } catch (java.security.NoSuchAlgorithmException impossible) {
+                        throw new IOException(impossible);
                     }
-                    return FileVisitResult.CONTINUE;
+                } finally {
+                    input.close();
                 }
-            });
-        } catch (ClasspathConflict conflict) {
-            throw conflict;
-        }
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     private static boolean ordinaryClass(String name) {

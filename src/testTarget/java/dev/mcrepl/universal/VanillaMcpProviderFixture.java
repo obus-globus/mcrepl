@@ -91,8 +91,6 @@ public final class VanillaMcpProviderFixture {
             "mapping pipeline");
         check(((Number) online.report.get("srgClasses")).intValue() > 1_500, "SRG classes");
         check(((Number) online.report.get("mcpMethods")).intValue() > 5_000, "MCP methods");
-        CompileClasspath.validateProviderClasspath(
-            online.compileClasspath, java.util.Collections.<File>emptyList());
         assertJarEntry(new File(String.valueOf(online.report.get("compileJar"))),
             expectedClass, "MCP MathHelper");
 
@@ -110,8 +108,6 @@ public final class VanillaMcpProviderFixture {
             "mojang-obf:1.7.10:client", "authoritative");
         MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(
             target, "mcp", null, cache, false, false, false);
-        CompileClasspath.validateProviderClasspath(
-            online.compileClasspath, java.util.Collections.<File>emptyList());
         boolean strictConflict = false;
         try {
             CompileClasspath.validate(online.compileClasspath);
