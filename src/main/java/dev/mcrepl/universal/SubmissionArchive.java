@@ -343,7 +343,7 @@ final class SubmissionArchive {
         String[] prefixes = {
             "java/", "javax/", "jdk/", "sun/", "com/sun/",
             "net/minecraft/", "com/mojang/", "net/fabricmc/", "net/minecraftforge/",
-            "cpw/mods/fml/", "dev/mcrepl/"
+            "net/neoforged/", "cpw/mods/fml/", "dev/mcrepl/"
         };
         if ("module-info".equals(internalName)) {
             throw new IllegalArgumentException("module-info is not a submission class");

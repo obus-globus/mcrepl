@@ -13,6 +13,8 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 
 /** Plain-JVM regression for JSON, compilation, deterministic archives, and sibling loading. */
 public final class SourcePreparationFixture {
@@ -52,6 +54,7 @@ public final class SourcePreparationFixture {
             verifyExternalJavac(new File(arguments[0]), temporary, compiled.classes.keySet());
             verifyCentralMismatchRejected(first);
             verifyMismatchedClassRejected(compiled.classes.values().iterator().next());
+            verifyProtectedPackageRejected("net.neoforged.Submitted");
             verifyClasspathConflicts(temporary, compiled.classes.values().iterator().next());
             verifySourceGraphAndResources(temporary);
             verifyJson();
@@ -211,6 +214,20 @@ public final class SourcePreparationFixture {
                 SubmissionArchive.single("wrong.Name", classBytes, 8);
             }
         }, "mismatched class name");
+    }
+
+    private static void verifyProtectedPackageRejected(final String binaryName) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, binaryName.replace('.', '/'), null,
+            "java/lang/Object", null);
+        writer.visitEnd();
+        final byte[] classBytes = writer.toByteArray();
+        expectFailure(new Runnable() {
+            @Override
+            public void run() {
+                SubmissionArchive.single(binaryName, classBytes, 8);
+            }
+        }, "protected package " + binaryName);
     }
 
     private static void verifyJson() {
