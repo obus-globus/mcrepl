@@ -23,8 +23,6 @@ import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -83,13 +81,6 @@ final class UniversalSource {
         this.importEdits = importEdits;
         this.targetClass = targetClass;
         this.descriptor = descriptor;
-    }
-
-    static UniversalSource parse(File file) throws IOException {
-        if (file == null || !file.isFile() || !file.getName().endsWith(".java")) {
-            throw new IllegalArgumentException("universal source is not a .java file: " + file);
-        }
-        return parse(file.getName(), new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
     }
 
     static UniversalSource parse(String fileName, String source) throws IOException {
@@ -187,8 +178,8 @@ final class UniversalSource {
             defaultMapping = normalizeMapping(defaultMapping, "@ReplTarget defaultMapping");
 
             List<MappingRule> mappings = new ArrayList<MappingRule>();
-            for (AnnotationTree candidate : targetClass.getModifiers().getAnnotations()) {
-                if (!recognized(candidate, "SourceMapping", annotationImports)) continue;
+            for (AnnotationTree candidate : sourceMappings(
+                targetClass.getModifiers(), annotationImports)) {
                 Map<String, ExpressionTree> values = arguments(candidate, "value");
                 requireOnly(values, "@SourceMapping", "value", "versions", "loaders", "sides");
                 String mapping = normalizeMapping(requiredString(values, "value", "@SourceMapping value"),
@@ -210,6 +201,35 @@ final class UniversalSource {
             annotationImports, typeImports, importEdits, targetClass, descriptor);
         parsed.rejectImportShadowing();
         return parsed;
+    }
+
+    /** Repeated {@code @SourceMapping}s plus those written inside an explicit {@code @SourceMappings}. */
+    private static List<AnnotationTree> sourceMappings(
+        ModifiersTree modifiers,
+        Map<String, String> imports) {
+        List<AnnotationTree> result = new ArrayList<AnnotationTree>();
+        for (AnnotationTree candidate : modifiers.getAnnotations()) {
+            if (recognized(candidate, "SourceMapping", imports)) {
+                result.add(candidate);
+            } else if (recognized(candidate, "SourceMappings", imports)) {
+                Map<String, ExpressionTree> values = arguments(candidate, "value");
+                requireOnly(values, "@SourceMappings", "value");
+                ExpressionTree value = values.get("value");
+                List<? extends ExpressionTree> contained = value instanceof NewArrayTree
+                    ? ((NewArrayTree) value).getInitializers()
+                    : Collections.singletonList(value);
+                if (contained == null) throw new IllegalArgumentException("@SourceMappings value is invalid");
+                for (ExpressionTree item : contained) {
+                    if (!(item instanceof AnnotationTree)
+                        || !recognized((AnnotationTree) item, "SourceMapping", imports)) {
+                        throw new IllegalArgumentException(
+                            "@SourceMappings may contain only @SourceMapping annotations");
+                    }
+                    result.add((AnnotationTree) item);
+                }
+            }
+        }
+        return result;
     }
 
     Descriptor descriptor() {

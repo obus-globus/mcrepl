@@ -122,6 +122,10 @@ final class SourceCommand {
                     + " conflicts with attached target " + universal.target.version);
             }
             options.minecraftVersion = universal.target.version;
+        } else if ("runtime".equals(options.sourceNamespace) && options.minecraftVersion != null) {
+            // Checked only now: an @ReplTarget source selects its own namespace and may be given
+            // a --minecraft that matches the attached target.
+            throw new IllegalArgumentException("--minecraft applies to mapped source namespaces, not runtime");
         }
         MappedSourceProvider.Resolution mapping = null;
         AttachedTargetSnapshot.Snapshot snapshot = null;
@@ -410,9 +414,6 @@ final class SourceCommand {
             }
             if (result.offline && result.refresh) {
                 throw new IllegalArgumentException("--offline and --refresh cannot be used together");
-            }
-            if ("runtime".equals(result.sourceNamespace) && result.minecraftVersion != null) {
-                throw new IllegalArgumentException("--minecraft applies to mapped source namespaces, not runtime");
             }
             return result;
         }

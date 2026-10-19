@@ -22,6 +22,7 @@ public final class UniversalSourceFixture {
         verifySpecialization();
         verifySidecarSpecialization();
         verifyAttachedGraphSpecialization();
+        verifyQualifiedAndContainerAnnotations();
         verifyFailures();
         System.out.println("Universal source specialization fixture passed");
     }
@@ -146,6 +147,44 @@ public final class UniversalSourceFixture {
             check(new File(
                 root, "specialized/AttachedRepl/resources/demo/value.txt").isFile(),
                 "attached resource retained");
+        } finally {
+            delete(root);
+        }
+    }
+
+    private static void verifyQualifiedAndContainerAnnotations() throws Exception {
+        UniversalSource container = UniversalSource.parse("Container.java",
+            imports()
+                + "import dev.mcrepl.api.SourceMappings;\n"
+                + "@ReplTarget(versions=\"[1.7.10,1.21.4]\", defaultMapping=\"mojmap\")\n"
+                + "@SourceMappings({@SourceMapping(value=\"mcp\", versions=\"[,1.12.2]\"),"
+                + " @SourceMapping(value=\"yarn\", versions=\"[1.14,1.14.3]\")})\n"
+                + "public class Container { public static Object run(Object c) { return null; } }\n");
+        UniversalSource.Specialized legacy = container.specialize(
+            new UniversalSource.Target("1.7.10", "forge", "client"));
+        check("mcp".equals(legacy.sourceMapping), "explicit @SourceMappings rules apply");
+        check("yarn".equals(container.specialize(
+            new UniversalSource.Target("1.14.2", "fabric", "client")).sourceMapping),
+            "every contained @SourceMapping applies");
+        check(!legacy.source.contains("@SourceMapping"), "@SourceMappings container removed");
+
+        File root = Files.createTempDirectory("mcrepl-qualified-target-fixture-").toFile();
+        try {
+            File entry = new File(root, "Qualified.java");
+            Files.write(entry.toPath(), (
+                "@dev.mcrepl.api.ReplTarget(versions=\"[1.21.3,1.21.4]\", loaders=\"vanilla\","
+                    + " sides=\"client\", defaultMapping=\"mojmap\")\n"
+                    + "public final class Qualified { public static Object run() { return null; } }\n")
+                .getBytes(StandardCharsets.UTF_8));
+            Map<String, Object> target = new LinkedHashMap<String, Object>();
+            target.put("minecraftVersion", "1.21.4");
+            target.put("loader", "vanilla");
+            target.put("distributionSide", "client");
+            Map<String, Object> info = new LinkedHashMap<String, Object>();
+            info.put("target", target);
+            AttachedUniversalSource.Plan plan = AttachedUniversalSource.detect(entry, info);
+            check(plan != null && "mojmap".equals(plan.sourceMapping),
+                "fully qualified @ReplTarget is detected for attached runs");
         } finally {
             delete(root);
         }

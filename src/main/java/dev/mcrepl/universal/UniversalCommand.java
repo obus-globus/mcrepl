@@ -53,17 +53,8 @@ final class UniversalCommand {
     static void run(String[] arguments, boolean build) throws Exception {
         Options options = Options.parse(arguments, build);
         SourceGraph sourceGraph = SourceGraph.discover(options.source);
-        UniversalSource universal = null;
-        Map<String, UniversalSource> parsedSources = new LinkedHashMap<String, UniversalSource>();
-        for (SourceGraph.SourceUnit source : sourceGraph.sources) {
-            String text = new String(source.bytes, StandardCharsets.UTF_8);
-            UniversalSource parsed = source.entry
-                ? UniversalSource.parse(source.path, text)
-                : UniversalSource.parseSidecar(source.path, text);
-            parsedSources.put(source.path, parsed);
-            if (source.entry) universal = parsed;
-        }
-        if (universal == null) throw new IllegalArgumentException("source graph has no entry source");
+        Map<String, UniversalSource> parsedSources = AttachedUniversalSource.parse(sourceGraph);
+        UniversalSource universal = parsedSources.get(AttachedUniversalSource.entryUnit(sourceGraph).path);
         ReleaseCatalog catalog = ReleaseCatalog.load();
         List<ReleaseCatalog.Target> targets = catalog.matching(universal.descriptor());
         if (options.minecraftVersion != null) {
@@ -87,49 +78,26 @@ final class UniversalCommand {
         try {
             for (int index = 0; index < targets.size(); index++) {
                 ReleaseCatalog.Target target = targets.get(index);
-                UniversalSource.Specialized specialized = universal.specialize(target.sourceTarget());
-                if ("runtime".equals(specialized.sourceMapping)) {
+                String sourceMapping = universal.descriptor().mappingFor(
+                    target.sourceTarget(), options.source.getName());
+                if ("runtime".equals(sourceMapping)) {
                     throw targetFailure(target,
                         "source mapping runtime is instance-attached only; select mojmap, yarn, mcp, or feather");
                 }
                 System.err.println("[mcrepl] [" + (index + 1) + '/' + targets.size() + "] "
-                    + target.selector() + " sourceMapping=" + specialized.sourceMapping);
+                    + target.selector() + " sourceMapping=" + sourceMapping);
                 try {
                     MappedSourceProvider.Resolution mapping = MappedSourceProvider.resolve(
-                        target.targetInfo(), specialized.sourceMapping, target.minecraftVersion,
+                        target.targetInfo(), sourceMapping, target.minecraftVersion,
                         cache, options.offline, options.refresh, options.verbose);
                     List<File> compilerClasspath = new ArrayList<File>(mapping.compileClasspath);
                     MixinFrontend.addCompilerClasspath(compilerClasspath);
 
                     Path targetDirectory = temporary.resolve(String.format(
                         Locale.ROOT, "target-%05d", Integer.valueOf(index)));
-                    Path sourceDirectory = targetDirectory.resolve("source");
-                    Files.createDirectories(sourceDirectory);
-                    String base = options.source.getName().substring(
-                        0, options.source.getName().length() - ".java".length());
-                    File specializedFile = null;
-                    for (SourceGraph.SourceUnit source : sourceGraph.sources) {
-                        UniversalSource.Specialized unit =
-                            parsedSources.get(source.path).specialize(target.sourceTarget());
-                        Path output;
-                        if (source.entry) {
-                            output = sourceDirectory.resolve(options.source.getName());
-                            specializedFile = output.toFile();
-                        } else {
-                            output = sourceDirectory.resolve(base).resolve(source.path);
-                        }
-                        Files.createDirectories(output.getParent());
-                        Files.write(output, unit.source.getBytes(StandardCharsets.UTF_8));
-                    }
-                    for (Map.Entry<String, byte[]> resource : sourceGraph.resources.entrySet()) {
-                        Path output = sourceDirectory.resolve(base).resolve("resources")
-                            .resolve(resource.getKey().replace('/', File.separatorChar));
-                        Files.createDirectories(output.getParent());
-                        Files.write(output, resource.getValue());
-                    }
-                    if (specializedFile == null) {
-                        throw new IllegalArgumentException("specialization produced no entry source");
-                    }
+                    File specializedFile = AttachedUniversalSource.materialize(
+                        sourceGraph, parsedSources, target.sourceTarget(),
+                        targetDirectory.resolve("source"));
                     SubmissionCompiler.Result prepared = SubmissionCompiler.compile(
                         specializedFile,
                         options.className,
@@ -145,7 +113,7 @@ final class UniversalCommand {
                     for (byte[] bytes : prepared.resources.values()) resourceBytes += bytes.length;
                     if (build) {
                         Map<String, Object> provenance = target.provenance(
-                            specialized.sourceMapping, mapping.report);
+                            sourceMapping, mapping.report);
                         provenance.put("compiler", prepared.compiler.compilerIdentity);
                         provenance.put("javaRelease", Integer.valueOf(prepared.compiler.release));
                         variants.add(new UniversalBundle.Variant(
