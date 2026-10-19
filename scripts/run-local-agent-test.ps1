@@ -59,7 +59,10 @@ if ($LASTEXITCODE -ne 0) { throw "Gradle failed with exit code $LASTEXITCODE" }
 $script:jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $targetClasses = Join-Path $projectRoot 'build\classes\java\testTarget'
 $snippetClass = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\HelloSnippet.class'
-$blockingSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\BlockingSnippet.class'
+$blockingSnippets = @(
+    @{ Class = 'spike.BlockingSnippet'; File = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\BlockingSnippet.class' },
+    @{ Class = 'spike.BlockingSnippet$Second'; File = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\BlockingSnippet$Second.class' }
+)
 $sourceSnippet = Join-Path $projectRoot 'src\testSnippet\java\spike\RuntimeSourceSnippet.java'
 New-Item -ItemType Directory -Force -Path $results | Out-Null
 
@@ -111,12 +114,15 @@ try {
         [int]$preparedExec.classCount -ne 3) {
         throw "Prepared archive execution failed: $($preparedExec | ConvertTo-Json -Compress)"
     }
-    foreach ($index in 1..2) {
+    # Each execution is a lifecycle transaction keyed by its entry class, so the two concurrent
+    # blocking submissions need distinct identities to occupy both execution workers.
+    foreach ($index in 0..1) {
         $blockingOut = Join-Path $results "blocking-$index.out.log"
         $blockingErr = Join-Path $results "blocking-$index.err.log"
         Remove-Item -LiteralPath $blockingOut, $blockingErr -Force -ErrorAction SilentlyContinue
         $blockingProcesses += Start-Process -FilePath $java -ArgumentList @(
-            '-jar', $script:jar, 'exec', [string]$dynamic.Id, $blockingSnippet, 'spike.BlockingSnippet'
+            '-jar', $script:jar, 'exec', [string]$dynamic.Id,
+            "`"$($blockingSnippets[$index].File)`"", $blockingSnippets[$index].Class
         ) -PassThru -WindowStyle Hidden -RedirectStandardOutput $blockingOut -RedirectStandardError $blockingErr
     }
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -128,7 +134,16 @@ try {
     if ([int]$availability.service.executionActive -ne 2) {
         throw "Blocking snippets did not occupy both execution workers: $($availability | ConvertTo-Json -Depth 6 -Compress)"
     }
-    Stop-ServiceVerified $dynamic
+    # Stop must not tear the service down underneath in-flight executions: it reports a
+    # restoration failure and keeps serving until the work finishes or the target exits.
+    $refusedStop = @(& $java -jar $script:jar stop ([string]$dynamic.Id) 2>&1) -join "`n"
+    if ($LASTEXITCODE -eq 0 -or $refusedStop -notmatch 'restore-failed; service remains available') {
+        throw "stop did not refuse while executions were running: $refusedStop"
+    }
+    $stillServing = (Invoke-Cli @('info', [string]$dynamic.Id)) | ConvertFrom-Json
+    if ([int]$stillServing.service.executionActive -ne 2) {
+        throw "refused stop disturbed the running executions: $($stillServing | ConvertTo-Json -Depth 6 -Compress)"
+    }
 }
 finally {
     foreach ($blocking in $blockingProcesses) {
