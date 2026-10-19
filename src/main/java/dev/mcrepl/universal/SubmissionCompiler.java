@@ -4,9 +4,11 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
@@ -45,14 +47,18 @@ final class SubmissionCompiler {
         }
         Map<String, byte[]> classes = compiled.classes;
         ExecutionRequirements requirements = ExecutionRequirements.fromClasses(classes);
-        if (requirements.mixinApi > 0) MixinCompileValidator.validate(classes, classpath);
+        Set<String> staticHandlers = requirements.mixinApi > 0
+            ? MixinCompileValidator.validate(classes, classpath)
+            : Collections.<String>emptySet();
         if (mapping != null) {
             for (MappedSourceProvider.Stage stage : mapping.stages) {
                 ClassHierarchy hierarchy = ClassHierarchy.fromJar(stage.sourceHierarchyJar);
                 hierarchy.addAll(classes.values());
                 NameMappings.View remapper = stage.mappings.namedToObfuscated(hierarchy);
-                classes = remap(classes, remapper);
+                classes = remap(classes, remapper, staticHandlers);
                 entryClass = binary(remapper.map(internal(entryClass)));
+                // The first stage writes resolved static targets into the selectors themselves.
+                staticHandlers = Collections.emptySet();
             }
         }
         if (!classes.containsKey(entryClass)) {
@@ -74,10 +80,11 @@ final class SubmissionCompiler {
 
     private static Map<String, byte[]> remap(
         Map<String, byte[]> classes,
-        NameMappings.View remapper) {
+        NameMappings.View remapper,
+        Set<String> staticHandlers) {
         Map<String, byte[]> result = new LinkedHashMap<String, byte[]>();
         for (byte[] original : classes.values()) {
-            byte[] selectors = MixinSelectorRemapper.remap(original, remapper);
+            byte[] selectors = MixinSelectorRemapper.remap(original, remapper, staticHandlers);
             byte[] mapped = remapper.remap(selectors);
             String name = binary(new ClassReader(mapped).getClassName());
             if (result.put(name, mapped) != null) {

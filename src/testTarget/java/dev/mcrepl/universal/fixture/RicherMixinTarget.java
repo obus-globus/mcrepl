@@ -30,4 +30,27 @@ public final class RicherMixinTarget {
     public static long modifyStatic(long original, long input) {
         return original + 5L;
     }
+
+    public static int touches;
+
+    public static void touch(int input) {
+        if (input < 0) return;
+        touches += 10;
+    }
+
+    public static void beforeTouch(int input) {
+        touches += input;
+    }
+
+    public static void afterTouch(int input) {
+        touches += 100 * input;
+    }
+
+    public int preferred(int input) {
+        return input;
+    }
+
+    public static int preferred(RicherMixinTarget target, int input) {
+        return -input;
+    }
 }

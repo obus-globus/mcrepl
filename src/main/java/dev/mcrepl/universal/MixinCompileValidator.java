@@ -29,7 +29,13 @@ final class MixinCompileValidator {
 
     private MixinCompileValidator() {}
 
-    static void validate(Map<String, byte[]> classes, List<File> classpath) throws Exception {
+    /**
+     * Validates every definition against the compile classpath and returns the
+     * {@link MixinSelectorRemapper#handlerKey keys} of handlers that resolved to a static target
+     * although their first target-argument is the target class itself.
+     */
+    static Set<String> validate(Map<String, byte[]> classes, List<File> classpath) throws Exception {
+        Set<String> staticHandlers = new HashSet<String>();
         for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
             Definition definition = readDefinition(entry.getKey(), entry.getValue());
             if (definition == null) continue;
@@ -42,13 +48,31 @@ final class MixinCompileValidator {
                 throw new IllegalArgumentException("@Mixin target is absent from compile classpath: "
                     + definition.targetOwner.replace('/', '.'));
             }
-            for (Hook hook : definition.hooks) validateTarget(target, definition.targetOwner, hook);
+            for (Hook hook : definition.hooks) {
+                validateTarget(target, definition.targetOwner, hook);
+                if (hook.instanceDescriptor != null && hook.targetStatic) {
+                    staticHandlers.add(MixinSelectorRemapper.handlerKey(
+                        definition.className, hook.handlerName, hook.handlerDescriptor));
+                }
+            }
         }
+        return staticHandlers;
     }
 
     private static Definition readDefinition(final String className, byte[] bytes) {
         final Definition definition = new Definition();
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public void visit(
+                int version,
+                int access,
+                String name,
+                String signature,
+                String superName,
+                String[] interfaces) {
+                definition.className = name;
+            }
+
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
                 if (!MIXIN.equals(descriptor)) return null;
@@ -148,17 +172,15 @@ final class MixinCompileValidator {
             if ("REDIRECT".equals(hook.operation)) {
                 prepareRedirect(className, definition.targetOwner, hook);
             } else {
-                hook.targetDescriptor = "INJECT".equals(hook.operation)
-                ? MixinSelectorRemapper.targetDescriptor(
-                    hook.handlerDescriptor, definition.targetOwner, hook.access)
-                : "REPLACE".equals(hook.operation)
-                    ? MixinSelectorRemapper.replaceTargetDescriptor(
-                        hook.handlerDescriptor, definition.targetOwner,
-                        hook.access, hook.staticTarget)
-                    : MixinSelectorRemapper.modifyReturnTargetDescriptor(
-                        hook.handlerDescriptor, definition.targetOwner,
-                        hook.access, hook.staticTarget);
-                hook.targetStatic = inferredStatic(hook, definition.targetOwner);
+                MixinSelectorRemapper.requireHandlerShape(
+                    hook.operation, hook.access, hook.handlerDescriptor);
+                hook.staticDescriptor = MixinSelectorRemapper.targetDescriptor(
+                    hook.operation, hook.handlerDescriptor, false);
+                if (!hook.staticTarget && MixinSelectorRemapper.mayTargetInstance(
+                    hook.operation, hook.handlerDescriptor, definition.targetOwner)) {
+                    hook.instanceDescriptor = MixinSelectorRemapper.targetDescriptor(
+                        hook.operation, hook.handlerDescriptor, true);
+                }
             }
         }
         return definition;
@@ -214,7 +236,7 @@ final class MixinCompileValidator {
         }
         Type handler = Type.getMethodType(hook.handlerDescriptor);
         Type[] arguments = handler.getArgumentTypes();
-        hook.targetStatic = hook.staticTarget
+        hook.operationStatic = hook.staticTarget
             || arguments.length == 0
             || arguments[0].getSort() != Type.OBJECT
             || !hook.selectedOwner.equals(arguments[0].getInternalName());
@@ -231,15 +253,15 @@ final class MixinCompileValidator {
             }
             hook.selectedDescriptor =
                 Type.getMethodDescriptor(Type.VOID_TYPE, arguments);
-            hook.targetStatic = true;
+            hook.operationStatic = true;
         } else if ("INVOKE".equals(hook.at)) {
-            int start = hook.targetStatic ? 0 : 1;
+            int start = hook.operationStatic ? 0 : 1;
             hook.selectedDescriptor = Type.getMethodDescriptor(
                 handler.getReturnType(),
                 java.util.Arrays.copyOfRange(arguments, start, arguments.length));
         } else if ("FIELD_GET".equals(hook.at)) {
             if (Type.VOID_TYPE.equals(handler.getReturnType())
-                || arguments.length != (hook.targetStatic ? 0 : 1)) {
+                || arguments.length != (hook.operationStatic ? 0 : 1)) {
                 throw new IllegalArgumentException(
                     className + '#' + hook.handlerName
                         + " has an invalid FIELD_GET handler descriptor");
@@ -247,7 +269,7 @@ final class MixinCompileValidator {
             hook.selectedDescriptor = handler.getReturnType().getDescriptor();
         } else {
             if (!Type.VOID_TYPE.equals(handler.getReturnType())
-                || arguments.length != (hook.targetStatic ? 1 : 2)) {
+                || arguments.length != (hook.operationStatic ? 1 : 2)) {
                 throw new IllegalArgumentException(
                     className + '#' + hook.handlerName
                         + " has an invalid FIELD_SET handler descriptor");
@@ -269,26 +291,19 @@ final class MixinCompileValidator {
                 String descriptor,
                 String signature,
                 String[] exceptions) {
-                if (hook.method.equals(name) && hook.targetDescriptor.equals(descriptor)) {
-                    if ("INJECT".equals(hook.operation)
-                        && (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
-                        throw new IllegalArgumentException("initial mcREPL @Inject requires a concrete instance method: "
-                            + hook.method + hook.targetDescriptor);
+                if (!hook.method.equals(name)) return null;
+                boolean isStatic = (access & Opcodes.ACC_STATIC) != 0;
+                boolean selected = "REDIRECT".equals(hook.operation)
+                    ? hook.targetDescriptor.equals(descriptor)
+                    : isStatic ? hook.staticDescriptor.equals(descriptor)
+                        : descriptor.equals(hook.instanceDescriptor);
+                if (selected) {
+                    // Without staticTarget an owner-leading handler prefers the instance method.
+                    if (matches[0]++ == 0 || !isStatic) {
+                        hook.targetDescriptor = descriptor;
+                        hook.targetStatic = isStatic;
+                        hook.targetAccess = access;
                     }
-                    if (!"INJECT".equals(hook.operation)
-                        && (access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
-                        throw new IllegalArgumentException(hook.operation
-                            + " requires a concrete target method: "
-                            + hook.method + hook.targetDescriptor);
-                    }
-                    if (!"INJECT".equals(hook.operation)
-                        && !"REDIRECT".equals(hook.operation)
-                        && ((access & Opcodes.ACC_STATIC) != 0) != hook.targetStatic) {
-                        throw new IllegalArgumentException(hook.operation
-                            + " target staticness does not match its handler: "
-                            + hook.method + hook.targetDescriptor);
-                    }
-                    matches[0]++;
                     if ("REDIRECT".equals(hook.operation)) {
                         return new MethodVisitor(Opcodes.ASM9) {
                             private final List<CompilePendingNew> pending =
@@ -439,9 +454,15 @@ final class MixinCompileValidator {
         }, "REDIRECT".equals(hook.operation)
             ? ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES
             : ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        if (matches[0] != 1) {
+        if (matches[0] == 0) {
             throw new IllegalArgumentException("@Mixin target method is absent: " + owner.replace('/', '.')
-                + '#' + hook.method + hook.targetDescriptor);
+                + '#' + hook.method + (hook.targetDescriptor != null ? hook.targetDescriptor
+                    : hook.instanceDescriptor == null ? "static " + hook.staticDescriptor
+                    : hook.instanceDescriptor + " or static " + hook.staticDescriptor));
+        }
+        if ((hook.targetAccess & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
+            throw new IllegalArgumentException(hook.operation
+                + " requires a concrete target method: " + hook.method + hook.targetDescriptor);
         }
         if ("REDIRECT".equals(hook.operation)) {
             if (selectedOperations[0] == 0) {
@@ -486,28 +507,19 @@ final class MixinCompileValidator {
         }
         if ("INVOKE".equals(hook.at)) {
             return opcode >= Opcodes.INVOKEVIRTUAL && opcode <= Opcodes.INVOKEINTERFACE
-                && (opcode == Opcodes.INVOKESTATIC) == hook.targetStatic;
+                && (opcode == Opcodes.INVOKESTATIC) == hook.operationStatic;
         }
         if ("NEW".equals(hook.at)) {
             return opcode == Opcodes.INVOKESPECIAL && "<init>".equals(name);
         }
         if ("FIELD_GET".equals(hook.at)) {
             return (opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC)
-                && (opcode == Opcodes.GETSTATIC) == hook.targetStatic;
+                && (opcode == Opcodes.GETSTATIC) == hook.operationStatic;
         }
         return (opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC)
-            && (opcode == Opcodes.PUTSTATIC) == hook.targetStatic;
+            && (opcode == Opcodes.PUTSTATIC) == hook.operationStatic;
     }
 
-    private static boolean inferredStatic(Hook hook, String owner) {
-        if ("INJECT".equals(hook.operation)) return false;
-        if (hook.staticTarget) return true;
-        Type[] arguments = Type.getArgumentTypes(hook.handlerDescriptor);
-        int receiver = "MODIFY_RETURN".equals(hook.operation) ? 1 : 0;
-        return arguments.length <= receiver
-            || arguments[receiver].getSort() != Type.OBJECT
-            || !owner.equals(arguments[receiver].getInternalName());
-    }
 
     private static byte[] findClass(String internalName, List<File> classpath) throws Exception {
         String relative = internalName + ".class";
@@ -546,6 +558,7 @@ final class MixinCompileValidator {
     }
 
     private static final class Definition {
+        String className;
         boolean mixin;
         String targetOwner;
         final List<Hook> hooks = new ArrayList<Hook>();
@@ -579,8 +592,15 @@ final class MixinCompileValidator {
         String methodDescriptor;
         String at;
         boolean staticTarget;
-        boolean targetStatic;
+        /** Static and, when the handler may carry a receiver, instance target candidates. */
+        String staticDescriptor;
+        String instanceDescriptor;
+        /** The resolved target method; exact from the selector for @Redirect. */
         String targetDescriptor;
+        boolean targetStatic;
+        int targetAccess;
+        /** Whether a @Redirect selects a static operation. */
+        boolean operationStatic;
         String selectedOwner;
         String selectedName;
         String selectedDescriptor;

@@ -1,7 +1,11 @@
 package dev.mcrepl.universal;
 
+import java.io.File;
+import java.nio.file.Files;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -14,19 +18,21 @@ import org.objectweb.asm.Type;
 public final class MixinSelectorRemapperFixture {
     private MixinSelectorRemapperFixture() {}
 
-    public static void main(String[] arguments) {
+    public static void main(String[] arguments) throws Exception {
         NameMappings mappings = NameMappings.parseMojang(
             "named.Renderer -> a:\n"
                 + "    void render(int) -> b\n"
                 + "    int value(int) -> c\n"
                 + "    int staticOwner(named.Renderer,int) -> d\n"
+                + "    void tick(int) -> g\n"
                 + "    int count -> f\n"
                 + "named.Product -> p:\n");
         ClassHierarchy hierarchy = new ClassHierarchy();
         hierarchy.add(renderer());
         hierarchy.add(product());
         NameMappings.View view = mappings.namedToObfuscated(hierarchy);
-        byte[] selected = MixinSelectorRemapper.remap(mixin(), view);
+        byte[] selected = MixinSelectorRemapper.remap(
+            mixin(), view, Collections.<String>emptySet());
         byte[] remapped = view.remap(selected);
         Evidence evidence = new Evidence();
         new ClassReader(remapped).accept(evidence, 0);
@@ -47,6 +53,7 @@ public final class MixinSelectorRemapperFixture {
             "@Redirect NEW owner and handler result remap structurally");
         check(evidence.handlerDescriptor, "handler descriptor remapped structurally");
         check(evidence.unrelatedString, "unrelated string constant preserved");
+        verifyInferredStaticTargets(view);
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
         classes.put("example.Hook", remapped);
         ExecutionRequirements requirements = ExecutionRequirements.fromClasses(classes);
@@ -64,6 +71,85 @@ public final class MixinSelectorRemapperFixture {
                     == ExecutionRequirements.MANAGED_LIFECYCLE_VERSION,
             "optional uninstall infers managed lifecycle without Instrumentation");
         System.out.println("Mixin selector remapper fixture passed");
+    }
+
+    private static void verifyInferredStaticTargets(NameMappings.View view) throws Exception {
+        File classpath = Files.createTempDirectory("mcrepl-selector-classpath").toFile();
+        File named = new File(classpath, "named");
+        check(named.mkdirs(), "temporary named package");
+        Files.write(new File(named, "Renderer.class").toPath(), renderer());
+        Map<String, byte[]> definitions = new LinkedHashMap<String, byte[]>();
+        definitions.put("example.StaticHook", staticMixin());
+        Set<String> staticHandlers = MixinCompileValidator.validate(
+            definitions, Collections.singletonList(classpath));
+        check(staticHandlers.equals(Collections.singleton(MixinSelectorRemapper.handlerKey(
+                "example/StaticHook", "replaceStatic", "(Lnamed/Renderer;I)I"))),
+            "compile validation proves the owner-leading handler targets a static method");
+        final boolean[] evidence = new boolean[3];
+        new ClassReader(view.remap(MixinSelectorRemapper.remap(staticMixin(), view, staticHandlers)))
+            .accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public MethodVisitor visitMethod(
+                    int access, final String name, String descriptor,
+                    String signature, String[] exceptions) {
+                    return new MethodVisitor(Opcodes.ASM9) {
+                        @Override
+                        public AnnotationVisitor visitAnnotation(String annotation, boolean visible) {
+                            return new AnnotationVisitor(Opcodes.ASM9) {
+                                @Override
+                                public void visit(String element, Object value) {
+                                    if ("replaceStatic".equals(name) && "method".equals(element)
+                                        && "d".equals(value)) evidence[0] = true;
+                                    if ("replaceStatic".equals(name)
+                                        && "staticTarget".equals(element)
+                                        && Boolean.TRUE.equals(value)) evidence[1] = true;
+                                    if ("tick".equals(name) && "method".equals(element)
+                                        && "g".equals(value)) evidence[2] = true;
+                                }
+                            };
+                        }
+                    };
+                }
+            }, 0);
+        check(evidence[0], "inferred static @Replace selector remaps by its static descriptor");
+        check(evidence[1], "inferred static target is recorded for later stages and the runtime");
+        check(evidence[2], "static @Inject selector remaps");
+        Files.delete(new File(named, "Renderer.class").toPath());
+        Files.delete(named.toPath());
+        Files.delete(classpath.toPath());
+    }
+
+    private static byte[] staticMixin() {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "example/StaticHook", null,
+            "java/lang/Object", null);
+        AnnotationVisitor mixin = writer.visitAnnotation("Ldev/mcrepl/api/mixin/Mixin;", true);
+        mixin.visit("value", Type.getObjectType("named/Renderer"));
+        mixin.visitEnd();
+        MethodVisitor replacement = writer.visitMethod(
+            Opcodes.ACC_STATIC, "replaceStatic", "(Lnamed/Renderer;I)I", null, null);
+        AnnotationVisitor replace = replacement.visitAnnotation(
+            "Ldev/mcrepl/api/mixin/Replace;", true);
+        replace.visit("method", "staticOwner");
+        replace.visitEnd();
+        replacement.visitCode();
+        replacement.visitInsn(Opcodes.ICONST_0);
+        replacement.visitInsn(Opcodes.IRETURN);
+        replacement.visitMaxs(1, 2);
+        replacement.visitEnd();
+        MethodVisitor tick = writer.visitMethod(Opcodes.ACC_STATIC, "tick", "(I)V", null, null);
+        AnnotationVisitor inject = tick.visitAnnotation("Ldev/mcrepl/api/mixin/Inject;", true);
+        inject.visit("method", "tick");
+        AnnotationVisitor at = inject.visitAnnotation("at", "Ldev/mcrepl/api/mixin/At;");
+        at.visit("value", "HEAD");
+        at.visitEnd();
+        inject.visitEnd();
+        tick.visitCode();
+        tick.visitInsn(Opcodes.RETURN);
+        tick.visitMaxs(0, 1);
+        tick.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
     private static byte[] renderer() {
@@ -89,6 +175,12 @@ public final class MixinSelectorRemapperFixture {
         staticOwner.visitInsn(Opcodes.IRETURN);
         staticOwner.visitMaxs(1, 2);
         staticOwner.visitEnd();
+        MethodVisitor tick = writer.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "tick", "(I)V", null, null);
+        tick.visitCode();
+        tick.visitInsn(Opcodes.RETURN);
+        tick.visitMaxs(0, 1);
+        tick.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }

@@ -1,5 +1,7 @@
 package dev.mcrepl.universal;
 
+import dev.mcrepl.api.mixin.At;
+import dev.mcrepl.api.mixin.Inject;
 import dev.mcrepl.api.mixin.Mixin;
 import dev.mcrepl.api.mixin.ModifyReturn;
 import dev.mcrepl.api.mixin.Replace;
@@ -13,13 +15,17 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-/** Proves exact non-void replacement and return modification without boxed dispatch. */
+/**
+ * Proves exact non-void replacement, return modification, and static-target injection without
+ * boxed dispatch, and the shared static/instance target resolution of compile and runtime.
+ */
 public final class LateMixinOperationFixture {
     private static final String BINARY_NAME =
         "dev.mcrepl.universal.fixture.RicherMixinTarget";
@@ -40,6 +46,9 @@ public final class LateMixinOperationFixture {
             "modify", Integer.TYPE, original, Integer.TYPE);
         Method modifyStatic = original.getDeclaredMethod(
             "modifyStatic", Long.TYPE, Long.TYPE);
+        Method touch = original.getDeclaredMethod("touch", Integer.TYPE);
+        Method beforeTouch = original.getDeclaredMethod("beforeTouch", Integer.TYPE);
+        Method afterTouch = original.getDeclaredMethod("afterTouch", Integer.TYPE);
 
         Class<?> hookType = Class.forName("dev.mcrepl.universal.LateMixinManager$Hook");
         java.lang.reflect.Constructor<?> hookConstructor = hookType.getDeclaredConstructor(
@@ -53,13 +62,18 @@ public final class LateMixinOperationFixture {
         Object modifyStaticReturn = hookConstructor.newInstance(
             Integer.valueOf(9203), original, original, staticValue, modifyStatic,
             "MODIFY_RETURN", "TAIL");
+        Object injectStaticHead = hookConstructor.newInstance(
+            Integer.valueOf(9204), original, original, touch, beforeTouch, "INJECT", "HEAD");
+        Object injectStaticTail = hookConstructor.newInstance(
+            Integer.valueOf(9205), original, original, touch, afterTouch, "INJECT", "TAIL");
 
         Method transform = LateMixinManager.class.getDeclaredMethod(
             "transform", byte[].class, java.util.List.class);
         transform.setAccessible(true);
         byte[] transformed = (byte[]) transform.invoke(
             null, originalBytes,
-            Arrays.asList(replacement, modifyInstance, modifyStaticReturn));
+            Arrays.asList(replacement, modifyInstance, modifyStaticReturn,
+                injectStaticHead, injectStaticTail));
         verifyCallSites(transformed);
 
         ByteLoader loader = new ByteLoader(transformed);
@@ -78,6 +92,14 @@ public final class LateMixinOperationFixture {
             9203,
             target.getDeclaredMethod("modifyStatic", Long.TYPE, Long.TYPE),
             LateMixinDispatcher.FailureMode.IDENTITY);
+        dispatcher.register(
+            9204,
+            target.getDeclaredMethod("beforeTouch", Integer.TYPE),
+            LateMixinDispatcher.FailureMode.SWALLOW);
+        dispatcher.register(
+            9205,
+            target.getDeclaredMethod("afterTouch", Integer.TYPE),
+            LateMixinDispatcher.FailureMode.SWALLOW);
 
         Object instance = target.getDeclaredConstructor().newInstance();
         check(((Integer) target.getDeclaredMethod("value", Integer.TYPE)
@@ -92,6 +114,13 @@ public final class LateMixinOperationFixture {
         check(((Integer) target.getDeclaredMethod("replaced", Integer.TYPE)
             .invoke(instance, Integer.valueOf(1))).intValue() == 101,
             "whole method body is replaced");
+        Method touched = target.getDeclaredMethod("touch", Integer.TYPE);
+        touched.invoke(null, Integer.valueOf(3));
+        check(target.getField("touches").getInt(null) == 313,
+            "static target receives HEAD and captured TAIL injections");
+        touched.invoke(null, Integer.valueOf(-1));
+        check(target.getField("touches").getInt(null) == 212,
+            "static TAIL injection runs at every normal return");
 
         dispatcher.unregister(9202);
         check(((Integer) target.getDeclaredMethod("value", Integer.TYPE)
@@ -111,18 +140,52 @@ public final class LateMixinOperationFixture {
     }
 
     private static void verifyCompileValidator() throws Exception {
-        String resource = '/' + Definition.class.getName().replace('.', '/') + ".class";
         Map<String, byte[]> definitions = new LinkedHashMap<String, byte[]>();
-        definitions.put(Definition.class.getName(), readResource(resource));
+        for (Class<?> definition : Arrays.<Class<?>>asList(
+            Definition.class, InferredStaticDefinition.class, PreferenceDefinition.class)) {
+            String resource = '/' + definition.getName().replace('.', '/') + ".class";
+            definitions.put(definition.getName(), readResource(resource));
+        }
         File classes = new File(LateMixinOperationFixture.class.getProtectionDomain()
             .getCodeSource().getLocation().toURI());
-        MixinCompileValidator.validate(definitions, Collections.singletonList(classes));
+        Set<String> staticHandlers =
+            MixinCompileValidator.validate(definitions, Collections.singletonList(classes));
+        check(staticHandlers.equals(Collections.singleton(MixinSelectorRemapper.handlerKey(
+                InferredStaticDefinition.class.getName().replace('.', '/'),
+                "replaceStaticOwner",
+                "(Ldev/mcrepl/universal/fixture/RicherMixinTarget;I)I"))),
+            "compile validation reports only the inferred owner-leading static target");
         new LateMixinManager(null).stage(Definition.class);
+        new LateMixinManager(null).stage(InferredStaticDefinition.class);
+        new LateMixinManager(null).stage(PreferenceDefinition.class);
+
+        Method resolve = LateMixinManager.class.getDeclaredMethod("resolveTarget",
+            Class.class, Method.class, String.class, Integer.TYPE, Boolean.TYPE, Boolean.TYPE);
+        resolve.setAccessible(true);
+        Method inferred = (Method) resolve.invoke(null, RicherMixinTarget.class,
+            InferredStaticDefinition.class.getDeclaredMethod(
+                "replaceStaticOwner", RicherMixinTarget.class, Integer.TYPE),
+            "staticOwner", Integer.valueOf(0), Boolean.FALSE, Boolean.FALSE);
+        check(java.lang.reflect.Modifier.isStatic(inferred.getModifiers()),
+            "runtime infers the only static owner-leading target without staticTarget");
+        Method preferred = (Method) resolve.invoke(null, RicherMixinTarget.class,
+            PreferenceDefinition.class.getDeclaredMethod(
+                "replaceInstance", RicherMixinTarget.class, Integer.TYPE),
+            "preferred", Integer.valueOf(0), Boolean.FALSE, Boolean.FALSE);
+        check(!java.lang.reflect.Modifier.isStatic(preferred.getModifiers()),
+            "runtime prefers the instance target when both forms exist");
+        Method selected = (Method) resolve.invoke(null, RicherMixinTarget.class,
+            PreferenceDefinition.class.getDeclaredMethod(
+                "modifyStatic", Integer.TYPE, RicherMixinTarget.class, Integer.TYPE),
+            "preferred", Integer.valueOf(1), Boolean.TRUE, Boolean.TRUE);
+        check(java.lang.reflect.Modifier.isStatic(selected.getModifiers()),
+            "staticTarget selects the static form when both exist");
     }
 
     private static void verifyCallSites(byte[] bytes) {
         final int[] replacement = new int[1];
         final int[] modify = new int[1];
+        final int[] inject = new int[1];
         final int[] arrays = new int[1];
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
@@ -137,6 +200,7 @@ public final class LateMixinOperationFixture {
                         if (!"mcrepl$hook".equals(callName)) return;
                         if ("replaced".equals(name)) replacement[0]++;
                         if ("value".equals(name) || "staticValue".equals(name)) modify[0]++;
+                        if ("touch".equals(name)) inject[0]++;
                     }
 
                     @Override
@@ -148,6 +212,7 @@ public final class LateMixinOperationFixture {
         }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         check(replacement[0] == 1, "replacement emits one exact call site");
         check(modify[0] == 3, "return modifiers emit one call site per normal return");
+        check(inject[0] == 3, "static HEAD and per-return TAIL injections emit typed call sites");
         check(arrays[0] == 0, "richer hooks allocate no argument arrays");
     }
 
@@ -186,6 +251,41 @@ public final class LateMixinOperationFixture {
         @Replace(method = "staticOwner", staticTarget = true)
         public static int replaceStaticOwner(RicherMixinTarget target, int input) {
             return input + 1;
+        }
+    }
+
+    @Mixin(RicherMixinTarget.class)
+    public static final class InferredStaticDefinition {
+        private InferredStaticDefinition() {}
+
+        @Replace(method = "staticOwner")
+        public static int replaceStaticOwner(RicherMixinTarget target, int input) {
+            return input + 1;
+        }
+
+        @Inject(method = "touch", at = @At("HEAD"))
+        public static void beforeTouch(int input) {
+            RicherMixinTarget.beforeTouch(input);
+        }
+
+        @Inject(method = "touch", at = @At("TAIL"))
+        public static void afterTouch(int input) {
+            RicherMixinTarget.afterTouch(input);
+        }
+    }
+
+    @Mixin(RicherMixinTarget.class)
+    public static final class PreferenceDefinition {
+        private PreferenceDefinition() {}
+
+        @Replace(method = "preferred")
+        public static int replaceInstance(RicherMixinTarget self, int input) {
+            return input + 1;
+        }
+
+        @ModifyReturn(method = "preferred", staticTarget = true)
+        public static int modifyStatic(int original, RicherMixinTarget target, int input) {
+            return original - 1;
         }
     }
 

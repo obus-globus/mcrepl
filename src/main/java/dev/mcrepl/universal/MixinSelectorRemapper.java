@@ -1,6 +1,7 @@
 package dev.mcrepl.universal;
 
 import java.util.Arrays;
+import java.util.Set;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -20,11 +21,32 @@ final class MixinSelectorRemapper {
 
     private MixinSelectorRemapper() {}
 
-    static byte[] remap(byte[] original, final NameMappings.View mappings) {
+    /**
+     * Remaps selector strings in the source namespace. {@code staticHandlers} names the handlers
+     * (see {@link #handlerKey}) that compile validation resolved to a static target although
+     * their first target-argument is the target class itself.
+     */
+    static byte[] remap(
+        byte[] original,
+        final NameMappings.View mappings,
+        final Set<String> staticHandlers) {
         final String[] targetOwner = new String[1];
+        final String[] className = new String[1];
         ClassReader reader = new ClassReader(original);
         ClassWriter writer = new ClassWriter(reader, 0);
         ClassVisitor visitor = new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public void visit(
+                int version,
+                int access,
+                String name,
+                String signature,
+                String superName,
+                String[] interfaces) {
+                className[0] = name;
+                super.visit(version, access, name, signature, superName, interfaces);
+            }
+
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
                 AnnotationVisitor downstream = super.visitAnnotation(descriptor, visible);
@@ -46,9 +68,9 @@ final class MixinSelectorRemapper {
 
             @Override
             public MethodVisitor visitMethod(
-                int access,
-                String name,
-                String descriptor,
+                final int access,
+                final String name,
+                final String descriptor,
                 String signature,
                 String[] exceptions) {
                 MethodVisitor downstream = super.visitMethod(access, name, descriptor, signature, exceptions);
@@ -150,15 +172,21 @@ final class MixinSelectorRemapper {
                                     super.visitEnd();
                                     return;
                                 }
-                                String selectedDescriptor = "INJECT".equals(operation)
-                                    ? targetDescriptor(descriptor, owner, access)
-                                    : "REPLACE".equals(operation)
-                                        ? replaceTargetDescriptor(
-                                            descriptor, owner, access, staticTarget)
-                                        : modifyReturnTargetDescriptor(
-                                            descriptor, owner, access, staticTarget);
+                                requireHandlerShape(operation, access, descriptor);
+                                boolean ownerLeading =
+                                    mayTargetInstance(operation, descriptor, owner);
+                                boolean instance = ownerLeading && !staticTarget
+                                    && !staticHandlers.contains(
+                                        handlerKey(className[0], name, descriptor));
                                 super.visit("method", mappings.mapMethodName(
-                                    owner, selectedMethod, selectedDescriptor));
+                                    owner,
+                                    selectedMethod,
+                                    targetDescriptor(operation, descriptor, instance)));
+                                // Later mapping stages and the runtime no longer see the
+                                // source classpath that proved this owner-leading handler static.
+                                if (ownerLeading && !instance && !staticTarget) {
+                                    super.visit("staticTarget", Boolean.TRUE);
+                                }
                                 super.visitEnd();
                             }
                         };
@@ -217,7 +245,7 @@ final class MixinSelectorRemapper {
                 "@Redirect must select exactly one of ordinal>=0 or all=true");
         }
         String operationOwner = selectedOwner.getInternalName();
-        RedirectDescriptor operation = redirectDescriptor(
+        String operationDescriptor = redirectDescriptor(
             handlerDescriptor, operationOwner, kind, staticTarget);
         String mappedMethodDescriptor = mappings.mapMethodDesc(selectedMethodDescriptor);
         annotation.visit("method", mappings.mapMethodName(
@@ -229,10 +257,8 @@ final class MixinSelectorRemapper {
         at.visit("owner", selectedOwner);
         if (!"NEW".equals(kind)) {
             String mappedName = "INVOKE".equals(kind)
-                ? mappings.mapMethodName(
-                    operationOwner, selectedName, operation.descriptor)
-                : mappings.mapFieldName(
-                    operationOwner, selectedName, operation.descriptor);
+                ? mappings.mapMethodName(operationOwner, selectedName, operationDescriptor)
+                : mappings.mapFieldName(operationOwner, selectedName, operationDescriptor);
             at.visit("name", mappedName);
         }
         if (all) at.visit("all", Boolean.TRUE);
@@ -240,7 +266,7 @@ final class MixinSelectorRemapper {
         at.visitEnd();
     }
 
-    private static RedirectDescriptor redirectDescriptor(
+    private static String redirectDescriptor(
         String handlerDescriptor,
         String owner,
         String kind,
@@ -258,16 +284,12 @@ final class MixinSelectorRemapper {
                 throw new IllegalArgumentException(
                     "@Redirect NEW handler must return exactly its selected owner");
             }
-            return new RedirectDescriptor(
-                Type.getMethodDescriptor(Type.VOID_TYPE, arguments), true);
+            return Type.getMethodDescriptor(Type.VOID_TYPE, arguments);
         }
         if ("INVOKE".equals(kind)) {
             int start = operationStatic ? 0 : 1;
-            return new RedirectDescriptor(
-                Type.getMethodDescriptor(
-                    handler.getReturnType(),
-                    Arrays.copyOfRange(arguments, start, arguments.length)),
-                operationStatic);
+            return Type.getMethodDescriptor(
+                handler.getReturnType(), Arrays.copyOfRange(arguments, start, arguments.length));
         }
         if ("FIELD_GET".equals(kind)) {
             if (Type.VOID_TYPE.equals(handler.getReturnType())
@@ -275,87 +297,60 @@ final class MixinSelectorRemapper {
                 throw new IllegalArgumentException("invalid @Redirect FIELD_GET handler descriptor "
                     + handlerDescriptor);
             }
-            return new RedirectDescriptor(
-                handler.getReturnType().getDescriptor(), operationStatic);
+            return handler.getReturnType().getDescriptor();
         }
         if (!Type.VOID_TYPE.equals(handler.getReturnType())
             || arguments.length != (operationStatic ? 1 : 2)) {
             throw new IllegalArgumentException("invalid @Redirect FIELD_SET handler descriptor "
                 + handlerDescriptor);
         }
-        return new RedirectDescriptor(
-            arguments[arguments.length - 1].getDescriptor(), operationStatic);
+        return arguments[arguments.length - 1].getDescriptor();
     }
 
-    private static final class RedirectDescriptor {
-        final String descriptor;
-        final boolean operationStatic;
-
-        RedirectDescriptor(String descriptor, boolean operationStatic) {
-            this.descriptor = descriptor;
-            this.operationStatic = operationStatic;
-        }
+    /** Identity of a handler method in {@link #remap}'s {@code staticHandlers}. */
+    static String handlerKey(String classInternalName, String handlerName, String handlerDescriptor) {
+        return classInternalName + '.' + handlerName + handlerDescriptor;
     }
 
-    static String targetDescriptor(String handlerDescriptor, String owner, int access) {
-        if ((access & Opcodes.ACC_STATIC) == 0) {
-            throw new IllegalArgumentException("mcREPL @Inject handler must be static");
-        }
+    /** Rejects @Inject, @Replace, or @ModifyReturn handlers whose own shape is invalid. */
+    static void requireHandlerShape(String operation, int access, String handlerDescriptor) {
+        requireStatic(access, "INJECT".equals(operation) ? "@Inject"
+            : "REPLACE".equals(operation) ? "@Replace" : "@ModifyReturn");
         Type handler = Type.getMethodType(handlerDescriptor);
-        if (!Type.VOID_TYPE.equals(handler.getReturnType())) {
+        Type result = handler.getReturnType();
+        if ("INJECT".equals(operation) && !Type.VOID_TYPE.equals(result)) {
             throw new IllegalArgumentException("mcREPL @Inject handler must return void");
         }
-        Type[] arguments = handler.getArgumentTypes();
-        if (arguments.length == 0 || arguments[0].getSort() != Type.OBJECT
-            || !owner.equals(arguments[0].getInternalName())) {
-            throw new IllegalArgumentException(
-                "mcREPL @Inject handler must receive its @Mixin target as the first parameter");
+        if ("MODIFY_RETURN".equals(operation)) {
+            if (Type.VOID_TYPE.equals(result)) {
+                throw new IllegalArgumentException(
+                    "mcREPL @ModifyReturn handler must return a value");
+            }
+            Type[] arguments = handler.getArgumentTypes();
+            if (arguments.length == 0 || !result.equals(arguments[0])) {
+                throw new IllegalArgumentException(
+                    "mcREPL @ModifyReturn handler must receive its return type first");
+            }
         }
-        Type[] targetArguments = new Type[arguments.length - 1];
-        System.arraycopy(arguments, 1, targetArguments, 0, targetArguments.length);
-        return Type.getMethodDescriptor(Type.VOID_TYPE, targetArguments);
     }
 
-    static String replaceTargetDescriptor(String handlerDescriptor, String owner, int access) {
-        return replaceTargetDescriptor(handlerDescriptor, owner, access, false);
+    /** Whether the handler's first target-side parameter could be an instance target's receiver. */
+    static boolean mayTargetInstance(String operation, String handlerDescriptor, String owner) {
+        return beginsWithOwner(
+            Type.getArgumentTypes(handlerDescriptor), leadingArguments(operation), owner);
     }
 
-    static String replaceTargetDescriptor(
-        String handlerDescriptor,
-        String owner,
-        int access,
-        boolean staticTarget) {
-        requireStatic(access, "@Replace");
+    /** Target descriptor implied by a handler, with or without its leading receiver. */
+    static String targetDescriptor(String operation, String handlerDescriptor, boolean instance) {
         Type handler = Type.getMethodType(handlerDescriptor);
         Type[] arguments = handler.getArgumentTypes();
-        int start = !staticTarget && beginsWithOwner(arguments, 0, owner) ? 1 : 0;
+        int start = leadingArguments(operation) + (instance ? 1 : 0);
         return Type.getMethodDescriptor(
             handler.getReturnType(), Arrays.copyOfRange(arguments, start, arguments.length));
     }
 
-    static String modifyReturnTargetDescriptor(String handlerDescriptor, String owner, int access) {
-        return modifyReturnTargetDescriptor(handlerDescriptor, owner, access, false);
-    }
-
-    static String modifyReturnTargetDescriptor(
-        String handlerDescriptor,
-        String owner,
-        int access,
-        boolean staticTarget) {
-        requireStatic(access, "@ModifyReturn");
-        Type handler = Type.getMethodType(handlerDescriptor);
-        Type result = handler.getReturnType();
-        if (Type.VOID_TYPE.equals(result)) {
-            throw new IllegalArgumentException("mcREPL @ModifyReturn handler must return a value");
-        }
-        Type[] arguments = handler.getArgumentTypes();
-        if (arguments.length == 0 || !result.equals(arguments[0])) {
-            throw new IllegalArgumentException(
-                "mcREPL @ModifyReturn handler must receive its return type first");
-        }
-        int start = !staticTarget && beginsWithOwner(arguments, 1, owner) ? 2 : 1;
-        return Type.getMethodDescriptor(
-            result, Arrays.copyOfRange(arguments, start, arguments.length));
+    private static int leadingArguments(String operation) {
+        return "MODIFY_RETURN".equals(operation) ? 1 : 0;
     }
 
     private static boolean beginsWithOwner(Type[] arguments, int index, String owner) {

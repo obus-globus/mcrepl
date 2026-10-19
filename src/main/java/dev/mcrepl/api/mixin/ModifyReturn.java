@@ -11,6 +11,9 @@ import java.lang.annotation.Target;
 public @interface ModifyReturn {
     String method();
 
-    /** Disambiguates the rare static target whose first argument is the target class itself. */
+    /**
+     * Selects the static target whose first argument is the target class itself when an instance
+     * method taking the remaining arguments also exists; that instance method is preferred otherwise.
+     */
     boolean staticTarget() default false;
 }

@@ -269,31 +269,18 @@ final class LateMixinManager {
     }
 
     private Hook validateInject(Class<?> target, Method handler, Inject inject, int hookId) {
-        int access = handler.getModifiers();
-        if (!Modifier.isStatic(access) || handler.getReturnType() != Void.TYPE) {
-            throw new IllegalArgumentException(handler + " must be static and return void");
+        requireStatic(handler);
+        if (handler.getReturnType() != Void.TYPE) {
+            throw new IllegalArgumentException(handler + " must return void");
         }
-        Class<?>[] handlerArguments = handler.getParameterTypes();
-        if (handlerArguments.length == 0 || handlerArguments[0] != target) {
-            throw new IllegalArgumentException(handler + " must receive " + target.getName()
-                + " as its first parameter");
+        Method targetMethod = resolveTarget(
+            target, handler, inject.method(), 0, false, inject.staticTarget());
+        requireConcrete(targetMethod, "@Inject");
+        if (targetMethod.getReturnType() != Void.TYPE) {
+            throw new IllegalArgumentException("@Inject requires a void target method; use"
+                + " @ModifyReturn for " + targetMethod);
         }
-        Class<?>[] targetArguments = Arrays.copyOfRange(handlerArguments, 1, handlerArguments.length);
-        Method targetMethod;
-        try {
-            targetMethod = target.getDeclaredMethod(inject.method(), targetArguments);
-        } catch (NoSuchMethodException missing) {
-            throw new IllegalArgumentException("target method is absent: " + target.getName() + '#'
-                + inject.method() + Arrays.toString(targetArguments), missing);
-        }
-        int targetAccess = targetMethod.getModifiers();
-        if (Modifier.isStatic(targetAccess) || Modifier.isAbstract(targetAccess)
-            || Modifier.isNative(targetAccess) || targetMethod.getReturnType() != Void.TYPE) {
-            throw new IllegalArgumentException("initial mcREPL @Inject requires a concrete instance void method: "
-                + targetMethod);
-        }
-        At at = inject.at();
-        String point = at == null ? "" : at.value().trim().toUpperCase(java.util.Locale.ROOT);
+        String point = inject.at().value().trim().toUpperCase(java.util.Locale.ROOT);
         if (!"HEAD".equals(point) && !"TAIL".equals(point)) {
             throw new IllegalArgumentException("unsupported mcREPL @At(" + point + ") on " + handler);
         }
@@ -353,9 +340,7 @@ final class LateMixinManager {
             target, handler, redirect.method(), redirect.descriptor());
         requireConcrete(targetMethod, "@Redirect");
         At at = redirect.at();
-        if (at == null) throw new IllegalArgumentException(handler + " has no @Redirect selector");
-        String kind = at.value() == null ? ""
-            : at.value().trim().toUpperCase(java.util.Locale.ROOT);
+        String kind = at.value().trim().toUpperCase(java.util.Locale.ROOT);
         if (!"INVOKE".equals(kind)
             && !"FIELD_GET".equals(kind)
             && !"FIELD_SET".equals(kind)
@@ -364,11 +349,11 @@ final class LateMixinManager {
                 + ") on " + handler);
         }
         Class<?> owner = at.owner();
-        if (owner == null || owner == Void.TYPE || owner.isPrimitive() || owner.isArray()) {
+        if (owner.isPrimitive() || owner.isArray()) {
             throw new IllegalArgumentException(handler
                 + " must select an object owner with @At(owner=...)");
         }
-        String selectedName = at.name() == null ? "" : at.name().trim();
+        String selectedName = at.name().trim();
         if ("NEW".equals(kind)) {
             if (!selectedName.isEmpty() && !"<init>".equals(selectedName)) {
                 throw new IllegalArgumentException(
@@ -493,22 +478,22 @@ final class LateMixinManager {
             throw new IllegalArgumentException(handler + " has an empty target method selector");
         }
         Class<?>[] handlerArguments = handler.getParameterTypes();
-        List<Method> matches = new ArrayList<Method>();
-        Class<?>[] staticArguments = Arrays.copyOfRange(
-            handlerArguments, leadingHandlerArguments, handlerArguments.length);
-        addTarget(matches, target, methodName, staticArguments, true);
+        // A handler led by the target class prefers the instance method that receives it;
+        // staticTarget selects the static method with that first argument instead.
+        Method method = null;
         if (!staticTarget && handlerArguments.length > leadingHandlerArguments
             && handlerArguments[leadingHandlerArguments] == target) {
-            Class<?>[] instanceArguments = Arrays.copyOfRange(
-                handlerArguments, leadingHandlerArguments + 1, handlerArguments.length);
-            addTarget(matches, target, methodName, instanceArguments, false);
+            method = declared(target, methodName, Arrays.copyOfRange(
+                handlerArguments, leadingHandlerArguments + 1, handlerArguments.length), false);
         }
-        if (matches.size() != 1) {
-            throw new IllegalArgumentException("target method selector is "
-                + (matches.isEmpty() ? "absent" : "ambiguous") + ": "
+        if (method == null) {
+            method = declared(target, methodName, Arrays.copyOfRange(
+                handlerArguments, leadingHandlerArguments, handlerArguments.length), true);
+        }
+        if (method == null) {
+            throw new IllegalArgumentException("target method selector is absent: "
                 + target.getName() + '#' + methodName + " for handler " + handler);
         }
-        Method method = matches.get(0);
         if (originalResultLeading && method.getReturnType() != handlerArguments[0]) {
             throw new IllegalArgumentException(
                 handler + " first parameter does not match target return type "
@@ -517,20 +502,16 @@ final class LateMixinManager {
         return method;
     }
 
-    private static void addTarget(
-        List<Method> matches,
+    private static Method declared(
         Class<?> target,
         String name,
         Class<?>[] arguments,
         boolean requireStatic) {
         try {
             Method candidate = target.getDeclaredMethod(name, arguments);
-            if (Modifier.isStatic(candidate.getModifiers()) == requireStatic
-                && !matches.contains(candidate)) {
-                matches.add(candidate);
-            }
-        } catch (NoSuchMethodException ignored) {
-            // Candidate form is absent.
+            return Modifier.isStatic(candidate.getModifiers()) == requireStatic ? candidate : null;
+        } catch (NoSuchMethodException absent) {
+            return null;
         }
     }
 
