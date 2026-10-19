@@ -116,11 +116,12 @@ final class LifecycleCommand {
         return argument;
     }
 
-    static boolean looksLikePath(String argument) {
-        return argument != null
-            && (argument.indexOf('/') >= 0
-                || argument.indexOf('\\') >= 0
-                || new File(argument).exists());
+    /**
+     * Binary class names never contain separators. Existence is deliberately not consulted: a
+     * REPL's sidecar directory (for example {@code PerfRepl/}) shares the bare identity's name.
+     */
+    private static boolean looksLikePath(String argument) {
+        return argument != null && (argument.indexOf('/') >= 0 || argument.indexOf('\\') >= 0);
     }
 
     private static boolean sourcePath(String argument) {

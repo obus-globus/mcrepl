@@ -113,6 +113,14 @@ public final class CliHelpFixture {
             Files.deleteIfExists(source);
             Files.deleteIfExists(sourceDirectory);
         }
+        Path sidecar = Files.createDirectory(java.nio.file.Paths.get("LifecycleSidecarFixture"));
+        try {
+            check("LifecycleSidecarFixture".equals(
+                LifecycleCommand.identity("LifecycleSidecarFixture", null)),
+                "bare identity is not mistaken for a same-named sidecar directory");
+        } finally {
+            Files.deleteIfExists(sidecar);
+        }
         System.out.println("PASS: command-specific CLI help");
     }
 
