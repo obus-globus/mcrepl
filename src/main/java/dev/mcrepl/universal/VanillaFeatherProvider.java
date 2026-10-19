@@ -40,7 +40,6 @@ final class VanillaFeatherProvider {
         return result;
     }
 
-    @SuppressWarnings("unchecked")
     static MappedSourceProvider.Resolution resolve(
         Map<String, Object> targetInfo,
         String requestedVersion,
@@ -48,37 +47,19 @@ final class VanillaFeatherProvider {
         boolean offline,
         boolean refresh,
         final boolean verbose) throws Exception {
-        Object rawTarget = targetInfo.get("target");
-        if (!(rawTarget instanceof Map)) {
-            throw new IllegalArgumentException("target identity is absent or invalid");
-        }
-        Map<String, Object> target = (Map<String, Object>) rawTarget;
-        if (!"vanilla".equals(string(target.get("loader")))) {
-            throw new IllegalArgumentException("the Vanilla Feather provider requires a Vanilla target");
-        }
-        final String side = string(target.get("distributionSide"));
-        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
-            throw new IllegalArgumentException(
-                "the Vanilla Feather provider requires a client or dedicated-server distribution; detected side="
-                    + side);
-        }
-        String detectedVersion = string(target.get("minecraftVersion"));
-        final String version = requestedVersion == null ? detectedVersion : requestedVersion;
-        if (version == null || version.isEmpty()) {
-            throw new IllegalArgumentException(
-                "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
-        }
-        if (detectedVersion != null && !detectedVersion.equals(version)) {
-            throw new IllegalArgumentException(
-                "requested Minecraft " + version + " but target reports " + detectedVersion);
-        }
+        // verifyTargetArtifact below proves an explicit --minecraft against official hashes.
+        MappedSourceProvider.ProviderTarget selected = MappedSourceProvider.providerTarget(
+            targetInfo, "vanilla", "Vanilla Feather", requestedVersion, false);
+        Map<String, Object> target = selected.target;
+        final String side = selected.side;
+        final String version = selected.version;
         final Profile profile = PROFILES.get(version);
         if (profile == null) {
             throw new IllegalArgumentException(
                 "the Vanilla Feather provider has no exact profile for " + version);
         }
         final String expectedRuntime = MojangProvider.runtimeNamespace(version, side);
-        String runtimeNamespace = string(target.get("runtimeNamespace"));
+        String runtimeNamespace = selected.runtimeNamespace;
         if (runtimeNamespace != null && !expectedRuntime.equals(runtimeNamespace)) {
             throw new IllegalArgumentException(
                 "Vanilla " + version + " provider expected runtime namespace " + expectedRuntime
@@ -209,7 +190,6 @@ final class VanillaFeatherProvider {
         target.put("minecraftVersion", version);
         target.put("minecraftVersionConfidence", "authoritative");
         target.put("runtimeNamespace", MojangProvider.runtimeNamespace(version, side));
-        target.put("gameArtifacts", new ArrayList<Object>());
         Map<String, Object> info = new LinkedHashMap<String, Object>();
         info.put("target", target);
         return resolve(info, version, cache, offline, refresh, verbose);
@@ -346,7 +326,4 @@ final class VanillaFeatherProvider {
         }
     }
 
-    private static String string(Object value) {
-        return value == null ? null : String.valueOf(value);
-    }
 }

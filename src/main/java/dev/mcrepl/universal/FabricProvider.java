@@ -3,7 +3,6 @@ package dev.mcrepl.universal;
 import java.io.File;
 import java.io.IOException;
 import java.net.URL;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,37 +74,20 @@ final class FabricProvider {
         boolean offline,
         boolean refresh,
         boolean verbose) throws Exception {
-        Map<String, Object> target = object(targetInfo.get("target"), "target identity");
-        if (!"fabric".equals(string(target.get("loader")))) {
-            throw new IllegalArgumentException("the Fabric provider requires a Fabric target");
-        }
-        String side = string(target.get("distributionSide"));
-        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
+        if (!"mojmap".equals(sourceNamespace) && !"yarn".equals(sourceNamespace)) {
             throw new IllegalArgumentException(
-                "the Fabric provider requires a client or dedicated-server distribution; detected side=" + side);
+                "Fabric source namespace is not implemented: " + sourceNamespace
+                    + "; use --source-namespace=mojmap or yarn");
         }
-        String detectedVersion = string(target.get("minecraftVersion"));
-        String version = requestedVersion == null ? detectedVersion : requestedVersion;
-        if (version == null || version.isEmpty()) {
-            throw new IllegalArgumentException(
-                "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
-        }
-        if (detectedVersion != null && !detectedVersion.equals(version)) {
-            throw new IllegalArgumentException(
-                "requested Minecraft " + version + " but target reports " + detectedVersion);
-        }
-        if (!"authoritative".equals(string(target.get("minecraftVersionConfidence")))) {
-            throw new IllegalArgumentException(
-                "Fabric mapped source requires an authoritative target Minecraft version");
-        }
-        String loaderVersion = string(target.get("loaderVersion"));
-        if (loaderVersion == null || loaderVersion.isEmpty()) {
-            throw new IllegalArgumentException("Fabric Loader version evidence is absent");
-        }
-
-        String rawNamespace = string(target.get("runtimeNamespaceRaw"));
-        String runtimeNamespace = string(target.get("runtimeNamespace"));
-        if (rawNamespace == null) rawNamespace = runtimeNamespace;
+        // Fabric's remapped game JAR cannot be hash-matched against an official artifact, so the
+        // loader-reported version is the only acceptable identity evidence.
+        MappedSourceProvider.ProviderTarget selected = MappedSourceProvider.providerTarget(
+            targetInfo, "fabric", "Fabric", requestedVersion, true);
+        String version = selected.version;
+        String side = selected.side;
+        String loaderVersion = selected.requireLoaderVersion("Fabric");
+        String runtimeNamespace = selected.runtimeNamespace;
+        String rawNamespace = selected.runtimeNamespaceRaw;
         Profile profile = Profile.forVersion(version);
         boolean intermediary = profile.intermediarySha256 != null;
         if (intermediary) {
@@ -122,35 +104,10 @@ final class FabricProvider {
                         + runtimeNamespace + " (raw=" + rawNamespace + ')');
             }
         }
-        ArtifactCache.Resolved intermediaryArtifact = null;
-        NameMappings intermediaryMappings = null;
-        if (intermediary) {
-            intermediaryArtifact = cache.fetch(
-                "fabric",
-                "intermediary/" + version,
-                new URL("https://maven.fabricmc.net/net/fabricmc/intermediary/" + version
-                    + "/intermediary-" + version + ".jar"),
-                "SHA-256",
-                profile.intermediarySha256,
-                ArtifactCache.MAX_METADATA_BYTES,
-                offline,
-                refresh);
-            intermediaryMappings = NameMappings.parseTinyV1(
-                MappingArtifacts.readTiny(intermediaryArtifact.file, "Fabric"));
-            if (intermediaryMappings.classCount() == 0 || intermediaryMappings.methodCount() == 0) {
-                throw new IOException(
-                    "Fabric Intermediary mappings contain no classes or methods for " + version);
-            }
-        }
-        if (!"mojmap".equals(sourceNamespace) && !"yarn".equals(sourceNamespace)) {
-            throw new IllegalArgumentException(
-                "Fabric source namespace is not implemented: " + sourceNamespace);
-        }
         if ("yarn".equals(sourceNamespace) && profile.yarnVersion == null) {
             throw new IllegalArgumentException(
                 "Fabric " + version + " has no pinned Yarn profile; use --source-namespace=mojmap");
         }
-
         if ("mojmap".equals(sourceNamespace) && !hasOfficialMappings(version)) {
             throw new IllegalArgumentException(
                 "Fabric " + version + " predates official Mojmap artifacts; use --source-namespace=yarn");
@@ -158,23 +115,24 @@ final class FabricProvider {
 
         if ("yarn".equals(sourceNamespace)) {
             return resolveYarn(
-                version, side, loaderVersion, runtimeNamespace, rawNamespace,
-                MojangProvider.resolveDistribution(version, side, cache, offline, refresh),
-                intermediaryArtifact, intermediaryMappings,
-                MappingArtifacts.materializedGameArtifact(target, "Fabric"),
-                profile.yarnVersion, profile.yarnSha256,
+                selected, loaderVersion, profile,
+                MappingArtifacts.materializedGameArtifact(selected.target, "Fabric"),
                 cache, offline, refresh, verbose);
         }
 
         MojangProvider.Resolution official = MojangProvider.resolveOfficial(
             version, side, cache, offline, refresh, verbose);
+        IntermediaryBridge bridge = intermediary
+            ? intermediaryBridge(version, side, cache, offline, refresh, verbose) : null;
 
         List<MappedSourceProvider.Stage> stages = new ArrayList<MappedSourceProvider.Stage>();
-        stages.add(new MappedSourceProvider.Stage(
-            "mojmap-to-official", official.namedGameJar, official.mappings));
-        if (intermediary) {
+        if (!official.mappings.isIdentity()) {
             stages.add(new MappedSourceProvider.Stage(
-                "official-to-intermediary", official.runtimeGameJar, intermediaryMappings));
+                "mojmap-to-official", official.namedGameJar, official.mappings));
+        }
+        if (bridge != null) {
+            stages.add(new MappedSourceProvider.Stage(
+                "official-to-intermediary", official.runtimeGameJar, bridge.officialToIntermediary));
         }
 
         Map<String, Object> report = new LinkedHashMap<String, Object>(official.report);
@@ -185,100 +143,61 @@ final class FabricProvider {
         report.put("identityProof", "authoritative-fabric-metadata-and-runtime-namespace");
         report.put("mappingPipeline", intermediary
             ? "mojmap->official->intermediary" : "mojmap->official(identity)");
-        if (intermediaryArtifact != null) {
-            report.put("intermediaryArtifactSha256", intermediaryArtifact.sha256);
-            report.put("intermediaryClasses", Integer.valueOf(intermediaryMappings.classCount()));
-            report.put("intermediaryFields", Integer.valueOf(intermediaryMappings.fieldCount()));
-            report.put("intermediaryMethods", Integer.valueOf(intermediaryMappings.methodCount()));
+        if (bridge != null) {
+            report.put("intermediaryArtifactSha256", bridge.artifactSha256);
+            report.put("intermediaryClasses", Integer.valueOf(bridge.officialToIntermediary.classCount()));
+            report.put("intermediaryFields", Integer.valueOf(bridge.officialToIntermediary.fieldCount()));
+            report.put("intermediaryMethods", Integer.valueOf(bridge.officialToIntermediary.methodCount()));
         }
         return new MappedSourceProvider.Resolution(official.compileClasspath, stages, report);
     }
 
     private static MappedSourceProvider.Resolution resolveYarn(
-        final String version,
-        final String side,
+        MappedSourceProvider.ProviderTarget selected,
         String loaderVersion,
-        String runtimeNamespace,
-        String rawNamespace,
-        final MojangProvider.Distribution official,
-        final ArtifactCache.Resolved intermediaryArtifact,
-        final NameMappings intermediaryMappings,
-        final File targetIntermediaryGameJar,
-        final String yarnVersion,
-        final String yarnSha256,
+        Profile profile,
+        File targetIntermediaryGameJar,
         ArtifactCache cache,
         boolean offline,
         boolean refresh,
-        final boolean verbose) throws Exception {
-        final ArtifactCache.Resolved yarnArtifact = cache.fetch(
+        boolean verbose) throws Exception {
+        String version = selected.version;
+        String side = selected.side;
+        MojangProvider.Distribution official = MojangProvider.resolveDistribution(
+            version, side, cache, offline, refresh);
+        IntermediaryBridge bridge = intermediaryBridge(version, side, cache, offline, refresh, verbose);
+        ArtifactCache.Resolved yarnArtifact = cache.fetch(
             "fabric",
-            "yarn/" + yarnVersion + "/v2",
-            new URL("https://maven.fabricmc.net/net/fabricmc/yarn/" + yarnVersion
-                + "/yarn-" + yarnVersion + "-v2.jar"),
+            "yarn/" + profile.yarnVersion + "/v2",
+            new URL("https://maven.fabricmc.net/net/fabricmc/yarn/" + profile.yarnVersion
+                + "/yarn-" + profile.yarnVersion + "-v2.jar"),
             "SHA-256",
-            yarnSha256,
+            profile.yarnSha256,
             ArtifactCache.MAX_METADATA_BYTES,
             offline,
             refresh);
         String yarnText = MappingArtifacts.readTiny(yarnArtifact.file, "Fabric Yarn");
-        final boolean reversedYarnColumns = reversedYarnColumns(yarnText, version);
+        boolean reversedYarnColumns = reversedYarnColumns(yarnText, version);
         NameMappings parsedYarnMappings = NameMappings.parseTinyV2(
             yarnText, "intermediary", "named");
         // Some archived Yarn v2 artifacts have the conventional intermediary,named header while
         // their actual class/member columns are reversed. Detect this from the pinned artifact,
         // fail on ambiguous input, and normalize the rest of the pipeline to intermediary -> named.
-        final NameMappings yarnMappings = reversedYarnColumns
+        NameMappings yarnMappings = reversedYarnColumns
             ? parsedYarnMappings.inverted() : parsedYarnMappings;
         if (yarnMappings.classCount() == 0 || yarnMappings.methodCount() == 0) {
             throw new IOException("Yarn mappings contain no classes or methods for " + version);
         }
-
-        final File compileInput = targetIntermediaryGameJar == null
-            ? official.gameJar : targetIntermediaryGameJar;
-        final String compileInputKind = targetIntermediaryGameJar == null
-            ? "generated-official-to-intermediary" : "authenticated-target-intermediary";
-        String preparedKey = YARN_ENGINE_VERSION + '\n' + version + '\n' + side + '\n'
-            + compileInputKind + '\n' + ArtifactCache.sha256(compileInput) + '\n'
-            + intermediaryArtifact.sha256 + '\n' + yarnArtifact.sha256;
-        final File yarnGameJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
-            @Override
-            public void build(File output) throws Exception {
-                if (verbose) {
-                    System.err.println("[mcrepl] generating Yarn " + side
-                        + " compile JAR for " + version + " using " + yarnVersion);
-                }
-                if (targetIntermediaryGameJar != null) {
-                    MojangProvider.remapJar(
-                        targetIntermediaryGameJar,
-                        output,
-                        yarnMappings.namedToObfuscated(
-                            ClassHierarchy.fromJar(targetIntermediaryGameJar)));
-                } else {
-                    File intermediaryJar = File.createTempFile(
-                        "mcrepl-intermediary-", ".jar", output.getParentFile());
-                    try {
-                        MojangProvider.remapJar(
-                            official.gameJar,
-                            intermediaryJar,
-                            intermediaryMappings.namedToObfuscated(
-                                ClassHierarchy.fromJar(official.gameJar)));
-                        MojangProvider.remapJar(
-                            intermediaryJar,
-                            output,
-                            yarnMappings.namedToObfuscated(ClassHierarchy.fromJar(intermediaryJar)));
-                    } finally {
-                        Files.deleteIfExists(intermediaryJar.toPath());
-                    }
-                }
-            }
-        });
+        YarnCompileJar compile = yarnCompileJar(
+            cache, YARN_ENGINE_VERSION, "Yarn", selected, profile.yarnVersion,
+            targetIntermediaryGameJar, bridge, yarnArtifact, yarnMappings, verbose);
 
         List<File> compileClasspath = new ArrayList<File>();
-        compileClasspath.add(yarnGameJar);
+        compileClasspath.add(compile.jar);
         compileClasspath.addAll(official.libraries);
         List<MappedSourceProvider.Stage> stages = new ArrayList<MappedSourceProvider.Stage>();
         stages.add(new MappedSourceProvider.Stage(
-            "yarn-to-intermediary", yarnGameJar, yarnMappings.inverted()));
+            "yarn-to-intermediary", compile.jar, yarnMappings.inverted()));
 
         Map<String, Object> report = new LinkedHashMap<String, Object>();
         report.put("provider", "fabric");
@@ -286,79 +205,123 @@ final class FabricProvider {
         report.put("minecraftVersion", version);
         report.put("side", side);
         report.put("loaderVersion", loaderVersion);
-        report.put("runtimeNamespace", runtimeNamespace);
-        report.put("runtimeNamespaceRaw", rawNamespace);
+        report.put("runtimeNamespace", selected.runtimeNamespace);
+        report.put("runtimeNamespaceRaw", selected.runtimeNamespaceRaw);
         report.put("identityProof", "authoritative-fabric-metadata-and-runtime-namespace");
         report.put("mappingPipeline", "yarn->intermediary");
-        report.put("mappingVersion", yarnVersion);
+        report.put("mappingVersion", profile.yarnVersion);
         report.put("manifestSha256", official.manifest.sha256);
         report.put("versionMetadataSha256", official.versionMetadata.sha256);
         report.put("distributionArtifactSha256", official.distribution.sha256);
         report.put("gameJarSha256", ArtifactCache.sha256(official.gameJar));
-        report.put("intermediaryArtifactSha256", intermediaryArtifact.sha256);
+        report.put("intermediaryArtifactSha256", bridge.artifactSha256);
         report.put("yarnArtifactSha256", yarnArtifact.sha256);
         report.put("yarnArtifactColumns", reversedYarnColumns
             ? "named-intermediary-normalized" : "intermediary-named");
         report.put("yarnClasses", Integer.valueOf(yarnMappings.classCount()));
         report.put("yarnFields", Integer.valueOf(yarnMappings.fieldCount()));
         report.put("yarnMethods", Integer.valueOf(yarnMappings.methodCount()));
-        report.put("yarnCompileInput", compileInputKind);
-        report.put("yarnCompileInputSha256", ArtifactCache.sha256(compileInput));
-        report.put("compileJar", yarnGameJar.getCanonicalPath());
-        report.put("compileJarSha256", ArtifactCache.sha256(yarnGameJar));
+        compile.report(report);
         return new MappedSourceProvider.Resolution(compileClasspath, stages, report);
     }
 
+    /**
+     * Builds the named Yarn compile JAR from the target's own intermediary game JAR when it exposes
+     * one, otherwise from the bridge's intermediary JAR generated from the official distribution.
+     */
+    static YarnCompileJar yarnCompileJar(
+        ArtifactCache cache,
+        String engineVersion,
+        final String label,
+        MappedSourceProvider.ProviderTarget selected,
+        final String yarnVersion,
+        File targetIntermediaryGameJar,
+        IntermediaryBridge bridge,
+        ArtifactCache.Resolved yarnArtifact,
+        final NameMappings yarnMappings,
+        final boolean verbose) throws Exception {
+        final String version = selected.version;
+        final String side = selected.side;
+        final File compileInput = targetIntermediaryGameJar == null
+            ? bridge.intermediaryJar() : targetIntermediaryGameJar;
+        String compileInputKind = targetIntermediaryGameJar == null
+            ? "generated-official-to-intermediary" : "authenticated-target-intermediary";
+        String compileInputSha256 = ArtifactCache.sha256(compileInput);
+        String preparedKey = engineVersion + '\n' + version + '\n' + side + '\n'
+            + compileInputKind + '\n' + compileInputSha256 + '\n'
+            + bridge.artifactSha256 + '\n' + yarnArtifact.sha256;
+        File jar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
+            @Override
+            public void build(File output) throws Exception {
+                if (verbose) {
+                    System.err.println("[mcrepl] generating " + label + ' ' + side
+                        + " compile JAR for " + version + " using " + yarnVersion);
+                }
+                MojangProvider.remapJar(
+                    compileInput,
+                    output,
+                    yarnMappings.namedToObfuscated(ClassHierarchy.fromJar(compileInput)));
+            }
+        });
+        return new YarnCompileJar(jar, compileInputKind, compileInputSha256);
+    }
+
     /** Exact official/intermediary edge reusable independently of the target loader. */
-    static MappedSourceProvider.IntermediaryBridge intermediaryBridge(
-        final String version,
-        final String side,
+    static IntermediaryBridge intermediaryBridge(
+        String version,
+        String side,
         ArtifactCache cache,
         boolean offline,
         boolean refresh,
-        final boolean verbose) throws Exception {
+        boolean verbose) throws Exception {
         Profile profile = Profile.forVersion(version);
         if (profile.intermediarySha256 == null) {
             throw new IllegalArgumentException(
                 "Fabric " + version + " has no official->intermediary mapping edge");
         }
-        final ArtifactCache.Resolved artifact = cache.fetch(
-            "fabric", "intermediary/" + version,
+        return intermediaryBridge(
+            "fabric", YARN_ENGINE_VERSION, "Fabric",
             new URL("https://maven.fabricmc.net/net/fabricmc/intermediary/" + version
                 + "/intermediary-" + version + ".jar"),
-            "SHA-256", profile.intermediarySha256,
+            profile.intermediarySha256, version, side, cache, offline, refresh, verbose);
+    }
+
+    /** Fetches a pinned Tiny v1 official-to-intermediary artifact for Fabric or Legacy Fabric. */
+    static IntermediaryBridge intermediaryBridge(
+        String provider,
+        String engineVersion,
+        String label,
+        URL url,
+        String sha256,
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        ArtifactCache.Resolved artifact = cache.fetch(
+            provider, "intermediary/" + version, url, "SHA-256", sha256,
             ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
-        final NameMappings mappings = NameMappings.parseTinyV1(
-            MappingArtifacts.readTiny(artifact.file, "Fabric"));
+        NameMappings mappings = NameMappings.parseTinyV1(
+            MappingArtifacts.readTiny(artifact.file, label + " Intermediary"));
         if (mappings.classCount() == 0 || mappings.methodCount() == 0) {
-            throw new IOException("Fabric Intermediary mappings are empty for " + version);
+            throw new IOException(label + " Intermediary mappings are empty for " + version);
         }
-        final MojangProvider.Distribution distribution = MojangProvider.resolveDistribution(
+        MojangProvider.Distribution distribution = MojangProvider.resolveDistribution(
             version, side, cache, offline, refresh);
-        String key = YARN_ENGINE_VERSION + "\nportable-intermediary\n" + version + '\n' + side + '\n'
-            + ArtifactCache.sha256(distribution.gameJar) + '\n' + artifact.sha256;
-        File intermediaryJar = cache.prepared(key, new ArtifactCache.PreparedBuilder() {
-            @Override
-            public void build(File output) throws Exception {
-                if (verbose) {
-                    System.err.println("[mcrepl] generating portable Fabric intermediary "
-                        + side + " JAR for " + version);
-                }
-                MojangProvider.remapJar(
-                    distribution.gameJar, output,
-                    mappings.namedToObfuscated(ClassHierarchy.fromJar(distribution.gameJar)));
-            }
-        });
+        String officialSha256 = ArtifactCache.sha256(distribution.gameJar);
         Map<String, Object> report = new LinkedHashMap<String, Object>();
         report.put("edge", "official->intermediary");
-        report.put("provider", "fabric");
+        report.put("provider", provider);
         report.put("minecraftVersion", version);
         report.put("side", side);
         report.put("artifactSha256", artifact.sha256);
-        report.put("officialJarSha256", ArtifactCache.sha256(distribution.gameJar));
-        report.put("intermediaryJarSha256", ArtifactCache.sha256(intermediaryJar));
-        return new MappedSourceProvider.IntermediaryBridge(
-            distribution.gameJar, intermediaryJar, mappings, report);
+        report.put("officialJarSha256", officialSha256);
+        String preparedKey = engineVersion + "\nportable-intermediary\n" + version + '\n' + side + '\n'
+            + officialSha256 + '\n' + artifact.sha256;
+        return new IntermediaryBridge(
+            distribution.gameJar, mappings, artifact.sha256, report,
+            cache, preparedKey, label + ' ' + side + " intermediary JAR for " + version, verbose);
     }
 
     /** Portable Yarn source names ending in intermediary, with no Fabric runtime required. */
@@ -377,7 +340,6 @@ final class FabricProvider {
         target.put("loaderVersion", "mapping-graph");
         target.put("runtimeNamespace", "intermediary");
         target.put("runtimeNamespaceRaw", "intermediary");
-        target.put("gameArtifacts", new ArrayList<Object>());
         Map<String, Object> info = new LinkedHashMap<String, Object>();
         info.put("target", target);
         return resolve(info, "yarn", version, cache, offline, refresh, verbose);
@@ -522,13 +484,70 @@ final class FabricProvider {
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> object(Object value, String label) {
-        if (!(value instanceof Map)) throw new IllegalArgumentException(label + " is absent or invalid");
-        return (Map<String, Object>) value;
+    /** Exact official->intermediary edge; the intermediary game JAR is generated only on request. */
+    static final class IntermediaryBridge {
+        final File officialJar;
+        final NameMappings officialToIntermediary;
+        final String artifactSha256;
+        final Map<String, Object> report;
+        private final ArtifactCache cache;
+        private final String preparedKey;
+        private final String description;
+        private final boolean verbose;
+        private File intermediaryJar;
+
+        IntermediaryBridge(
+            File officialJar,
+            NameMappings officialToIntermediary,
+            String artifactSha256,
+            Map<String, Object> report,
+            ArtifactCache cache,
+            String preparedKey,
+            String description,
+            boolean verbose) {
+            this.officialJar = officialJar;
+            this.officialToIntermediary = officialToIntermediary;
+            this.artifactSha256 = artifactSha256;
+            this.report = report;
+            this.cache = cache;
+            this.preparedKey = preparedKey;
+            this.description = description;
+            this.verbose = verbose;
+        }
+
+        File intermediaryJar() throws Exception {
+            if (intermediaryJar == null) {
+                intermediaryJar = cache.prepared(preparedKey, new ArtifactCache.PreparedBuilder() {
+                    @Override
+                    public void build(File output) throws Exception {
+                        if (verbose) System.err.println("[mcrepl] generating " + description);
+                        MojangProvider.remapJar(
+                            officialJar, output,
+                            officialToIntermediary.namedToObfuscated(ClassHierarchy.fromJar(officialJar)));
+                    }
+                });
+                report.put("intermediaryJarSha256", ArtifactCache.sha256(intermediaryJar));
+            }
+            return intermediaryJar;
+        }
     }
 
-    private static String string(Object value) {
-        return value == null ? null : String.valueOf(value);
+    static final class YarnCompileJar {
+        final File jar;
+        final String inputKind;
+        final String inputSha256;
+
+        YarnCompileJar(File jar, String inputKind, String inputSha256) {
+            this.jar = jar;
+            this.inputKind = inputKind;
+            this.inputSha256 = inputSha256;
+        }
+
+        void report(Map<String, Object> report) throws Exception {
+            report.put("yarnCompileInput", inputKind);
+            report.put("yarnCompileInputSha256", inputSha256);
+            report.put("compileJar", jar.getCanonicalPath());
+            report.put("compileJarSha256", ArtifactCache.sha256(jar));
+        }
     }
 }

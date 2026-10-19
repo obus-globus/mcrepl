@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,14 +47,6 @@ final class ForgeProvider {
         return profile != null && "mcp".equals(profile.sourceNamespace);
     }
 
-    static String canonicalSourceNamespace(String version) {
-        Profile profile = PROFILES.get(version);
-        if (profile == null) {
-            throw new IllegalArgumentException("the Forge provider has no exact profile for " + version);
-        }
-        return profile.sourceNamespace;
-    }
-
     /** Validates the Forge target and returns only the official-name-to-runtime graph tail. */
     static MappedSourceProvider.RuntimeBridge runtimeFromOfficial(
         Map<String, Object> targetInfo,
@@ -64,56 +57,40 @@ final class ForgeProvider {
         boolean verbose) throws Exception {
         TargetSelection selected = selectTarget(targetInfo, version);
         Profile profile = selected.profile;
-        if ("mcp".equals(profile.sourceNamespace)) {
-            MojangProvider.Distribution official = MojangProvider.resolveDistribution(
-                version, selected.side, cache, offline, refresh);
-            ArtifactCache.Resolved forgeArtifact = fetchForgeArtifact(
-                profile, cache, offline, refresh);
-            MappingSet mappings = mappings(
-                profile, forgeArtifact, null, cache, offline, refresh);
-            if (mappings.officialToSrg.classCount() == 0
-                || mappings.officialToSrg.methodCount() == 0) {
-                throw new IOException(
-                    "Forge " + version + " official-to-runtime mappings are empty or incomplete");
-            }
-            List<MappedSourceProvider.Stage> stages = new ArrayList<MappedSourceProvider.Stage>();
-            stages.add(new MappedSourceProvider.Stage(
-                "official-to-forge-srg", official.gameJar, mappings.officialToSrg));
-            Map<String, Object> report = new LinkedHashMap<String, Object>();
-            report.put("provider", "forge");
-            report.put("edge", "official->" + profile.runtimeNamespace);
-            report.put("minecraftVersion", version);
-            report.put("side", selected.side);
-            report.put("runtimeNamespace", selected.runtimeNamespace);
-            report.put("mappingVersion", profile.mappingVersion);
-            report.put("mappingFormat", profile.mappingFormat);
-            report.put("forgeArtifactSha256", forgeArtifact.sha256);
-            report.putAll(mappings.report);
-            return new MappedSourceProvider.RuntimeBridge(stages, report);
-        }
-        MappedSourceProvider.Resolution canonical = resolve(
-            targetInfo, profile.sourceNamespace, version, cache, offline, refresh, verbose);
-        List<MappedSourceProvider.Stage> result = new ArrayList<MappedSourceProvider.Stage>();
-        for (MappedSourceProvider.Stage stage : canonical.stages) {
-            if ("official-to-forge-srg".equals(stage.name)) result.add(stage);
-        }
-        if (result.isEmpty()) {
-            if (!"identity".equals(profile.mappingFormat)) {
-                throw new IllegalArgumentException(
-                    "Forge " + version + " exposes no official-to-runtime mapping edge");
-            }
-            Map<String, Object> target = object(targetInfo.get("target"), "target identity");
-            String side = string(target.get("distributionSide"));
-            MojangProvider.Resolution mojmap = MojangProvider.resolveOfficial(
-                version, side, cache, offline, refresh, verbose);
-            result.add(new MappedSourceProvider.Stage(
-                "official-to-mojmap", mojmap.runtimeGameJar, mojmap.mappings.inverted()));
-        }
         Map<String, Object> report = new LinkedHashMap<String, Object>();
         report.put("provider", "forge");
         report.put("edge", "official->" + profile.runtimeNamespace);
-        report.put("canonicalProfile", canonical.report);
-        return new MappedSourceProvider.RuntimeBridge(result, report);
+        report.put("minecraftVersion", version);
+        report.put("side", selected.side);
+        report.put("runtimeNamespace", selected.runtimeNamespace);
+        report.put("mappingVersion", profile.mappingVersion);
+        report.put("mappingFormat", profile.mappingFormat);
+        if ("identity".equals(profile.mappingFormat)) {
+            MappedSourceProvider.RuntimeBridge mojmap = MojangProvider.officialToMojmap(
+                version, selected.side, cache, offline, refresh, verbose);
+            report.put("officialToMojmap", mojmap.report);
+            return new MappedSourceProvider.RuntimeBridge(mojmap.stages, report);
+        }
+        MojangProvider.Distribution official = MojangProvider.resolveDistribution(
+            version, selected.side, cache, offline, refresh);
+        // Official TSRG2 names its classes in Mojmap, so that edge needs Mojang's class names.
+        Map<String, String> classOverrides = "tsrg-v2-official".equals(profile.mappingFormat)
+            ? MojangProvider.resolveOfficial(version, selected.side, cache, offline, refresh, verbose)
+                .mappings.invertedClassNames()
+            : null;
+        ArtifactCache.Resolved forgeArtifact = fetchForgeArtifact(profile, cache, offline, refresh);
+        MappingSet mappings = mappings(
+            profile, forgeArtifact, classOverrides, false, cache, offline, refresh);
+        if (mappings.officialToSrg.classCount() == 0 || mappings.officialToSrg.methodCount() == 0) {
+            throw new IOException(
+                "Forge " + version + " official-to-runtime mappings are empty or incomplete");
+        }
+        report.put("forgeArtifactSha256", forgeArtifact.sha256);
+        report.putAll(mappings.report);
+        return new MappedSourceProvider.RuntimeBridge(
+            Collections.singletonList(new MappedSourceProvider.Stage(
+                "official-to-forge-srg", official.gameJar, mappings.officialToSrg)),
+            report);
     }
 
     /** Resolves the pinned MCP/SRG inputs without imposing a Forge runtime target. */
@@ -129,7 +106,7 @@ final class ForgeProvider {
         ArtifactCache.Resolved forgeArtifact = fetchForgeArtifact(
             profile, cache, offline, refresh);
         MappingSet mappings = mappings(
-            profile, forgeArtifact, null, cache, offline, refresh);
+            profile, forgeArtifact, null, true, cache, offline, refresh);
         if (mappings.officialToSrg.classCount() == 0
             || mappings.officialToSrg.methodCount() == 0
             || mappings.srgToMcp == null
@@ -182,7 +159,7 @@ final class ForgeProvider {
         final MappingSet mappings = mappings(
             profile, forgeArtifact,
             mojmap == null ? null : mojmap.mappings.invertedClassNames(),
-            cache, offline, refresh);
+            true, cache, offline, refresh);
         if ((!identityMappings && (mappings.officialToSrg.classCount() == 0
             || mappings.officialToSrg.methodCount() == 0))
             || ("mcp".equals(profile.sourceNamespace)
@@ -197,10 +174,8 @@ final class ForgeProvider {
         if (mojmap != null) {
             compileJar = mojmap.namedGameJar;
             compileClasspath.addAll(mojmap.compileClasspath);
-            if (identityMappings) {
-                stages.add(new MappedSourceProvider.Stage(
-                    "mojmap-identity", mojmap.namedGameJar, NameMappings.identity()));
-            } else {
+            // Forge 50+ runs Mojmap names, so identity profiles submit unchanged classes.
+            if (!identityMappings) {
                 stages.add(new MappedSourceProvider.Stage(
                     "mojmap-to-official", mojmap.namedGameJar, mojmap.mappings));
                 stages.add(new MappedSourceProvider.Stage(
@@ -298,6 +273,7 @@ final class ForgeProvider {
         Profile profile,
         ArtifactCache.Resolved forgeArtifact,
         Map<String, String> targetClassOverrides,
+        boolean includeNames,
         ArtifactCache cache,
         boolean offline,
         boolean refresh) throws Exception {
@@ -321,7 +297,7 @@ final class ForgeProvider {
             || "tsrg-v2-official".equals(profile.mappingFormat)) {
             Map<String, Object> userdevConfig = Json.decodeObject(MappingArtifacts.readText(
                 forgeArtifact.file, "config.json", "Forge " + profile.version + " userdev3"));
-            if (!profile.configCoordinate.equals(string(userdevConfig.get("mcp")))) {
+            if (!profile.configCoordinate.equals(MappedSourceProvider.string(userdevConfig.get("mcp")))) {
                 throw new IOException("Forge " + profile.version + " userdev3 declares unexpected MCPConfig "
                     + userdevConfig.get("mcp"));
             }
@@ -351,7 +327,7 @@ final class ForgeProvider {
         }
 
         NameMappings srgToMcp = null;
-        if ("mcp".equals(profile.sourceNamespace)) {
+        if (includeNames && "mcp".equals(profile.sourceNamespace)) {
             String methodsCsv;
             String fieldsCsv;
             if (profile.namesCoordinate == null) {
@@ -727,32 +703,18 @@ final class ForgeProvider {
     private static TargetSelection selectTarget(
         Map<String, Object> targetInfo,
         String requestedVersion) {
-        Map<String, Object> target = object(targetInfo.get("target"), "target identity");
-        if (!"forge".equals(string(target.get("loader")))) {
-            throw new IllegalArgumentException("the Forge provider requires a Forge target");
-        }
-        String side = string(target.get("distributionSide"));
-        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
-            throw new IllegalArgumentException(
-                "the Forge provider requires a client or dedicated-server distribution; detected side=" + side);
-        }
-        String detectedVersion = string(target.get("minecraftVersion"));
-        String version = requestedVersion == null ? detectedVersion : requestedVersion;
-        if (version == null || version.isEmpty()) {
-            throw new IllegalArgumentException(
-                "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
-        }
-        if (detectedVersion != null && !detectedVersion.equals(version)) {
-            throw new IllegalArgumentException(
-                "requested Minecraft " + version + " but target reports " + detectedVersion);
-        }
+        // An explicit --minecraft is accepted only for a loader whose runtime namespace proves the
+        // SRG generation but could not name the version; the report records it as explicit.
+        MappedSourceProvider.ProviderTarget selected = MappedSourceProvider.providerTarget(
+            targetInfo, "forge", "Forge", requestedVersion, false);
+        String version = selected.version;
         Profile profile = PROFILES.get(version);
         if (profile == null) {
             throw new IllegalArgumentException(
                 "the Forge mapped-source provider supports exact profiles " + PROFILES.keySet()
                     + "; requested " + version);
         }
-        String runtimeNamespace = string(target.get("runtimeNamespace"));
+        String runtimeNamespace = selected.runtimeNamespace;
         String expectedRuntime = "mojmap".equals(profile.runtimeNamespace)
             ? "mojmap" : profile.runtimeNamespace + ':' + version;
         boolean loaderBoundRuntime = (profile.runtimeNamespace + ":unknown").equals(runtimeNamespace)
@@ -762,27 +724,10 @@ final class ForgeProvider {
                 "Forge " + version + " provider expected runtime namespace " + expectedRuntime
                     + "; detected " + runtimeNamespace);
         }
-        String versionConfidence = string(target.get("minecraftVersionConfidence"));
-        boolean authoritativeVersion = "authoritative".equals(versionConfidence);
-        if (!authoritativeVersion && requestedVersion == null && detectedVersion == null) {
-            throw new IllegalArgumentException(
-                "Forge mapped source requires a detected Minecraft version or --minecraft=<exact-version>");
-        }
         return new TargetSelection(
-            side, version, profile, string(target.get("loaderVersion")), runtimeNamespace,
-            versionConfidence, authoritativeVersion, loaderBoundRuntime);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> object(Object value, String label) {
-        if (!(value instanceof Map)) {
-            throw new IllegalArgumentException(label + " is absent or invalid");
-        }
-        return (Map<String, Object>) value;
-    }
-
-    private static String string(Object value) {
-        return value == null ? null : String.valueOf(value);
+            selected.side, version, profile, selected.loaderVersion, runtimeNamespace,
+            MappedSourceProvider.string(selected.target.get("minecraftVersionConfidence")),
+            selected.authoritativeVersion, loaderBoundRuntime);
     }
 
     private static final class TargetSelection {

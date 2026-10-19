@@ -37,13 +37,13 @@ public final class ForgeProviderFixture {
             "official+20231207.112700", "tsrg-v2-official", 2,
             "net/minecraft/util/Mth.class");
         verifyProfile(cache, "1.20.6", "50.2.0", "mojmap", "mojmap",
-            "identity", "identity", 1,
+            "identity", "identity", 0,
             "net/minecraft/util/Mth.class");
         verifyProfile(cache, "1.21.11", "61.1.0", "mojmap", "mojmap",
-            "identity", "identity", 1,
+            "identity", "identity", 0,
             "net/minecraft/util/Mth.class");
         verifyProfile(cache, "26.2", "65.0.5", "mojmap", "mojmap",
-            "identity", "identity", 1, "net/minecraft/util/Mth.class");
+            "identity", "identity", 0, "net/minecraft/util/Mth.class");
 
         Map<String, Object> target = target("1.7.10", "10.13.4.1614", "forge-srg:1.7.10");
         rejects(cache, target, "mojmap", null,

@@ -20,7 +20,8 @@ final class CrossLoaderProvider {
         new VanillaRuntimeEdges(),
         new IntermediaryRuntimeEdges("fabric"),
         new IntermediaryRuntimeEdges("legacy-fabric"),
-        new ForgeRuntimeEdges());
+        new ForgeRuntimeEdges(),
+        new NeoForgeRuntimeEdges());
 
     private CrossLoaderProvider() {}
 
@@ -46,6 +47,7 @@ final class CrossLoaderProvider {
         return result;
     }
 
+    /** Returns null when no registered edges connect the source namespace to the target runtime. */
     static MappedSourceProvider.Resolution resolve(
         Map<String, Object> targetInfo,
         String sourceNamespace,
@@ -56,11 +58,7 @@ final class CrossLoaderProvider {
         boolean verbose) throws Exception {
         Context context = Context.runtime(targetInfo, requestedVersion);
         Route route = route(context, sourceNamespace);
-        if (route == null) {
-            throw new IllegalArgumentException(
-                "no mapping graph route from " + sourceNamespace + " to loader "
-                    + context.loader + " for Minecraft " + context.version);
-        }
+        if (route == null) return null;
 
         List<File> compileClasspath = null;
         List<MappedSourceProvider.Stage> stages = new ArrayList<MappedSourceProvider.Stage>();
@@ -126,6 +124,7 @@ final class CrossLoaderProvider {
         addCatalogTargets(result, FabricProvider.catalogProfiles());
         addCatalogTargets(result, LegacyFabricProvider.catalogProfiles());
         addCatalogTargets(result, ForgeProvider.catalogProfiles());
+        addCatalogTargets(result, NeoForgeProvider.catalogProfiles());
 
         Set<String> versions = new LinkedHashSet<String>();
         for (SourceEdges source : SOURCES) versions.addAll(source.catalogVersions());
@@ -325,11 +324,11 @@ final class CrossLoaderProvider {
             if (source) {
                 return sourceStage(context.yarn(cache, offline, refresh, verbose), 0, true);
             }
-            MappedSourceProvider.IntermediaryBridge bridge =
+            FabricProvider.IntermediaryBridge bridge =
                 context.yarnBridge(cache, offline, refresh, verbose);
             MappedSourceProvider.Stage stage = new MappedSourceProvider.Stage(
                 "intermediary-to-official",
-                bridge.intermediaryJar,
+                bridge.intermediaryJar(),
                 bridge.officialToIntermediary.inverted());
             return new Segment(
                 Collections.<File>emptyList(), Collections.singletonList(stage),
@@ -419,7 +418,7 @@ final class CrossLoaderProvider {
             boolean refresh,
             boolean verbose) throws Exception {
             validateIntermediaryTarget(context.target, loader);
-            MappedSourceProvider.IntermediaryBridge bridge = "legacy-fabric".equals(loader)
+            FabricProvider.IntermediaryBridge bridge = "legacy-fabric".equals(loader)
                 ? LegacyFabricProvider.intermediaryBridge(
                     context.version, context.side, cache, offline, refresh, verbose)
                 : FabricProvider.intermediaryBridge(
@@ -455,6 +454,38 @@ final class CrossLoaderProvider {
                         boolean verbose) throws Exception {
                         MappedSourceProvider.RuntimeBridge bridge =
                             ForgeProvider.runtimeFromOfficial(
+                                context.targetInfo, context.version,
+                                cache, offline, refresh, verbose);
+                        return new Segment(
+                            Collections.<File>emptyList(), bridge.stages,
+                            bridge.report, false, true);
+                    }
+                });
+        }
+    }
+
+    private static final class NeoForgeRuntimeEdges implements RuntimeEdges {
+        @Override public boolean supports(Context context) {
+            return "neoforge".equals(context.loader);
+        }
+
+        @Override public void register(MappingGraph<EdgePlan> graph, final Context context) {
+            final String displayRuntime = catalogRuntimeName(context.runtimeNamespace);
+            graph.add("official-to-neoforge-runtime", OFFICIAL, RUNTIME, 1,
+                new EdgePlan() {
+                    @Override public List<String> displayHops() {
+                        return Arrays.asList("official", displayRuntime);
+                    }
+
+                    @Override
+                    public Segment materialize(
+                        Context context,
+                        ArtifactCache cache,
+                        boolean offline,
+                        boolean refresh,
+                        boolean verbose) throws Exception {
+                        MappedSourceProvider.RuntimeBridge bridge =
+                            NeoForgeProvider.runtimeFromOfficial(
                                 context.targetInfo, context.version,
                                 cache, offline, refresh, verbose);
                         return new Segment(
@@ -573,7 +604,7 @@ final class CrossLoaderProvider {
         private MappedSourceProvider.Resolution feather;
         private MappedSourceProvider.Resolution mcp;
         private MappedSourceProvider.Resolution yarn;
-        private MappedSourceProvider.IntermediaryBridge yarnBridge;
+        private FabricProvider.IntermediaryBridge yarnBridge;
 
         Context(
             Map<String, Object> targetInfo,
@@ -590,27 +621,13 @@ final class CrossLoaderProvider {
             this.runtimeNamespace = runtimeNamespace;
         }
 
+        /** Runtime edges apply each loader's own identity proof when they materialize. */
         static Context runtime(Map<String, Object> targetInfo, String requestedVersion) {
-            Map<String, Object> target = object(targetInfo.get("target"), "target identity");
-            String loader = string(target.get("loader"));
-            String side = string(target.get("distributionSide"));
-            if (!"client".equals(side) && !"dedicated-server".equals(side)) {
-                throw new IllegalArgumentException(
-                    "mapping graph requires a client or dedicated-server target; detected side=" + side);
-            }
-            String detectedVersion = string(target.get("minecraftVersion"));
-            String version = requestedVersion == null ? detectedVersion : requestedVersion;
-            if (version == null || version.isEmpty()) {
-                throw new IllegalArgumentException(
-                    "mapping graph requires an exact target version or --minecraft");
-            }
-            if (detectedVersion != null && !detectedVersion.equals(version)) {
-                throw new IllegalArgumentException(
-                    "requested Minecraft " + version + " but target reports " + detectedVersion);
-            }
+            MappedSourceProvider.ProviderTarget selected = MappedSourceProvider.providerTarget(
+                targetInfo, null, "mapping graph", requestedVersion, false);
             return new Context(
-                targetInfo, target, loader, side, version,
-                string(target.get("runtimeNamespace")));
+                targetInfo, selected.target, string(selected.target.get("loader")),
+                selected.side, selected.version, selected.runtimeNamespace);
         }
 
         static Context catalog(String loader, String version, String runtimeNamespace) {
@@ -651,7 +668,7 @@ final class CrossLoaderProvider {
             return yarn;
         }
 
-        MappedSourceProvider.IntermediaryBridge yarnBridge(
+        FabricProvider.IntermediaryBridge yarnBridge(
             ArtifactCache cache, boolean offline, boolean refresh, boolean verbose) throws Exception {
             if (yarnBridge == null) {
                 yarnBridge = FabricProvider.intermediaryBridge(
@@ -659,14 +676,6 @@ final class CrossLoaderProvider {
             }
             return yarnBridge;
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> object(Object value, String label) {
-        if (!(value instanceof Map)) {
-            throw new IllegalArgumentException(label + " is absent or invalid");
-        }
-        return (Map<String, Object>) value;
     }
 
     private static String string(Object value) {

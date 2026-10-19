@@ -19,7 +19,6 @@ import java.util.Set;
 /** Finite built-in catalog used by launchless universal checks and builds. */
 final class ReleaseCatalog {
     private static final String RELEASES = "META-INF/mcrepl/stable-minecraft-releases.txt";
-    private static final String NEOFORGE_RELEASES = "META-INF/mcrepl/neoforge-stable-releases.txt";
     private static final String CATALOG_FORMAT = "builtin-release-v1";
 
     final String identity;
@@ -38,7 +37,7 @@ final class ReleaseCatalog {
         addProfiles(result, FabricProvider.catalogProfiles());
         addProfiles(result, LegacyFabricProvider.catalogProfiles());
         addProfiles(result, ForgeProvider.catalogProfiles());
-        addNeoForgeProfiles(result);
+        addProfiles(result, NeoForgeProvider.catalogProfiles());
         Collections.sort(result, new Comparator<Target>() {
             @Override
             public int compare(Target left, Target right) {
@@ -86,44 +85,6 @@ final class ReleaseCatalog {
                     ? profile.get("loaderVersion") : profile.get("certifiedLoaderVersion")),
                 profile);
         }
-    }
-
-    private static void addNeoForgeProfiles(List<Target> targets) throws IOException {
-        Map<String, Map<String, Object>> pinned = new LinkedHashMap<String, Map<String, Object>>();
-        for (Map<String, Object> profile : NeoForgeProvider.catalogProfiles()) {
-            pinned.put(string(profile.get("minecraftVersion"), "NeoForge profile version"), profile);
-        }
-        InputStream input = ReleaseCatalog.class.getClassLoader().getResourceAsStream(NEOFORGE_RELEASES);
-        if (input == null) throw new IOException("built-in NeoForge release list is missing: " + NEOFORGE_RELEASES);
-        Set<String> unique = new LinkedHashSet<String>();
-        BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
-        try {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String value = line.trim();
-                if (value.isEmpty() || value.startsWith("#")) continue;
-                String[] fields = value.split("\\s+", -1);
-                if (fields.length != 2 || !fields[0].matches("[0-9]+(?:\\.[0-9]+)*")
-                    || fields[1].isEmpty()) {
-                    throw new IOException("invalid NeoForge release row in " + NEOFORGE_RELEASES + ": " + value);
-                }
-                if (!unique.add(fields[0])) throw new IOException("duplicate NeoForge release " + fields[0]);
-                Map<String, Object> profile = pinned.get(fields[0]);
-                if (profile == null) {
-                    profile = new LinkedHashMap<String, Object>();
-                    profile.put("loader", "neoforge");
-                    profile.put("minecraftVersion", fields[0]);
-                    profile.put("sourceNamespace", "mojmap");
-                    profile.put("runtimeNamespace", "mojmap");
-                    profile.put("mappingVersion", "identity");
-                    profile.put("mappingFormat", "identity");
-                }
-                addTarget(targets, fields[0], "neoforge", fields[1], profile);
-            }
-        } finally {
-            reader.close();
-        }
-        if (unique.isEmpty()) throw new IOException("built-in NeoForge release list is empty");
     }
 
     private static void addTarget(

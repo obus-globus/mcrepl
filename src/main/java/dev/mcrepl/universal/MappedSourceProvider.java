@@ -10,7 +10,11 @@ import java.util.Map;
 final class MappedSourceProvider {
     private MappedSourceProvider() {}
 
-    @SuppressWarnings("unchecked")
+    /**
+     * Uses the loader's own provider for its native namespaces and the cross-loader mapping graph
+     * for every other namespace. When the graph has no route, the native provider still runs so
+     * that the user receives its actionable namespace diagnostic.
+     */
     static Resolution resolve(
         Map<String, Object> targetInfo,
         String sourceNamespace,
@@ -19,12 +23,18 @@ final class MappedSourceProvider {
         boolean offline,
         boolean refresh,
         boolean verbose) throws Exception {
-        Object rawTarget = targetInfo.get("target");
-        if (!(rawTarget instanceof Map)) {
-            throw new IllegalArgumentException("target identity is absent or invalid");
+        String loader = string(object(targetInfo.get("target"), "target identity").get("loader"));
+        if (!"vanilla".equals(loader) && !"fabric".equals(loader) && !"legacy-fabric".equals(loader)
+            && !"forge".equals(loader) && !"neoforge".equals(loader)) {
+            throw new IllegalArgumentException(
+                "mapped source is not implemented for loader=" + loader
+                    + "; supported loaders: vanilla, fabric, legacy-fabric, forge, neoforge");
         }
-        Map<String, Object> target = (Map<String, Object>) rawTarget;
-        String loader = string(target.get("loader"));
+        if (!nativeNamespace(loader, sourceNamespace)) {
+            Resolution graph = CrossLoaderProvider.resolve(
+                targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
+            if (graph != null) return graph;
+        }
         if ("vanilla".equals(loader)) {
             if ("feather".equals(sourceNamespace)) {
                 return VanillaFeatherProvider.resolve(
@@ -35,45 +45,147 @@ final class MappedSourceProvider {
                     targetInfo, requestedVersion, cache, offline, refresh, verbose);
             }
             if ("mojmap".equals(sourceNamespace)) {
-                MojangProvider.Resolution mojang = MojangProvider.resolve(
-                    targetInfo, requestedVersion, cache, offline, refresh, verbose);
-                return fromMojang(mojang);
+                return fromMojang(MojangProvider.resolve(
+                    targetInfo, requestedVersion, cache, offline, refresh, verbose));
             }
-        } else if ("fabric".equals(loader)
-            && ("mojmap".equals(sourceNamespace) || "yarn".equals(sourceNamespace))) {
+            throw new IllegalArgumentException(
+                "Vanilla has no " + sourceNamespace + " mapping route for this target; use"
+                    + " --source-namespace=feather, mcp, or mojmap where the version is profiled");
+        }
+        if ("fabric".equals(loader)) {
             return FabricProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
-        } else if ("legacy-fabric".equals(loader) && "yarn".equals(sourceNamespace)) {
+        }
+        if ("legacy-fabric".equals(loader)) {
             return LegacyFabricProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
-        } else if ("forge".equals(loader)
-            && ("mcp".equals(sourceNamespace) || "mojmap".equals(sourceNamespace))) {
+        }
+        if ("forge".equals(loader)) {
             return ForgeProvider.resolve(
                 targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
-        } else if ("neoforge".equals(loader) && "mojmap".equals(sourceNamespace)) {
-            return NeoForgeProvider.resolve(
-                targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
         }
-        if ("vanilla".equals(loader) || "fabric".equals(loader)
-            || "legacy-fabric".equals(loader) || "forge".equals(loader)
-            || "neoforge".equals(loader)) {
-            return CrossLoaderProvider.resolve(
-                targetInfo, sourceNamespace, requestedVersion,
-                cache, offline, refresh, verbose);
+        return NeoForgeProvider.resolve(
+            targetInfo, sourceNamespace, requestedVersion, cache, offline, refresh, verbose);
+    }
+
+    private static boolean nativeNamespace(String loader, String sourceNamespace) {
+        if ("vanilla".equals(loader)) {
+            return "feather".equals(sourceNamespace) || "mcp".equals(sourceNamespace)
+                || "mojmap".equals(sourceNamespace);
         }
-        throw new IllegalArgumentException(
-            "mapped source is not implemented for loader=" + loader
-                + "; supported loaders: vanilla, fabric, legacy-fabric, forge, neoforge");
+        if ("fabric".equals(loader)) {
+            return "mojmap".equals(sourceNamespace) || "yarn".equals(sourceNamespace);
+        }
+        if ("legacy-fabric".equals(loader)) return "yarn".equals(sourceNamespace);
+        if ("forge".equals(loader)) {
+            return "mcp".equals(sourceNamespace) || "mojmap".equals(sourceNamespace);
+        }
+        return "mojmap".equals(sourceNamespace);
     }
 
     static Resolution fromMojang(MojangProvider.Resolution mojang) {
         List<Stage> stages = new ArrayList<Stage>();
-        stages.add(new Stage("mojmap-to-runtime", mojang.namedGameJar, mojang.mappings));
+        // Named releases need no submission remap; an identity stage would only re-read the game JAR.
+        if (!mojang.mappings.isIdentity()) {
+            stages.add(new Stage("mojmap-to-runtime", mojang.namedGameJar, mojang.mappings));
+        }
         return new Resolution(mojang.compileClasspath, stages, mojang.report);
     }
 
-    private static String string(Object value) {
+    /**
+     * Validates the identity fields shared by every provider.
+     *
+     * @param loader the required loader, or null when the caller validates it separately
+     * @param reportedVersionRequired whether only a loader-reported Minecraft version is acceptable;
+     *     providers that can prove an explicit {@code --minecraft} against official artifacts pass
+     *     false
+     */
+    static ProviderTarget providerTarget(
+        Map<String, Object> targetInfo,
+        String loader,
+        String provider,
+        String requestedVersion,
+        boolean reportedVersionRequired) {
+        Map<String, Object> target = object(targetInfo.get("target"), "target identity");
+        if (loader != null && !loader.equals(string(target.get("loader")))) {
+            throw new IllegalArgumentException(
+                "the " + provider + " provider requires a " + loaderLabel(loader)
+                    + " target; detected loader=" + target.get("loader"));
+        }
+        String side = string(target.get("distributionSide"));
+        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
+            throw new IllegalArgumentException(
+                "the " + provider + " provider requires a client or dedicated-server distribution;"
+                    + " detected side=" + side);
+        }
+        String detectedVersion = string(target.get("minecraftVersion"));
+        if (requestedVersion != null && detectedVersion != null
+            && !detectedVersion.equals(requestedVersion)) {
+            throw new IllegalArgumentException(
+                "requested Minecraft " + requestedVersion + " but target reports " + detectedVersion);
+        }
+        boolean authoritative = detectedVersion != null
+            && "authoritative".equals(string(target.get("minecraftVersionConfidence")));
+        if (reportedVersionRequired && !authoritative) {
+            throw new IllegalArgumentException(
+                provider + " mapped source requires an authoritative target Minecraft version"
+                    + " reported by the loader; --minecraft can confirm it but cannot replace it");
+        }
+        String version = requestedVersion == null ? detectedVersion : requestedVersion;
+        if (version == null || version.isEmpty()) {
+            throw new IllegalArgumentException(
+                "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
+        }
+        return new ProviderTarget(target, side, version, authoritative);
+    }
+
+    private static String loaderLabel(String loader) {
+        if ("legacy-fabric".equals(loader)) return "Legacy Fabric";
+        if ("neoforge".equals(loader)) return "NeoForge";
+        return Character.toUpperCase(loader.charAt(0)) + loader.substring(1);
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> object(Object value, String label) {
+        if (!(value instanceof Map)) throw new IllegalArgumentException(label + " is absent or invalid");
+        return (Map<String, Object>) value;
+    }
+
+    static String string(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    static final class ProviderTarget {
+        final Map<String, Object> target;
+        final String side;
+        final String version;
+        final boolean authoritativeVersion;
+        final String loaderVersion;
+        final String runtimeNamespace;
+        /** Raw loader-reported namespace; Fabric reports {@code official} for named releases. */
+        final String runtimeNamespaceRaw;
+
+        ProviderTarget(
+            Map<String, Object> target,
+            String side,
+            String version,
+            boolean authoritativeVersion) {
+            this.target = target;
+            this.side = side;
+            this.version = version;
+            this.authoritativeVersion = authoritativeVersion;
+            this.loaderVersion = string(target.get("loaderVersion"));
+            this.runtimeNamespace = string(target.get("runtimeNamespace"));
+            String raw = string(target.get("runtimeNamespaceRaw"));
+            this.runtimeNamespaceRaw = raw == null ? runtimeNamespace : raw;
+        }
+
+        String requireLoaderVersion(String label) {
+            if (loaderVersion == null || loaderVersion.isEmpty()) {
+                throw new IllegalArgumentException(label + " Loader version evidence is absent");
+            }
+            return loaderVersion;
+        }
     }
 
     static final class Resolution {
@@ -97,24 +209,6 @@ final class MappedSourceProvider {
             this.name = name;
             this.sourceHierarchyJar = sourceHierarchyJar;
             this.mappings = mappings;
-        }
-    }
-
-    static final class IntermediaryBridge {
-        final File officialJar;
-        final File intermediaryJar;
-        final NameMappings officialToIntermediary;
-        final Map<String, Object> report;
-
-        IntermediaryBridge(
-            File officialJar,
-            File intermediaryJar,
-            NameMappings officialToIntermediary,
-            Map<String, Object> report) {
-            this.officialJar = officialJar;
-            this.intermediaryJar = intermediaryJar;
-            this.officialToIntermediary = officialToIntermediary;
-            this.report = report;
         }
     }
 

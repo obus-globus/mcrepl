@@ -96,37 +96,44 @@ final class MojangProvider {
         boolean offline,
         boolean refresh,
         boolean verbose) throws Exception {
-        Map<String, Object> target = object(targetInfo.get("target"), "target identity");
-        String loader = string(target.get("loader"));
-        String side = string(target.get("distributionSide"));
-        if (!"vanilla".equals(loader)) {
+        // An explicit --minecraft is accepted here because verifyTargetArtifact proves it against
+        // the official distribution hashes when the target cannot report its version.
+        MappedSourceProvider.ProviderTarget selected = MappedSourceProvider.providerTarget(
+            targetInfo, "vanilla", "Mojang", requestedVersion, false);
+        String expectedNamespace = runtimeNamespace(selected.version, selected.side);
+        if (selected.runtimeNamespace != null && !selected.runtimeNamespace.equals(expectedNamespace)) {
             throw new IllegalArgumentException(
-                "the Mojang provider supports vanilla targets only; detected loader=" + loader);
-        }
-        if (!"dedicated-server".equals(side) && !"client".equals(side)) {
-            throw new IllegalArgumentException(
-                "the Mojang provider requires a client or dedicated-server distribution; detected side=" + side);
-        }
-
-        String detectedVersion = string(target.get("minecraftVersion"));
-        String version = requestedVersion == null ? detectedVersion : requestedVersion;
-        if (version == null || version.isEmpty()) {
-            throw new IllegalArgumentException(
-                "the target did not expose a Minecraft version; pass --minecraft=<exact-version>");
-        }
-        if (detectedVersion != null && !detectedVersion.equals(version)) {
-            throw new IllegalArgumentException(
-                "requested Minecraft " + version + " but target reports " + detectedVersion);
-        }
-        String runtimeNamespace = string(target.get("runtimeNamespace"));
-        String expectedNamespace = runtimeNamespace(version, side);
-        if (runtimeNamespace != null && !runtimeNamespace.equals(expectedNamespace)) {
-            throw new IllegalArgumentException(
-                "target runtime namespace is " + runtimeNamespace
+                "target runtime namespace is " + selected.runtimeNamespace
                     + "; expected " + expectedNamespace);
         }
+        return resolveOfficial(
+            selected.version, selected.side, selected.target, cache, offline, refresh, verbose);
+    }
 
-        return resolveOfficial(version, side, target, cache, offline, refresh, verbose);
+    /** Graph tail from official distribution names to Mojmap; empty for named releases. */
+    static MappedSourceProvider.RuntimeBridge officialToMojmap(
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("provider", "mojang");
+        report.put("edge", "official->mojmap");
+        if (isNamedRelease(version)) {
+            report.put("mappingFormat", "identity");
+            return new MappedSourceProvider.RuntimeBridge(
+                Collections.<MappedSourceProvider.Stage>emptyList(), report);
+        }
+        Resolution official = resolveOfficial(version, side, cache, offline, refresh, verbose);
+        report.put("mappingFormat", "mojang-proguard");
+        report.put("mappingsSha256", official.report.get("mappingsSha256"));
+        report.put("gameJarSha256", official.report.get("gameJarSha256"));
+        return new MappedSourceProvider.RuntimeBridge(
+            Collections.singletonList(new MappedSourceProvider.Stage(
+                "official-to-mojmap", official.runtimeGameJar, official.mappings.inverted())),
+            report);
     }
 
     static Resolution resolveOfficial(
@@ -225,8 +232,7 @@ final class MojangProvider {
         report.put("compileJar", namedJar.getCanonicalPath());
         report.put("compileJarSha256", ArtifactCache.sha256(namedJar));
         report.put("libraryCount", Integer.valueOf(official.libraries.size()));
-        return new Resolution(version, side, official.gameJar, namedJar,
-            compileClasspath, mappings, report);
+        return new Resolution(official.gameJar, namedJar, compileClasspath, mappings, report);
     }
 
     /** Resolves an exact side-correct Mojang distribution without assuming published name mappings. */
@@ -295,8 +301,8 @@ final class MojangProvider {
             artifacts = extractServer(cache, distribution);
         }
         return new Distribution(
-            version, side, artifacts.gameJar, artifacts.libraries,
-            metadata.manifest, metadata.versionMetadata, distribution, versionJson);
+            artifacts.gameJar, artifacts.libraries,
+            metadata.manifest, metadata.versionMetadata, distribution);
     }
 
     private static ArtifactCache.Resolved download(
@@ -612,8 +618,6 @@ final class MojangProvider {
     }
 
     static final class Resolution {
-        final String version;
-        final String side;
         final File runtimeGameJar;
         final File namedGameJar;
         final List<File> compileClasspath;
@@ -621,15 +625,11 @@ final class MojangProvider {
         final Map<String, Object> report;
 
         Resolution(
-            String version,
-            String side,
             File runtimeGameJar,
             File namedGameJar,
             List<File> compileClasspath,
             NameMappings mappings,
             Map<String, Object> report) {
-            this.version = version;
-            this.side = side;
             this.runtimeGameJar = runtimeGameJar;
             this.namedGameJar = namedGameJar;
             this.compileClasspath = Collections.unmodifiableList(new ArrayList<File>(compileClasspath));
@@ -639,32 +639,23 @@ final class MojangProvider {
     }
 
     static final class Distribution {
-        final String version;
-        final String side;
         final File gameJar;
         final List<File> libraries;
         final ArtifactCache.Resolved manifest;
         final ArtifactCache.Resolved versionMetadata;
         final ArtifactCache.Resolved distribution;
-        final Map<String, Object> versionJson;
 
         Distribution(
-            String version,
-            String side,
             File gameJar,
             List<File> libraries,
             ArtifactCache.Resolved manifest,
             ArtifactCache.Resolved versionMetadata,
-            ArtifactCache.Resolved distribution,
-            Map<String, Object> versionJson) {
-            this.version = version;
-            this.side = side;
+            ArtifactCache.Resolved distribution) {
             this.gameJar = gameJar;
             this.libraries = Collections.unmodifiableList(new ArrayList<File>(libraries));
             this.manifest = manifest;
             this.versionMetadata = versionMetadata;
             this.distribution = distribution;
-            this.versionJson = versionJson;
         }
     }
 

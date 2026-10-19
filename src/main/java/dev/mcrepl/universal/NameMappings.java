@@ -519,6 +519,13 @@ final class NameMappings {
             obfuscatedHierarchy);
     }
 
+    /** True when remapping through this view cannot change any name. */
+    boolean isIdentity() {
+        return namedToObfuscatedClasses.isEmpty()
+            && namedToObfuscatedFields.isEmpty()
+            && namedToObfuscatedMethods.isEmpty();
+    }
+
     int classCount() {
         return namedToObfuscatedClasses.size();
     }

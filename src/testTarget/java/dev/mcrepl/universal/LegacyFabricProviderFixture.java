@@ -36,7 +36,7 @@ public final class LegacyFabricProviderFixture {
         }
 
         rejects(cache, target("1.7.10", "authoritative", "intermediary", "0.19.3"),
-            "mojmap", null, "no mapping graph route from mojmap", "non-Yarn namespace");
+            "mojmap", null, "use --source-namespace=yarn", "non-Yarn namespace");
         rejects(cache, target("1.7.10", "authoritative", "intermediary", "0.19.3"),
             "yarn", "1.12.2", "target reports 1.7.10", "neighboring version");
         rejects(cache, target("1.7.10", "hook-profile", "intermediary", "0.19.3"),

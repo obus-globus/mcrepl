@@ -25,7 +25,7 @@ public final class Minecraft263Fixture {
                 target.targetInfo(), "mojmap", null, cache, false, false, false);
             MappedSourceProvider.Resolution offline = MappedSourceProvider.resolve(
                 target.targetInfo(), "mojmap", null, cache, true, false, false);
-            check(online.stages.size() == 1, target.selector() + " identity stage");
+            check(online.stages.isEmpty(), target.selector() + " identity needs no submission remap");
             check(online.compileClasspath.equals(offline.compileClasspath),
                 target.selector() + " offline classpath");
             check(online.report.get("compileJar").equals(offline.report.get("compileJar")),

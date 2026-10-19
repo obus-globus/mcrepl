@@ -11,16 +11,13 @@ public final class NeoForgeProviderFixture {
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 1) throw new IllegalArgumentException("expected cache directory");
         ArtifactCache cache = new ArtifactCache(new File(arguments[0]));
-        if (NeoForgeProvider.catalogProfiles().size() != 13) {
-            throw new AssertionError("failed: exact NeoForge profile count");
+        if (NeoForgeProvider.catalogProfiles().size() != 23) {
+            throw new AssertionError("failed: NeoForge release-list profile count");
         }
         if (!"1.20.2".equals(NeoForgeProvider.catalogSummary().get("stableReleaseFrom"))) {
             throw new AssertionError("failed: dynamic NeoForge Mojmap floor");
         }
-        if (!NeoForgeProvider.requiresPinnedLoaderVersion("1.20.1")
-            || NeoForgeProvider.requiresPinnedLoaderVersion("26.1.2")) {
-            throw new AssertionError("failed: NeoForge Loader pin boundary");
-        }
+
         if (!NeoForgeProvider.matchesLoaderVersion(
                 "1.20.1", "1.20.1-47.1.106", "47.1.106")
             || NeoForgeProvider.matchesLoaderVersion(
@@ -46,7 +43,15 @@ public final class NeoForgeProviderFixture {
         rejectsDirect(cache, target("forge", "1.21.4", "authoritative", "mojmap"),
             "requires a NeoForge target", "wrong loader");
         rejects(cache, target("neoforge", "1.21.4", "authoritative", "mojmap"),
-            "yarn", null, "no mapping graph route from yarn", "wrong namespace");
+            "mcp", null, "NeoForge source namespace is not implemented: mcp", "unrouted namespace");
+        Map<String, Object> wrongLoader = target(
+            "neoforge", "1.20.1", "authoritative", "forge-official-srg:1.20.1");
+        object(wrongLoader.get("target")).put("loaderVersion", "47.1.105");
+        rejects(cache, wrongLoader, "mojmap", null, "requires Loader 1.20.1-47.1.106",
+            "historical Loader pin");
+        rejects(cache, target("neoforge", null, "unknown", "mojmap"),
+            "mojmap", "1.21.4", "--minecraft can confirm it but cannot replace it",
+            "unreported version override");
         rejects(cache, target("neoforge", "1.21.4", "hook-profile", "mojmap"),
             "mojmap", null, "authoritative target Minecraft version", "weak identity");
         rejects(cache, target("neoforge", "1.21.4", "authoritative", "forge-official-srg:1.21.4"),
@@ -87,6 +92,11 @@ public final class NeoForgeProviderFixture {
         if (!rejected) throw new AssertionError("failed: " + label);
     }
 
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> object(Object value) {
+        return (Map<String, Object>) value;
+    }
+
     private static Map<String, Object> target(
         String loader,
         String version,
@@ -98,7 +108,7 @@ public final class NeoForgeProviderFixture {
         target.put("loader", loader);
         String loaderVersion = "test";
         for (Map<String, Object> profile : NeoForgeProvider.catalogProfiles()) {
-            if (version.equals(profile.get("minecraftVersion"))) {
+            if (profile.get("minecraftVersion").equals(version)) {
                 loaderVersion = String.valueOf(profile.get("loaderVersion"));
                 break;
             }

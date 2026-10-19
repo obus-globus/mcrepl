@@ -53,17 +53,20 @@ public final class FabricProviderFixture {
             target("1.21.4", "0.17.2", "intermediary", "intermediary"),
             "yarn", null, cache, true, false, false);
         check(yarnOffline.stages.size() == 1, "1.21.4 Yarn offline stage count");
+        verifyCrossLoaderYarn(cache, "forge", "54.1.14", "official-to-forge-runtime");
+        verifyCrossLoaderYarn(cache, "neoforge", "21.4.157", "official-to-neoforge-runtime");
+        verifyLegacyTargetJarLibraries(cache);
 
         MappedSourceProvider.Resolution official = MappedSourceProvider.resolve(
             target("26.2", "0.19.3", "mojmap", "official"),
             "mojmap", null, cache, false, false, false);
-        check(official.stages.size() == 1, "26.2 identity stage count");
+        check(official.stages.isEmpty(), "26.2 identity needs no submission remap");
         check("mojmap->official(identity)".equals(
             official.report.get("mappingPipeline")), "26.2 pipeline");
         MappedSourceProvider.Resolution officialOffline = MappedSourceProvider.resolve(
             target("26.2", "0.19.3", "mojmap", "official"),
             "mojmap", null, cache, true, false, false);
-        check(officialOffline.stages.size() == 1, "26.2 offline stage count");
+        check(officialOffline.stages.isEmpty(), "26.2 offline stage count");
 
         boolean missingYarnRejected = false;
         try {
@@ -137,6 +140,73 @@ public final class FabricProviderFixture {
             mojmapRejected = expected.getMessage().contains("predates official Mojmap");
         }
         check(mojmapRejected, "pre-Mojmap Fabric namespace rejection");
+    }
+
+    /** Yarn reaches named Forge/NeoForge 1.21.4 runtimes through Intermediary and official names. */
+    @SuppressWarnings("unchecked")
+    private static void verifyCrossLoaderYarn(
+        ArtifactCache cache,
+        String loader,
+        String loaderVersion,
+        String runtimeEdge) throws Exception {
+        Map<String, Object> info = target("1.21.4", loaderVersion, "mojmap", "mojmap");
+        ((Map<String, Object>) info.get("target")).put("loader", loader);
+        MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(
+            info, "yarn", null, cache, false, false, false);
+        List<String> names = new java.util.ArrayList<String>();
+        for (MappedSourceProvider.Stage stage : online.stages) names.add(stage.name);
+        check(java.util.Arrays.asList(
+                "yarn-to-intermediary", "intermediary-to-official", "official-to-mojmap").equals(names),
+            loader + " Yarn graph stages " + names);
+        check(String.valueOf(online.report.get("mappingEdges")).contains(runtimeEdge),
+            loader + " Yarn runtime edge");
+        NameMappings.View yarnToIntermediary = online.stages.get(0).mappings.namedToObfuscated(null);
+        String intermediary = yarnToIntermediary.map("net/minecraft/util/math/MathHelper");
+        NameMappings.View intermediaryToOfficial = online.stages.get(1).mappings.namedToObfuscated(null);
+        NameMappings.View officialToMojmap = online.stages.get(2).mappings.namedToObfuscated(null);
+        check("net/minecraft/util/Mth".equals(
+                officialToMojmap.map(intermediaryToOfficial.map(intermediary))),
+            loader + " Yarn class reaches Mojmap");
+        MappedSourceProvider.Resolution offline = MappedSourceProvider.resolve(
+            info, "yarn", null, cache, true, false, false);
+        check(offline.stages.size() == 3, loader + " Yarn graph offline");
+    }
+
+    /**
+     * A live Legacy Fabric target exposes its own Intermediary game JAR; the client compile
+     * classpath must still carry the official libraries that the client JAR does not shade.
+     */
+    private static void verifyLegacyTargetJarLibraries(ArtifactCache cache) throws Exception {
+        File targetJar = LegacyFabricProvider.intermediaryBridge(
+            "1.8.9", "client", cache, false, false, false).intermediaryJar();
+        Map<String, Object> artifact = new LinkedHashMap<String, Object>();
+        artifact.put("kind", "file");
+        artifact.put("path", targetJar.getPath());
+        artifact.put("materialized", Boolean.TRUE);
+        Map<String, Object> info = target("1.8.9", "0.19.3", "intermediary", "intermediary");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> identity = (Map<String, Object>) info.get("target");
+        identity.put("loader", "legacy-fabric");
+        identity.put("distributionSide", "client");
+        identity.put("gameArtifacts", java.util.Collections.singletonList(artifact));
+        MappedSourceProvider.Resolution resolved = MappedSourceProvider.resolve(
+            info, "yarn", null, cache, false, false, false);
+        check("authenticated-target-intermediary".equals(resolved.report.get("yarnCompileInput")),
+            "Legacy Fabric target JAR compile input");
+        boolean lwjgl = false;
+        for (File entry : resolved.compileClasspath) {
+            lwjgl |= containsEntry(entry, "org/lwjgl/opengl/GL11.class");
+        }
+        check(lwjgl, "Legacy Fabric client libraries with a target JAR: " + resolved.compileClasspath);
+    }
+
+    private static boolean containsEntry(File jar, String entry) throws Exception {
+        ZipFile zip = new ZipFile(jar);
+        try {
+            return zip.getEntry(entry) != null;
+        } finally {
+            zip.close();
+        }
     }
 
     private static Map<String, Object> target(
