@@ -1,3 +1,4 @@
+import dev.mcrepl.api.ReplMode;
 import dev.mcrepl.api.ReplTarget;
 import dev.mcrepl.api.SourceMapping;
 import dev.mcrepl.api.Ver;
@@ -14,6 +15,7 @@ import net.minecraft.client.Minecraft;
     defaultMapping = "feather")
 // Official names exist for every catalogued loader target from 1.14.4 onward.
 @SourceMapping(value = "mojmap", versions = "[1.14.4,26.3]")
+@ReplMode("client-main")
 public final class EnableFlight {
     private EnableFlight() {}
 

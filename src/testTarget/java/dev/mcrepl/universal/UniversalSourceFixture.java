@@ -72,6 +72,8 @@ public final class UniversalSourceFixture {
         check(!legacy.source.contains("@ReplTarget"), "@ReplTarget annotation removed");
         check(!legacy.source.contains("import "), "all explicit imports removed");
         check(legacy.source.contains("List();"), "method invocation matching imported type was not qualified");
+        check(legacy.source.contains("@dev.mcrepl.api.ReplMode(\"client-main\")"),
+            "@ReplMode is kept and qualified for the compiled entry class");
         compile(legacy.source);
 
         UniversalSource.Specialized modern = parsed.specialize(
@@ -192,8 +194,10 @@ public final class UniversalSourceFixture {
             + "import java.util.Comparator;\n"
             + "import java.io.File;\n"
             + "import java.time.Instant;\n"
+            + "import dev.mcrepl.api.ReplMode;\n"
             + "@ReplTarget(versions=\"[1.7.10,26.2]\", defaultMapping=\"mojmap\")\n"
             + "@SourceMapping(value=\"mcp\", versions=\"[,1.12.2]\")\n"
+            + "@ReplMode(\"client-main\")\n"
             + "public class UniversalFixtureRepl {\n"
             + "  public UniversalFixtureRepl() {}\n"
             + "  public static Object run(Object context) {\n"

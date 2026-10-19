@@ -74,6 +74,7 @@ public final class SourcePreparationFixture {
         Files.createDirectories(resource.getParent());
         Files.write(entry, (
             "package fixture;\n"
+                + "@dev.mcrepl.api.ReplMode(\"client-main\")\n"
                 + "public final class GraphRepl {\n"
                 + "  static Class<?>[] mixinApi() { return new Class<?>[] {\n"
                 + "    dev.mcrepl.api.mixin.Replace.class,\n"
@@ -102,6 +103,9 @@ public final class SourcePreparationFixture {
         SubmissionCompiler.Result prepared = SubmissionCompiler.compile(
             entry.toFile(), null, Collections.<File>emptyList(),
             temporary.resolve("graph-classes").toFile(), 8, Integer.valueOf(8), null, null);
+        if (!"client-main".equals(ExecutionModes.declared(prepared.classes.get(prepared.entryClass)))) {
+            throw new AssertionError("compiled @ReplMode lane was not read from the entry class");
+        }
         byte[] archive = SubmissionArchive.pack(prepared.classes, prepared.resources);
         SubmissionArchive.Decoded decoded = SubmissionArchive.decode(archive, 8);
         if (!Arrays.equals(new byte[] {'R'}, decoded.resources.get("demo/value.txt"))) {

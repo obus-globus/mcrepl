@@ -207,7 +207,9 @@ final class UniversalBundle {
         }
         return new Selected(
             SubmissionArchive.pack(selected.classes, selected.resources),
-            selected.entryClass, selected.selectorKey(),
+            selected.entryClass,
+            ExecutionModes.declared(selected.classes.get(selected.entryClass)),
+            selected.selectorKey(),
             string(manifest.get("sourceSha256"), "source SHA-256"), selected.requirements);
     }
 
@@ -735,6 +737,8 @@ final class UniversalBundle {
     static final class Selected {
         final byte[] submissionArchive;
         final String entryClass;
+        /** The selected entry class's {@code @ReplMode} lane, or null. */
+        final String declaredMode;
         final String selector;
         final String sourceSha256;
         final ExecutionRequirements requirements;
@@ -742,11 +746,13 @@ final class UniversalBundle {
         Selected(
             byte[] submissionArchive,
             String entryClass,
+            String declaredMode,
             String selector,
             String sourceSha256,
             ExecutionRequirements requirements) {
             this.submissionArchive = submissionArchive.clone();
             this.entryClass = entryClass;
+            this.declaredMode = declaredMode;
             this.selector = selector;
             this.sourceSha256 = sourceSha256;
             this.requirements = requirements;

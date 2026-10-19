@@ -46,9 +46,12 @@ final class SourceCommand {
         System.out.println();
         System.out.println("Options:");
         if (execute) {
-            System.out.println("  --mode=async|client-main|server-main  Execution lane; default: async.");
+            System.out.println("  --mode=async|client-main|server-main  Execution lane; default: the entry class's");
+            System.out.println("                                         @ReplMode, else async.");
             if ("run".equals(command)) {
-                System.out.println("  --replace                             Atomically replace the same entry class.");
+                System.out.println("  --replace                             Atomically replace the same entry class;");
+                System.out.println("                                         without --mode or @ReplMode it keeps the");
+                System.out.println("                                         installed generation's lane.");
             }
             System.out.println();
             System.out.println("Java source options (not accepted with a .mcrepl bundle):");
@@ -69,6 +72,8 @@ final class SourceCommand {
         if (execute) {
             System.out.println();
             System.out.println("The entry class must declare run() or run(java.util.Map<String, Object> context).");
+            System.out.println("Annotate it with @dev.mcrepl.api.ReplMode(\"client-main\") (or another lane) to");
+            System.out.println("declare the lane it needs; bundles and dropped files honor it too.");
         }
         System.out.println();
         System.out.println("Mapped source data is downloaded on demand and cached; it is not embedded in mcrepl.jar.");
@@ -178,6 +183,7 @@ final class SourceCommand {
                 targetJava,
                 compiled,
                 entryClass,
+                ExecutionModes.declared(prepared.classes.get(entryClass)),
                 archive,
                 hash,
                 prepared.resources.size(),
@@ -191,13 +197,21 @@ final class SourceCommand {
     }
 
     static String execute(Prepared prepared, boolean replace) throws Exception {
+        return execute(prepared, replace, null);
+    }
+
+    /** {@code installedMode} is the lane of an already-inspected installed generation, if known. */
+    static String execute(Prepared prepared, boolean replace, String installedMode) throws Exception {
         Map<String, Object> target = Json.decodeObject(
             Main.request(prepared.options.pid, "GET", "/target", null));
         CapabilityNegotiation.ensure(
             prepared.options.pid, prepared.requirements, target);
+        String mode = ExecutionModes.select(
+            prepared.options.pid, prepared.entryClass, prepared.options.mode,
+            prepared.declaredMode, replace, installedMode);
         String path = "/exec?class=" + Main.encode(prepared.entryClass)
             + "&method=run"
-            + "&mode=" + Main.encode(prepared.options.mode)
+            + "&mode=" + Main.encode(mode)
             + (replace ? "&replace=true" : "");
         return Main.submitArchive(prepared.options.pid, path, prepared.archive);
     }
@@ -319,7 +333,8 @@ final class SourceCommand {
     static final class Options {
         String pid;
         File source;
-        String mode = "async";
+        /** Explicit --mode, or null to use @ReplMode / the installed lane / async. */
+        String mode;
         String className;
         String sourceNamespace = "runtime";
         boolean sourceNamespaceExplicit;
@@ -388,10 +403,7 @@ final class SourceCommand {
                 else throw new IllegalArgumentException("unknown source option: " + argument);
             }
             if (!result.source.isFile()) throw new IllegalArgumentException("source not found: " + result.source);
-            if (!"async".equals(result.mode) && !"client-main".equals(result.mode)
-                && !"server-main".equals(result.mode)) {
-                throw new IllegalArgumentException("unsupported execution mode: " + result.mode);
-            }
+            if (result.mode != null) ExecutionModes.require(result.mode);
             if (!execute && result.output == null) {
                 throw new IllegalArgumentException("prepare requires --out=<submission.zip>");
             }
@@ -410,6 +422,7 @@ final class SourceCommand {
         final int targetJava;
         final SourceCompiler.Result compiled;
         final String entryClass;
+        final String declaredMode;
         final byte[] archive;
         final String archiveSha256;
         final int resourceCount;
@@ -423,6 +436,7 @@ final class SourceCommand {
             int targetJava,
             SourceCompiler.Result compiled,
             String entryClass,
+            String declaredMode,
             byte[] archive,
             String archiveSha256,
             int resourceCount,
@@ -434,6 +448,7 @@ final class SourceCommand {
             this.targetJava = targetJava;
             this.compiled = compiled;
             this.entryClass = entryClass;
+            this.declaredMode = declaredMode;
             this.archive = archive;
             this.archiveSha256 = archiveSha256;
             this.resourceCount = resourceCount;

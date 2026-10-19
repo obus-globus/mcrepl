@@ -20,7 +20,10 @@ final class ReplArtifactAction {
                 pid, "/uninstall?class=" + Main.encode(prepared.identity));
             return new Result(Action.UNINSTALLED, prepared.identity, response);
         }
-        String response = prepared.execute(decision == Decision.REPLACE);
+        // A drop has no --mode: @ReplMode decides, else a replacement keeps the installed lane.
+        Installed current = snapshot.find(prepared.identity);
+        String response = prepared.execute(
+            decision == Decision.REPLACE, current == null ? null : current.executionMode);
         Map<String, Object> decoded = Json.decodeObject(response);
         if (!Boolean.TRUE.equals(decoded.get("installed"))) {
             return new Result(Action.EXECUTED, prepared.identity, response);
@@ -41,8 +44,8 @@ final class ReplArtifactAction {
                 bundle.selected.entryClass,
                 SourceCommand.sha256(bundle.selected.submissionArchive)) {
                 @Override
-                String execute(boolean replace) throws Exception {
-                    return BundleCommand.execute(bundle, replace);
+                String execute(boolean replace, String installedMode) throws Exception {
+                    return BundleCommand.execute(bundle, replace, installedMode);
                 }
             };
         }
@@ -52,8 +55,8 @@ final class ReplArtifactAction {
             final SourceCommand.Prepared source = SourceCommand.prepare(options);
             return new Prepared(source.entryClass, source.archiveSha256) {
                 @Override
-                String execute(boolean replace) throws Exception {
-                    return SourceCommand.execute(source, replace);
+                String execute(boolean replace, String installedMode) throws Exception {
+                    return SourceCommand.execute(source, replace, installedMode);
                 }
             };
         }
@@ -143,7 +146,7 @@ final class ReplArtifactAction {
             this.payloadSha256 = payloadSha256;
         }
 
-        abstract String execute(boolean replace) throws Exception;
+        abstract String execute(boolean replace, String installedMode) throws Exception;
     }
 
     static final class Snapshot {

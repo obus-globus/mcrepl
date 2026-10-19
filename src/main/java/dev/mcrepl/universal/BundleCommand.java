@@ -31,10 +31,11 @@ final class BundleCommand {
     }
 
     static void execute(Prepared prepared) throws Exception {
-        System.out.println(execute(prepared, prepared.options.replace));
+        System.out.println(execute(prepared, prepared.options.replace, null));
     }
 
-    static String execute(Prepared prepared, boolean replace) throws Exception {
+    /** {@code installedMode} is the lane of an already-inspected installed generation, if known. */
+    static String execute(Prepared prepared, boolean replace, String installedMode) throws Exception {
         UniversalBundle.Selected selected = prepared.selected;
         Map<String, Object> capable = CapabilityNegotiation.ensure(
             prepared.pid, selected.requirements, prepared.info);
@@ -43,9 +44,12 @@ final class BundleCommand {
         }
         System.err.println("[mcrepl] selected universal target=" + selected.selector
             + " sourceSha256=" + selected.sourceSha256);
+        String mode = ExecutionModes.select(
+            prepared.pid, selected.entryClass, prepared.options.mode,
+            selected.declaredMode, replace, installedMode);
         String path = "/exec?class=" + Main.encode(selected.entryClass)
             + "&method=run"
-            + "&mode=" + Main.encode(prepared.options.mode)
+            + "&mode=" + Main.encode(mode)
             + (replace ? "&replace=true" : "");
         return Main.submitArchive(prepared.pid, path, selected.submissionArchive);
     }
@@ -66,6 +70,7 @@ final class BundleCommand {
     static final class Options {
         final String pid;
         final File bundleFile;
+        /** Explicit --mode, or null to use @ReplMode / the installed lane / async. */
         final String mode;
         final boolean replace;
 
@@ -86,7 +91,7 @@ final class BundleCommand {
                 || !bundleFile.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".mcrepl")) {
                 throw new IllegalArgumentException("universal bundle not found: " + bundleFile);
             }
-            String mode = "async";
+            String mode = null;
             boolean replace = false;
             for (int index = 2; index < arguments.length; index++) {
                 String argument = arguments[index];
@@ -103,11 +108,7 @@ final class BundleCommand {
                         "unknown bundle execution option: " + argument);
                 }
             }
-            if (!"async".equals(mode)
-                && !"client-main".equals(mode)
-                && !"server-main".equals(mode)) {
-                throw new IllegalArgumentException("unsupported execution mode: " + mode);
-            }
+            if (mode != null) ExecutionModes.require(mode);
             if (bundleFile.length() <= 0L
                 || bundleFile.length() > UniversalBundle.MAX_BUNDLE_BYTES) {
                 throw new IllegalArgumentException(

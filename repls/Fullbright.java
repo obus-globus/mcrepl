@@ -1,3 +1,4 @@
+import dev.mcrepl.api.ReplMode;
 import dev.mcrepl.api.ReplTarget;
 import dev.mcrepl.api.SourceMapping;
 import dev.mcrepl.api.Ver;
@@ -22,6 +23,7 @@ import java.util.Map;
     sides = "client",
     defaultMapping = "feather")
 @SourceMapping(value = "mojmap", versions = "[1.14.4,26.3]")
+@ReplMode("client-main")
 public final class Fullbright {
     private Fullbright() {}
 

@@ -11,6 +11,7 @@ import java.util.jar.JarOutputStream;
 /** Adds the mcREPL-owned annotation/runtime API to user compilation without copying it into submissions. */
 final class MixinFrontend {
     private static final String[] API_CLASSES = {
+        "dev/mcrepl/api/ReplMode.class",
         "dev/mcrepl/api/mixin/At.class",
         "dev/mcrepl/api/mixin/Inject.class",
         "dev/mcrepl/api/mixin/Mixin.class",
@@ -47,7 +48,7 @@ final class MixinFrontend {
                 byte[] buffer = new byte[4096];
                 for (String className : API_CLASSES) {
                     InputStream raw = MixinFrontend.class.getResourceAsStream('/' + className);
-                    if (raw == null) throw new IllegalStateException("missing Mixin API class " + className);
+                    if (raw == null) throw new IllegalStateException("missing mcREPL API class " + className);
                     BufferedInputStream input = new BufferedInputStream(raw);
                     try {
                         JarEntry entry = new JarEntry(className);

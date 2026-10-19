@@ -248,8 +248,7 @@ final class HttpExecutionService {
                     send(exchange, 400, map("ok", Boolean.FALSE, "error", "missing class query parameter"));
                     return;
                 }
-                if (!"async".equals(executionMode) && !"server-main".equals(executionMode)
-                    && !"client-main".equals(executionMode)) {
+                if (!ExecutionModes.supported(executionMode)) {
                     send(exchange, 400, map("ok", Boolean.FALSE, "error", "unsupported execution mode: " + executionMode));
                     return;
                 }

@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -23,7 +24,7 @@ public final class UniversalBundleFixture {
             "fixture.Legacy", "legacy", false);
         UniversalBundle.Variant modern = variant(
             "1.21.4", "fabric", "server", "intermediary", 21,
-            "fixture.Modern", "modern", true);
+            "fixture.Modern", "modern", true, "server-main");
         byte[] first = UniversalBundle.pack(SOURCE_HASH, "fixture-catalog", Arrays.asList(modern, old));
         byte[] second = UniversalBundle.pack(SOURCE_HASH, "fixture-catalog", Arrays.asList(old, modern));
         check(Arrays.equals(first, second), "bundle bytes are deterministic regardless of input order");
@@ -76,6 +77,20 @@ public final class UniversalBundleFixture {
             decodedModern.resources.get("fixture/shared.txt")), "modern resource selected");
         check(selectedModern.requirements.instrumentation && selectedModern.requirements.mixinApi == 1,
             "Mixin variant preserves exact execution requirements");
+        check(selectedOld.declaredMode == null, "undeclared entry lane");
+        check("server-main".equals(selectedModern.declaredMode), "@ReplMode lane read from entry class");
+        check("client-main".equals(ExecutionModes.select(
+                "0", "fixture.Modern", "client-main", "server-main", true, "async")),
+            "explicit --mode wins");
+        check("server-main".equals(ExecutionModes.select(
+                "0", "fixture.Modern", null, "server-main", true, "client-main")),
+            "@ReplMode beats the installed lane");
+        check("client-main".equals(ExecutionModes.select(
+                "0", "fixture.Modern", null, null, true, "client-main")),
+            "replacement keeps the installed lane");
+        check("async".equals(ExecutionModes.select(
+                "0", "fixture.Modern", null, null, false, "client-main")),
+            "fresh install defaults to async");
 
         expectFailure(new CheckedRunnable() {
             @Override
@@ -178,8 +193,21 @@ public final class UniversalBundleFixture {
         String className,
         String result,
         boolean mixin) {
+        return variant(version, loader, side, namespace, javaFeature, className, result, mixin, null);
+    }
+
+    private static UniversalBundle.Variant variant(
+        String version,
+        String loader,
+        String side,
+        String namespace,
+        int javaFeature,
+        String className,
+        String result,
+        boolean mixin,
+        String mode) {
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
-        classes.put(className, makeClass(className, javaFeature, result));
+        classes.put(className, makeClass(className, javaFeature, result, mode));
         Map<String, byte[]> resources = new LinkedHashMap<String, byte[]>();
         resources.put("fixture/shared.txt", "shared-resource".getBytes(StandardCharsets.UTF_8));
         Map<String, Object> provenance = new LinkedHashMap<String, Object>();
@@ -189,11 +217,16 @@ public final class UniversalBundleFixture {
             mixin ? new ExecutionRequirements(true, 1) : ExecutionRequirements.NONE, provenance);
     }
 
-    private static byte[] makeClass(String binaryName, int javaFeature, String result) {
+    private static byte[] makeClass(String binaryName, int javaFeature, String result, String mode) {
         int major = javaFeature + 44;
         ClassWriter writer = new ClassWriter(0);
         writer.visit(major, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
             binaryName.replace('.', '/'), null, "java/lang/Object", null);
+        if (mode != null) {
+            AnnotationVisitor declared = writer.visitAnnotation("Ldev/mcrepl/api/ReplMode;", false);
+            declared.visit("value", mode);
+            declared.visitEnd();
+        }
         MethodVisitor constructor = writer.visitMethod(
             Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
         constructor.visitCode();

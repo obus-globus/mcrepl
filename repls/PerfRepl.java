@@ -1,4 +1,5 @@
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.mcrepl.api.ReplMode;
 import dev.mcrepl.api.ReplTarget;
 import dev.mcrepl.api.mixin.At;
 import dev.mcrepl.api.mixin.Mixin;
@@ -31,6 +32,7 @@ import perfrepl.ReusingPoseStack;
     loaders = "*",
     sides = "client",
     defaultMapping = "mojmap")
+@ReplMode("client-main")
 public final class PerfRepl {
     private PerfRepl() {}
 
