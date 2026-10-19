@@ -21,6 +21,11 @@ public final class RuntimeDetectorFixture {
         check("neoforge".equals(loader), "Forge compatibility class cannot override NeoForge");
         loader = RuntimeDetector.observeLoaderClass(loader, "net.fabricmc.loader.api.FabricLoader");
         check("fabric".equals(loader), "Fabric precedence");
+        check(RuntimeDetector.isFabricOnFmlBridgeClass("org.sinytra.connector.locator.ConnectorLocator"),
+            "Connector bridge class");
+        check(!RuntimeDetector.isFabricOnFmlBridgeClass("net.fabricmc.loader.api.FabricLoader"),
+            "plain Fabric class is not a bridge");
+        verifyConnectorKeepsForgeLoader();
         loader = RuntimeDetector.observeLoaderResource("forge", "neoforged_logo.png");
         check("neoforge".equals(loader), "historical NeoForge compatibility resource");
         verifyClientMainLoaderWinsOverAnalysisCopy();
@@ -46,6 +51,29 @@ public final class RuntimeDetectorFixture {
             });
         check(RuntimeDetector.gameLoader(instrumentation) == game,
             "client launch loader outranks analysis copy");
+    }
+
+    private static void verifyConnectorKeepsForgeLoader() {
+        FixtureLoader game = new FixtureLoader();
+        final Class<?>[] loaded = {
+            game.define("net.minecraft.client.Minecraft"),
+            game.define("net.minecraftforge.fml.loading.FMLLoader"),
+            game.define("net.fabricmc.loader.api.FabricLoader"),
+            game.define("org.sinytra.connector.ConnectorUtil")
+        };
+        Instrumentation instrumentation = (Instrumentation) Proxy.newProxyInstance(
+            RuntimeDetectorFixture.class.getClassLoader(),
+            new Class<?>[] {Instrumentation.class},
+            new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] arguments) {
+                    if ("getAllLoadedClasses".equals(method.getName())) return loaded.clone();
+                    if (method.getReturnType() == boolean.class) return Boolean.FALSE;
+                    return null;
+                }
+            });
+        Object loader = RuntimeDetector.detectCompact(instrumentation, null).get("loader");
+        check("forge".equals(loader), "Connector keeps Forge as the owning loader, got " + loader);
     }
 
     private static final class FixtureLoader extends ClassLoader {

@@ -100,6 +100,8 @@ final class RuntimeDetector {
             }
         }
         result.loadedClassCount = classes.length;
+        String fmlLoader = "none";
+        boolean fabricOnFmlBridge = false;
         for (Class<?> loaded : classes) {
             String name = loaded.getName();
             if ("net.minecraft.client.Minecraft".equals(name)
@@ -121,7 +123,10 @@ final class RuntimeDetector {
             }
 
             result.loader = observeLoaderClass(result.loader, name);
+            fmlLoader = observeFmlLoaderClass(fmlLoader, name);
+            if (isFabricOnFmlBridgeClass(name)) fabricOnFmlBridge = true;
         }
+        if (fabricOnFmlBridge && !"none".equals(fmlLoader)) result.loader = fmlLoader;
         for (ClassLoader candidate : obfuscatedClientClasses.keySet()) {
             if (!clientMainClasses.containsKey(candidate)) continue;
             result.minecraft = true;
@@ -163,8 +168,10 @@ final class RuntimeDetector {
             result.minecraft = true;
             result.side = "server";
         }
-        if (has(context, "net/fabricmc/loader/api/FabricLoader.class")
-            || classExists(context, "net.fabricmc.loader.api.FabricLoader")) {
+        boolean fabricOnFmlBridge = classExists(context, "org.sinytra.connector.ConnectorUtil")
+            || classExists(context, "dev.su5ed.sinytra.connector.ConnectorUtil");
+        if (!fabricOnFmlBridge && (has(context, "net/fabricmc/loader/api/FabricLoader.class")
+            || classExists(context, "net.fabricmc.loader.api.FabricLoader"))) {
             result.loader = "fabric";
         } else if (has(context, "neoforged_logo.png")
             || has(context, "net/neoforged/fml/loading/FMLLoader.class")
@@ -227,11 +234,24 @@ final class RuntimeDetector {
     static String observeLoaderClass(String current, String className) {
         if ("fabric".equals(current)) return current;
         if (className.startsWith("net.fabricmc.loader.")) return "fabric";
+        return observeFmlLoaderClass(current, className);
+    }
+
+    static String observeFmlLoaderClass(String current, String className) {
         if (className.startsWith("net.neoforged.fml.")) return "neoforge";
         if ((className.startsWith("cpw.mods.fml.")
             || className.startsWith("net.minecraftforge.fml."))
             && !"neoforge".equals(current)) return "forge";
         return current;
+    }
+
+    /**
+     * Sinytra Connector runs Fabric mods on (Neo)Forge with a bundled Fabric Loader, so
+     * FabricLoader classes are present while FML still owns the game and its runtime names.
+     */
+    static boolean isFabricOnFmlBridgeClass(String className) {
+        return className.startsWith("org.sinytra.connector.")
+            || className.startsWith("dev.su5ed.sinytra.connector.");
     }
 
     static String observeLoaderResource(String current, String resourceName) {
