@@ -63,10 +63,6 @@ final class LateMixinManager {
         }
         Parsed parsed = parse(definitions, true);
         String transactionKey = transactionKey(ownerId, parsed.logicalKey);
-        if (transactions.containsKey(transactionKey)) {
-            throw new IllegalStateException("Mixin definitions are already installed by "
-                + ownerId + ": " + parsed.logicalKey);
-        }
         validateConflicts(parsed.hooks);
         Transaction installed = install(ownerId, transactionKey, parsed);
         transactions.put(transactionKey, installed);
@@ -131,21 +127,14 @@ final class LateMixinManager {
         }
     }
 
+    /**
+     * Closes the dispatcher once stop has uninstalled every REPL. Each transaction is owned by an
+     * installed REPL record that a failed removal retains, so none can outlive its record here.
+     */
     synchronized boolean stopAll() {
-        List<Transaction> installed = new ArrayList<Transaction>(transactions.values());
-        Collections.reverse(installed);
-        boolean restored = true;
-        for (Transaction transaction : installed) {
-            try {
-                removeTransaction(transaction);
-            } catch (Throwable failure) {
-                restored = false;
-                System.err.println("[mcrepl] failed to restore Mixin-style transaction "
-                    + transaction.logicalKey + ": " + failure);
-            }
-        }
-        if (restored) dispatcher.close();
-        return restored;
+        if (!transactions.isEmpty()) return false;
+        dispatcher.close();
+        return true;
     }
 
     synchronized Map<String, Object> snapshot() {
@@ -568,12 +557,13 @@ final class LateMixinManager {
             StructuralVerifier.verifyMethodBodyOnly(baselines.get(target), output, Opcodes.V1_7);
         }
 
-        TransactionTransformer transformer = new TransactionTransformer(byTarget);
+        TransactionTransformer transformer = new TransactionTransformer(parsed.logicalKey, byTarget);
         List<Hook> registered = new ArrayList<Hook>();
         boolean transformerAdded = false;
         try {
             for (Hook hook : parsed.hooks) {
-                dispatcher.register(hook.id, hook.handler, hook.failureMode());
+                dispatcher.register(
+                    hook.id, ownerId + ": " + hook.signature(), hook.handler, hook.failureMode());
                 registered.add(hook);
             }
             instrumentation.addTransformer(transformer, true);
@@ -1681,11 +1671,13 @@ final class LateMixinManager {
     }
 
     private static final class TransactionTransformer implements ClassFileTransformer {
+        private final String logicalKey;
         private final IdentityHashMap<Class<?>, List<Hook>> hooks;
         private final IdentityHashMap<Class<?>, byte[]> outputs = new IdentityHashMap<Class<?>, byte[]>();
         private volatile Throwable failure;
 
-        TransactionTransformer(IdentityHashMap<Class<?>, List<Hook>> hooks) {
+        TransactionTransformer(String logicalKey, IdentityHashMap<Class<?>, List<Hook>> hooks) {
+            this.logicalKey = logicalKey;
             this.hooks = hooks;
         }
 
@@ -1709,7 +1701,13 @@ final class LateMixinManager {
                 outputs.put(classBeingRedefined, output);
                 return output;
             } catch (Throwable transformFailure) {
+                // Install and rollback passes rethrow this through requireSuccess, but passes started
+                // by another transaction, a lifecycle hook, or another agent would otherwise drop
+                // this transaction's hooks from the class silently.
                 failure = transformFailure;
+                System.err.println("[mcrepl] Mixin-style transaction " + logicalKey
+                    + " failed to apply to " + className + "; its hooks are absent from that class: "
+                    + transformFailure);
                 return null;
             }
         }

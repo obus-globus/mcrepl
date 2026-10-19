@@ -163,7 +163,8 @@ public final class LateMixinFrameFixture {
         Method handler = LateMixinFrameFixture.class.getDeclaredMethod(
             "record", Object.class, Object.class, Double.TYPE);
         handler.setAccessible(true);
-        dispatcher.register(4321, handler);
+        dispatcher.register(
+            4321, "fixture", handler, LateMixinDispatcher.FailureMode.SWALLOW);
         MethodType type = MethodType.methodType(
             Void.TYPE, Object.class, Object.class, Double.TYPE);
         CallSite site = dispatcher.link(4321, type);

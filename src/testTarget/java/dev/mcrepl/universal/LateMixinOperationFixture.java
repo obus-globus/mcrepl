@@ -81,23 +81,23 @@ public final class LateMixinOperationFixture {
         LateMixinDispatcher dispatcher = new LateMixinDispatcher();
         dispatcher.installRendezvous();
         dispatcher.register(
-            9201,
+            9201, "fixture",
             target.getDeclaredMethod("replace", target, Integer.TYPE),
             LateMixinDispatcher.FailureMode.PROPAGATE);
         dispatcher.register(
-            9202,
+            9202, "fixture",
             target.getDeclaredMethod("modify", Integer.TYPE, target, Integer.TYPE),
             LateMixinDispatcher.FailureMode.IDENTITY);
         dispatcher.register(
-            9203,
+            9203, "fixture",
             target.getDeclaredMethod("modifyStatic", Long.TYPE, Long.TYPE),
             LateMixinDispatcher.FailureMode.IDENTITY);
         dispatcher.register(
-            9204,
+            9204, "fixture",
             target.getDeclaredMethod("beforeTouch", Integer.TYPE),
             LateMixinDispatcher.FailureMode.SWALLOW);
         dispatcher.register(
-            9205,
+            9205, "fixture",
             target.getDeclaredMethod("afterTouch", Integer.TYPE),
             LateMixinDispatcher.FailureMode.SWALLOW);
 

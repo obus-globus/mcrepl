@@ -61,7 +61,7 @@ public final class LateMixinCallSiteFixture {
             "increment", Integer.TYPE, String.class);
         increment.setAccessible(true);
         dispatcher.register(
-            8181, increment, LateMixinDispatcher.FailureMode.IDENTITY);
+            8181, "fixture", increment, LateMixinDispatcher.FailureMode.IDENTITY);
         MethodHandle value = dispatcher.link(
             8181, MethodType.methodType(Integer.TYPE, Integer.TYPE, String.class))
             .dynamicInvoker();
@@ -75,7 +75,7 @@ public final class LateMixinCallSiteFixture {
             "failInt", Integer.TYPE, String.class);
         failing.setAccessible(true);
         dispatcher.register(
-            8182, failing, LateMixinDispatcher.FailureMode.IDENTITY);
+            8182, "fixture", failing, LateMixinDispatcher.FailureMode.IDENTITY);
         MethodHandle guarded = dispatcher.link(
             8182, MethodType.methodType(Integer.TYPE, Integer.TYPE, String.class))
             .dynamicInvoker();
@@ -86,7 +86,7 @@ public final class LateMixinCallSiteFixture {
             "failReference", Object.class, String.class);
         failingReference.setAccessible(true);
         dispatcher.register(
-            8184, failingReference, LateMixinDispatcher.FailureMode.IDENTITY);
+            8184, "fixture", failingReference, LateMixinDispatcher.FailureMode.IDENTITY);
         MethodHandle guardedReference = dispatcher.link(
             8184, MethodType.methodType(Object.class, Object.class, String.class))
             .dynamicInvoker();
@@ -97,7 +97,7 @@ public final class LateMixinCallSiteFixture {
             "failed identity hook retains original reference");
 
         dispatcher.register(
-            8183, failing, LateMixinDispatcher.FailureMode.PROPAGATE);
+            8183, "fixture", failing, LateMixinDispatcher.FailureMode.PROPAGATE);
         MethodHandle propagating = dispatcher.link(
             8183, MethodType.methodType(Integer.TYPE, Integer.TYPE, String.class))
             .dynamicInvoker();
@@ -132,7 +132,7 @@ public final class LateMixinCallSiteFixture {
         LateMixinDispatcher dispatcher = new LateMixinDispatcher();
         int hookId = 7171;
         dispatcher.register(
-            hookId, handler, LateMixinDispatcher.FailureMode.SWALLOW);
+            hookId, "fixture", handler, LateMixinDispatcher.FailureMode.SWALLOW);
         CallSite site = dispatcher.link(
             hookId, MethodType.methodType(Void.TYPE, String.class));
         MethodHandle invoker = site.dynamicInvoker();

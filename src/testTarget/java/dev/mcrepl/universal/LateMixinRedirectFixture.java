@@ -112,7 +112,7 @@ public final class LateMixinRedirectFixture {
             Method handler = target.getDeclaredMethod(
                 plan.handler.getName(), parameters);
             dispatcher.register(
-                plan.id, handler, LateMixinDispatcher.FailureMode.PROPAGATE);
+                plan.id, "fixture", handler, LateMixinDispatcher.FailureMode.PROPAGATE);
         }
 
         Object instance = target.getDeclaredConstructor().newInstance();

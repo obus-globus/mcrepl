@@ -36,6 +36,8 @@ public final class LateMixinDispatcher {
     }
 
     private final ConcurrentMap<Integer, Handler> handlers = new ConcurrentHashMap<Integer, Handler>();
+    // Never pruned on unregister: a call site in a still-running old method version may link after
+    // removal and must still receive its operation's typed fallback rather than a throwing one.
     private final ConcurrentMap<Integer, FailureMode> modes =
         new ConcurrentHashMap<Integer, FailureMode>();
     private final Set<Integer> reportedFailures = ConcurrentHashMap.newKeySet();
@@ -44,24 +46,18 @@ public final class LateMixinDispatcher {
         System.getProperties().put(PROPERTY_KEY, this);
     }
 
-    void register(int id, Method method) {
-        register(id, method, FailureMode.SWALLOW);
-    }
-
-    void register(int id, Method method, FailureMode mode) {
+    /** Registers a handler; {@code description} names its installation in failure reports. */
+    void register(int id, String description, Method method, FailureMode mode) {
         final MethodHandle target;
         try {
             target = MethodHandles.lookup().unreflect(method);
         } catch (IllegalAccessException inaccessible) {
             throw new IllegalArgumentException("cannot link Mixin handler " + method, inaccessible);
         }
-        if (mode == null) throw new IllegalArgumentException("hook failure mode is absent");
-        FailureMode previousMode = modes.putIfAbsent(Integer.valueOf(id), mode);
-        if (previousMode != null) throw new IllegalStateException("duplicate hook id " + id);
-        Handler previous = handlers.putIfAbsent(
-            Integer.valueOf(id), new Handler(id, target, mode));
-        if (previous != null) modes.remove(Integer.valueOf(id), mode);
-        if (previous != null) throw new IllegalStateException("duplicate hook id " + id);
+        if (modes.putIfAbsent(Integer.valueOf(id), mode) != null) {
+            throw new IllegalStateException("duplicate hook id " + id);
+        }
+        handlers.put(Integer.valueOf(id), new Handler(id, description, target, mode));
     }
 
     void unregister(int id) {
@@ -258,19 +254,24 @@ public final class LateMixinDispatcher {
 
     private void reportOnce(int id, Throwable failure) {
         if (!reportedFailures.add(Integer.valueOf(id))) return;
-        System.err.println("[mcrepl] Mixin-style hook " + id + " handler failed: " + failure);
+        Handler handler = handlers.get(Integer.valueOf(id));
+        System.err.println("[mcrepl] Mixin-style hook " + id
+            + (handler == null ? "" : " (" + handler.description + ")")
+            + " handler failed: " + failure);
         failure.printStackTrace(System.err);
     }
 
     private static final class Handler {
         final int id;
+        final String description;
         MethodHandle target;
         final FailureMode mode;
         private final List<MutableCallSite> sites = new ArrayList<MutableCallSite>();
         private boolean active = true;
 
-        Handler(int id, MethodHandle target, FailureMode mode) {
+        Handler(int id, String description, MethodHandle target, FailureMode mode) {
             this.id = id;
+            this.description = description;
             this.target = target;
             this.mode = mode;
         }
