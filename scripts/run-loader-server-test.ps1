@@ -80,7 +80,8 @@ function Invoke-Cli([string[]] $Arguments) {
 }
 
 function Wait-ForActivation([System.Diagnostics.Process] $Process) {
-    $discovery = Join-Path (Join-Path ([IO.Path]::GetTempPath()) 'mcrepl') "$($Process.Id).properties"
+    $discoveryDirectory = 'mcrepl-' + ([Environment]::UserName -replace '[^A-Za-z0-9._-]', '_')
+    $discovery = Join-Path (Join-Path ([IO.Path]::GetTempPath()) $discoveryDirectory) "$($Process.Id).properties"
     $deadline = [DateTime]::UtcNow.AddMinutes(2)
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($Process.HasExited) { throw "Server exited $($Process.ExitCode) before mcREPL activation." }

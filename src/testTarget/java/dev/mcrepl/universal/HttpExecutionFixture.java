@@ -89,7 +89,7 @@ public final class HttpExecutionFixture {
             System.getProperties().remove("mcrepl.fixture.entered");
             System.getProperties().remove("mcrepl.fixture.release");
             System.setProperty("java.io.tmpdir", originalTemp);
-            Files.deleteIfExists(temporary.resolve("mcrepl"));
+            Files.deleteIfExists(temporary.resolve(Discovery.directory().getName()));
             Files.deleteIfExists(temporary);
         }
     }

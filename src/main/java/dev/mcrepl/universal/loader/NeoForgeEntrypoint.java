@@ -6,7 +6,7 @@ import dev.mcrepl.universal.Bootstrap;
 @net.neoforged.fml.common.Mod("mcrepl")
 public final class NeoForgeEntrypoint {
     public NeoForgeEntrypoint() {
-        Bootstrap.activate("neoforge-mod", null, null);
+        Bootstrap.activateFromLoader("neoforge-mod");
         NeoForgeTickHooks.install();
     }
 }

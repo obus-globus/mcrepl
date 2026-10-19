@@ -23,12 +23,22 @@ import java.util.Properties;
 import java.util.Set;
 
 final class Discovery {
-    private static final String DIRECTORY = "mcrepl";
+    static final String DIRECTORY_PREFIX = "mcrepl-";
 
     private Discovery() {}
 
+    /**
+     * One owner-only directory per OS user. java.io.tmpdir is shared on Linux, where a single
+     * {@code mcrepl} directory created by one user would lock every other user out. The injector
+     * and an unattached mod compute the same name; attach passes its path explicitly anyway.
+     */
+    static File directory() {
+        String user = System.getProperty("user.name", "").replaceAll("[^A-Za-z0-9._-]", "_");
+        return new File(System.getProperty("java.io.tmpdir"), DIRECTORY_PREFIX + user);
+    }
+
     static File file(String pid) {
-        return new File(new File(System.getProperty("java.io.tmpdir"), DIRECTORY), pid + ".properties");
+        return new File(directory(), pid + ".properties");
     }
 
     static boolean exists(String pid) {
@@ -36,12 +46,12 @@ final class Discovery {
     }
 
     static boolean exists(File file) {
-        return file != null && file.isFile();
+        return file.isFile();
     }
 
     static List<String> recordedPids() {
         List<String> result = new ArrayList<String>();
-        Path directory = new File(System.getProperty("java.io.tmpdir"), DIRECTORY).toPath();
+        Path directory = directory().toPath();
         if (!Files.isDirectory(directory)) return result;
         try {
             DirectoryStream<Path> records = Files.newDirectoryStream(directory, "*.properties");
@@ -63,12 +73,7 @@ final class Discovery {
         return result;
     }
 
-    static void write(Control control, int port, String token) throws IOException {
-        write(control, port, token, file(ProcessIds.current()));
-    }
-
     static void write(Control control, int port, String token, File file) throws IOException {
-        if (file == null) file = file(ProcessIds.current());
         file = file.getAbsoluteFile();
         File directory = file.getParentFile();
         Files.createDirectories(directory.toPath());
@@ -120,12 +125,7 @@ final class Discovery {
         return values;
     }
 
-    static void delete() {
-        delete(file(ProcessIds.current()));
-    }
-
     static void delete(File file) {
-        if (file == null) return;
         if (file.exists() && !file.delete()) file.deleteOnExit();
     }
 

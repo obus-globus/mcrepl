@@ -18,7 +18,7 @@ public final class ForgeEntrypoint {
         ClassLoader loader = ForgeEntrypoint.class.getClassLoader();
         String mode = loader.getResource("neoforged_logo.png") == null
             ? "forge-mod" : "neoforge-mod";
-        Bootstrap.activate(mode, null, null);
+        Bootstrap.activateFromLoader(mode);
         ForgeTickHooks.install();
     }
 }

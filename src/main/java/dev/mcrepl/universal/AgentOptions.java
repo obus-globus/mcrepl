@@ -45,9 +45,9 @@ final class AgentOptions {
                 throw new IllegalArgumentException("invalid discovery64 path", badEncoding);
             }
             File parent = discoveryFile.getParentFile();
-            if (parent == null || !"mcrepl".equals(parent.getName())) {
-                throw new IllegalArgumentException(
-                    "explicit discovery file must be inside a dedicated mcrepl directory");
+            if (parent == null || !parent.getName().startsWith(Discovery.DIRECTORY_PREFIX)) {
+                throw new IllegalArgumentException("explicit discovery file must be inside a dedicated "
+                    + Discovery.DIRECTORY_PREFIX + "<user> directory");
             }
         }
         return new AgentOptions(port, values.get("token"), discoveryFile);

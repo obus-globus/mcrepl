@@ -158,9 +158,7 @@ final class HttpExecutionService {
         ExecutorService currentExecution = executionExecutor;
         executionExecutor = null;
         if (currentExecution != null) currentExecution.shutdownNow();
-        java.io.File currentDiscovery = discoveryFile;
-        if (Discovery.file(ProcessIds.current()).equals(currentDiscovery)) Discovery.delete();
-        else Discovery.delete(currentDiscovery);
+        Discovery.delete(discoveryFile);
     }
 
     private boolean authenticate(HttpExchange exchange) throws IOException {
