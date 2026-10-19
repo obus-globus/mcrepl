@@ -42,7 +42,7 @@ final class ReplArtifactAction {
                 new String[] {pid, exact.getPath()}, "run");
             return new Prepared(
                 bundle.selected.entryClass,
-                SourceCommand.sha256(bundle.selected.submissionArchive)) {
+                LocalFiles.sha256(bundle.selected.submissionArchive)) {
                 @Override
                 String execute(boolean replace, String installedMode) throws Exception {
                     return BundleCommand.execute(bundle, replace, installedMode);
@@ -83,12 +83,9 @@ final class ReplArtifactAction {
                 string(record.get("state")),
                 string(record.get("executionMode")),
                 string(record.get("payloadSha256")),
-                number(record.get("generation")),
-                Boolean.TRUE.equals(record.get("cleanup"))));
+                number(record.get("generation"))));
         }
-        return new Snapshot(
-            string(root.get("lifecycleState")),
-            Collections.unmodifiableList(records));
+        return new Snapshot(Collections.unmodifiableList(records));
     }
 
     static Decision decide(Snapshot snapshot, String identity, String payloadSha256) {
@@ -150,11 +147,9 @@ final class ReplArtifactAction {
     }
 
     static final class Snapshot {
-        final String lifecycleState;
         final List<Installed> installed;
 
-        Snapshot(String lifecycleState, List<Installed> installed) {
-            this.lifecycleState = lifecycleState;
+        Snapshot(List<Installed> installed) {
             this.installed = installed;
         }
 
@@ -172,21 +167,18 @@ final class ReplArtifactAction {
         final String executionMode;
         final String payloadSha256;
         final long generation;
-        final boolean cleanup;
 
         Installed(
             String identity,
             String state,
             String executionMode,
             String payloadSha256,
-            long generation,
-            boolean cleanup) {
+            long generation) {
             this.identity = identity;
             this.state = state;
             this.executionMode = executionMode;
             this.payloadSha256 = payloadSha256;
             this.generation = generation;
-            this.cleanup = cleanup;
         }
     }
 }

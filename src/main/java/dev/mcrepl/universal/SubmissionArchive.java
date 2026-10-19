@@ -38,36 +38,7 @@ final class SubmissionArchive {
     }
 
     static byte[] pack(Map<String, byte[]> classes, Map<String, byte[]> resources) throws IOException {
-        if (classes == null || resources == null) {
-            throw new IllegalArgumentException("submission classes/resources are absent");
-        }
-        if (classes.isEmpty()) throw new IllegalArgumentException("submission has no classes");
-        if (classes.size() > MAX_CLASSES) {
-            throw new IllegalArgumentException("submission has more than " + MAX_CLASSES + " classes");
-        }
-        if (resources.size() > MAX_RESOURCES) {
-            throw new IllegalArgumentException("submission has more than " + MAX_RESOURCES + " resources");
-        }
-        List<PackEntry> entries = new ArrayList<PackEntry>(classes.size() + resources.size());
-        java.util.Set<String> classNames = new java.util.HashSet<String>();
-        for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
-            String internalName = binaryToInternal(entry.getKey());
-            validateClass(internalName, entry.getValue(), Integer.MAX_VALUE);
-            if (!classNames.add(internalName.toLowerCase(java.util.Locale.ROOT))) {
-                throw new IllegalArgumentException(
-                    "case-insensitive submission class collision: " + entry.getKey());
-            }
-            entries.add(new PackEntry("classes/" + internalName + ".class", entry.getValue()));
-        }
-        java.util.Set<String> resourceNames = new java.util.HashSet<String>();
-        for (Map.Entry<String, byte[]> entry : resources.entrySet()) {
-            validateResource(entry.getKey(), entry.getValue());
-            if (!resourceNames.add(entry.getKey().toLowerCase(java.util.Locale.ROOT))) {
-                throw new IllegalArgumentException(
-                    "case-insensitive submission resource collision: " + entry.getKey());
-            }
-            entries.add(new PackEntry("resources/" + entry.getKey(), entry.getValue()));
-        }
+        List<PackEntry> entries = entries(classes, resources);
         Collections.sort(entries, new Comparator<PackEntry>() {
             @Override
             public int compare(PackEntry left, PackEntry right) {
@@ -78,14 +49,8 @@ final class SubmissionArchive {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8);
         try {
-            long expanded = 0L;
             for (PackEntry entry : entries) {
                 byte[] content = entry.bytes;
-                expanded += content.length;
-                if (expanded > MAX_EXPANDED_BYTES) {
-                    throw new IllegalArgumentException(
-                        "expanded submission exceeds " + MAX_EXPANDED_BYTES + " bytes");
-                }
                 CRC32 crc = new CRC32();
                 crc.update(content);
                 ZipEntry zipEntry = new ZipEntry(entry.name);
@@ -106,6 +71,51 @@ final class SubmissionArchive {
             throw new IllegalArgumentException("submission archive exceeds " + MAX_ARCHIVE_BYTES + " bytes");
         }
         return result;
+    }
+
+    /** Applies the per-entry and aggregate limits {@link #pack} enforces without building the archive. */
+    static void validate(Map<String, byte[]> classes, Map<String, byte[]> resources) {
+        entries(classes, resources);
+    }
+
+    private static List<PackEntry> entries(Map<String, byte[]> classes, Map<String, byte[]> resources) {
+        if (classes == null || resources == null) {
+            throw new IllegalArgumentException("submission classes/resources are absent");
+        }
+        if (classes.isEmpty()) throw new IllegalArgumentException("submission has no classes");
+        if (classes.size() > MAX_CLASSES) {
+            throw new IllegalArgumentException("submission has more than " + MAX_CLASSES + " classes");
+        }
+        if (resources.size() > MAX_RESOURCES) {
+            throw new IllegalArgumentException("submission has more than " + MAX_RESOURCES + " resources");
+        }
+        List<PackEntry> entries = new ArrayList<PackEntry>(classes.size() + resources.size());
+        long expanded = 0L;
+        java.util.Set<String> classNames = new java.util.HashSet<String>();
+        for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
+            String internalName = binaryToInternal(entry.getKey());
+            validateClass(internalName, entry.getValue(), Integer.MAX_VALUE);
+            if (!classNames.add(internalName.toLowerCase(java.util.Locale.ROOT))) {
+                throw new IllegalArgumentException(
+                    "case-insensitive submission class collision: " + entry.getKey());
+            }
+            entries.add(new PackEntry("classes/" + internalName + ".class", entry.getValue()));
+            expanded += entry.getValue().length;
+        }
+        java.util.Set<String> resourceNames = new java.util.HashSet<String>();
+        for (Map.Entry<String, byte[]> entry : resources.entrySet()) {
+            validateResource(entry.getKey(), entry.getValue());
+            if (!resourceNames.add(entry.getKey().toLowerCase(java.util.Locale.ROOT))) {
+                throw new IllegalArgumentException(
+                    "case-insensitive submission resource collision: " + entry.getKey());
+            }
+            entries.add(new PackEntry("resources/" + entry.getKey(), entry.getValue()));
+            expanded += entry.getValue().length;
+        }
+        if (expanded > MAX_EXPANDED_BYTES) {
+            throw new IllegalArgumentException("expanded submission exceeds " + MAX_EXPANDED_BYTES + " bytes");
+        }
+        return entries;
     }
 
     static Decoded decode(byte[] archive, int maximumJavaFeature) {
@@ -346,10 +356,10 @@ final class SubmissionArchive {
     }
 
     private static String classEntryName(String name) {
-        if (!name.endsWith(".class") || name.startsWith("/") || name.indexOf('\\') >= 0
-            || name.contains("../") || name.contains("/./") || name.startsWith("META-INF/versions/")) {
+        if (!name.endsWith(".class")) {
             throw new IllegalArgumentException("invalid submission entry name: " + name);
         }
+        // Rejects '.', '-', and '\', so traversal and META-INF/versions names cannot pass.
         String internalName = name.substring(0, name.length() - 6);
         validateInternalName(internalName);
         return internalName;

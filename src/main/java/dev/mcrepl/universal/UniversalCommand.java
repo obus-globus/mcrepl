@@ -2,15 +2,8 @@ package dev.mcrepl.universal;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -107,7 +100,7 @@ final class UniversalCommand {
                         Integer.valueOf(target.javaFeature),
                         options.javac,
                         mapping);
-                    SubmissionArchive.pack(prepared.classes, prepared.resources);
+                    SubmissionArchive.validate(prepared.classes, prepared.resources);
                     classCount += prepared.classes.size();
                     for (byte[] bytes : prepared.classes.values()) classBytes += bytes.length;
                     for (byte[] bytes : prepared.resources.values()) resourceBytes += bytes.length;
@@ -153,14 +146,14 @@ final class UniversalCommand {
             if (build) {
                 byte[] bundle = UniversalBundle.pack(
                     sourceGraph.sha256, catalog.identity, variants);
-                writeAtomically(options.output.toPath(), bundle);
+                LocalFiles.writeAtomically(options.output.toPath(), bundle);
                 result.put("output", options.output.getCanonicalPath());
                 result.put("bundleBytes", Integer.valueOf(bundle.length));
-                result.put("bundleSha256", sha256(bundle));
+                result.put("bundleSha256", LocalFiles.sha256(bundle));
             }
             System.out.println(Json.encode(result));
         } finally {
-            deleteTree(temporary);
+            LocalFiles.deleteTree(temporary);
         }
     }
 
@@ -178,59 +171,6 @@ final class UniversalCommand {
             ? cause == null ? "unknown failure" : cause.getClass().getSimpleName()
             : message;
         return new IllegalArgumentException("universal target " + target.selector() + " failed: " + detail, cause);
-    }
-
-    private static String sha256(byte[] bytes) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder result = new StringBuilder(digest.length * 2);
-        for (byte value : digest) {
-            result.append(String.format(Locale.ROOT, "%02x", Integer.valueOf(value & 0xff)));
-        }
-        return result.toString();
-    }
-
-    private static void writeAtomically(Path output, byte[] bytes) throws IOException {
-        Path absolute = output.toAbsolutePath();
-        Path parent = absolute.getParent();
-        if (parent == null) throw new IllegalArgumentException("output has no parent directory: " + output);
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, absolute.getFileName().toString() + "-", ".tmp");
-        boolean moved = false;
-        try {
-            Files.write(temporary, bytes);
-            try {
-                Files.move(temporary, absolute,
-                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException unsupported) {
-                Files.move(temporary, absolute, StandardCopyOption.REPLACE_EXISTING);
-            }
-            moved = true;
-        } finally {
-            if (!moved) Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static void deleteTree(Path root) {
-        if (root == null || !Files.exists(root)) return;
-        try {
-            Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                    Files.deleteIfExists(file);
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult postVisitDirectory(Path directory, IOException failure) throws IOException {
-                    if (failure != null) throw failure;
-                    Files.deleteIfExists(directory);
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-        } catch (IOException failure) {
-            System.err.println("[mcrepl] warning: cannot remove universal build directory "
-                + root + ": " + failure.getMessage());
-        }
     }
 
     private static final class Options {

@@ -790,14 +790,6 @@ final class HttpExecutionService {
         }
 
         @Override
-        protected Enumeration<URL> findResources(String name) {
-            URL own = findResource(name);
-            return own == null
-                ? Collections.enumeration(Collections.<URL>emptyList())
-                : Collections.enumeration(Collections.singletonList(own));
-        }
-
-        @Override
         public InputStream getResourceAsStream(String name) {
             byte[] bytes = resources.get(name);
             return bytes == null ? super.getResourceAsStream(name) : new ByteArrayInputStream(bytes);

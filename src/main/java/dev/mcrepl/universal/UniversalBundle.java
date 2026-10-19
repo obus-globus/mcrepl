@@ -4,7 +4,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -71,7 +70,7 @@ final class UniversalBundle {
                 throw new IllegalArgumentException("duplicate bundle target selector " + selector);
             }
             previousSelector = selector;
-            SubmissionArchive.pack(variant.classes, variant.resources);
+            SubmissionArchive.validate(variant.classes, variant.resources);
 
             String id = String.format(Locale.ROOT, "v%05d", Integer.valueOf(index));
             Map<String, Object> row = new LinkedHashMap<String, Object>();
@@ -89,7 +88,7 @@ final class UniversalBundle {
             Collections.sort(names);
             for (String name : names) {
                 byte[] bytes = variant.classes.get(name);
-                String hash = sha256(bytes);
+                String hash = LocalFiles.sha256(bytes);
                 String path = objectPath(hash);
                 putObject(entries, path, bytes);
                 recordPayload(payloadMembership, "class", name, path, hash, bytes.length, id);
@@ -99,7 +98,7 @@ final class UniversalBundle {
             Collections.sort(resourceNames);
             for (String name : resourceNames) {
                 byte[] bytes = variant.resources.get(name);
-                String hash = sha256(bytes);
+                String hash = LocalFiles.sha256(bytes);
                 String path = objectPath(hash);
                 putObject(entries, path, bytes);
                 recordPayload(payloadMembership, "resource", name, path, hash, bytes.length, id);
@@ -427,12 +426,6 @@ final class UniversalBundle {
         }
     }
 
-    private static String sha256(byte[] bytes) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder result = new StringBuilder(64);
-        for (byte value : digest) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-        return result.toString();
-    }
 
     private static String objectPath(String sha256) {
         return "objects/" + sha256;
@@ -600,7 +593,7 @@ final class UniversalBundle {
         if (bytes == null) throw new IllegalArgumentException("bundle object is absent: " + path);
         referenced.add(path);
         if (size != bytes.length) throw new IllegalArgumentException(kind + " size mismatch for " + path);
-        if (!expectedHash.equals(sha256(bytes))) {
+        if (!expectedHash.equals(LocalFiles.sha256(bytes))) {
             throw new IllegalArgumentException(kind + " SHA-256 mismatch for " + path);
         }
         return new PayloadRow(name, bytes);
@@ -665,22 +658,6 @@ final class UniversalBundle {
         final Map<String, byte[]> resources;
         final ExecutionRequirements requirements;
         final Map<String, Object> provenance;
-
-        Variant(
-            String minecraftVersion,
-            String loader,
-            String side,
-            String runtimeNamespace,
-            int minimumJavaFeature,
-            String entryClass,
-            Map<String, byte[]> classes,
-            ExecutionRequirements requirements,
-            Map<String, Object> provenance) {
-            this(
-                minecraftVersion, loader, side, runtimeNamespace, minimumJavaFeature,
-                entryClass, classes, Collections.<String, byte[]>emptyMap(),
-                requirements, provenance);
-        }
 
         Variant(
             String minecraftVersion,

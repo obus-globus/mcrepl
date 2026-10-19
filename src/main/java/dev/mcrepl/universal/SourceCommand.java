@@ -2,14 +2,8 @@ package dev.mcrepl.universal;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -178,7 +172,7 @@ final class SourceCommand {
             SourceCompiler.Result compiled = prepared.compiler;
             String entryClass = prepared.entryClass;
             byte[] archive = SubmissionArchive.pack(prepared.classes, prepared.resources);
-            String hash = sha256(archive);
+            String hash = LocalFiles.sha256(archive);
             report(options, compiled, targetJava, archive.length, hash,
                 prepared.resources.size(), prepared.sourceSha256,
                 compileClasspath, mapping, snapshot);
@@ -196,7 +190,7 @@ final class SourceCommand {
                 mapping,
                 snapshot);
         } finally {
-            deleteTree(temporary);
+            LocalFiles.deleteTree(temporary);
         }
     }
 
@@ -222,7 +216,7 @@ final class SourceCommand {
 
     private static void write(Prepared prepared) throws Exception {
         Options options = prepared.options;
-        writeAtomically(options.output.toPath(), prepared.archive);
+        LocalFiles.writeAtomically(options.output.toPath(), prepared.archive);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("ok", Boolean.TRUE);
         result.put("output", options.output.getCanonicalPath());
@@ -284,57 +278,6 @@ final class SourceCommand {
         return ((Number) value).intValue();
     }
 
-    static String sha256(byte[] bytes) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder result = new StringBuilder(digest.length * 2);
-        for (byte value : digest) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
-    }
-
-    private static void writeAtomically(Path output, byte[] bytes) throws IOException {
-        Path absolute = output.toAbsolutePath();
-        Path parent = absolute.getParent();
-        if (parent == null) throw new IllegalArgumentException("output has no parent directory: " + output);
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, absolute.getFileName().toString() + "-", ".tmp");
-        boolean moved = false;
-        try {
-            Files.write(temporary, bytes);
-            try {
-                Files.move(
-                    temporary, absolute, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException unsupported) {
-                Files.move(temporary, absolute, StandardCopyOption.REPLACE_EXISTING);
-            }
-            moved = true;
-        } finally {
-            if (!moved) Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static void deleteTree(Path root) {
-        if (root == null || !Files.exists(root)) return;
-        try {
-            Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                    Files.deleteIfExists(file);
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult postVisitDirectory(Path directory, IOException failure) throws IOException {
-                    if (failure != null) throw failure;
-                    Files.deleteIfExists(directory);
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-        } catch (IOException cleanupFailure) {
-            System.err.println("[mcrepl] warning: cannot remove temporary preparation directory "
-                + root + ": " + cleanupFailure.getMessage());
-        }
-    }
-
     static final class Options {
         String pid;
         File source;
@@ -353,10 +296,6 @@ final class SourceCommand {
         boolean refresh;
         boolean verbose;
         boolean replace;
-
-        static Options parse(String[] arguments, boolean execute) throws IOException {
-            return parse(arguments, execute, execute ? "run" : "prepare");
-        }
 
         static Options parse(String[] arguments, boolean execute, String command) throws IOException {
             if (arguments.length < 2) {

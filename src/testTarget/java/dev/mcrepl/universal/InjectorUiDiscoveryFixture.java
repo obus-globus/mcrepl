@@ -74,9 +74,9 @@ public final class InjectorUiDiscoveryFixture {
             "compact instance summary prefers the window title");
 
         ReplArtifactAction.Installed old = new ReplArtifactAction.Installed(
-            "Example", "installed", "client-main", "old-hash", 4L, true);
+            "Example", "installed", "client-main", "old-hash", 4L);
         ReplArtifactAction.Snapshot snapshot = new ReplArtifactAction.Snapshot(
-            "running", Collections.singletonList(old));
+            Collections.singletonList(old));
         check(ReplArtifactAction.decide(snapshot, "Other", "new-hash")
                 == ReplArtifactAction.Decision.INSTALL,
             "new dropped identity installs");
