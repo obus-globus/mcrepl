@@ -13,7 +13,10 @@ import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-/** Proves TAIL arguments survive optimizer-produced TOP locals and recomputed stack-map frames. */
+/**
+ * Proves TAIL arguments survive optimizer-produced TOP locals and recomputed stack-map frames, and
+ * that version promotion recomputes frames for unhooked methods too.
+ */
 public final class LateMixinFrameFixture {
     private static final String BINARY_NAME = "fixture.OptimizedTailTarget";
     private static final String INTERNAL_NAME = "fixture/OptimizedTailTarget";
@@ -51,6 +54,9 @@ public final class LateMixinFrameFixture {
         Object instance = verified.getDeclaredConstructor().newInstance();
         verified.getDeclaredMethod("render", Object.class, Object.class, Double.TYPE)
             .invoke(instance, new Object(), new Object(), Double.valueOf(1.0D));
+        check(((Integer) verified.getDeclaredMethod("untouched", Integer.TYPE)
+            .invoke(instance, Integer.valueOf(-4))).intValue() == 4,
+            "an unhooked frame-less Java 6 method still verifies after promotion");
         verifyDispatcherLink();
         System.out.println("Late Mixin typed TAIL/frame/version fixture passed: bytes="
             + transformed.length);
@@ -88,6 +94,23 @@ public final class LateMixinFrameFixture {
         render.visitInsn(Opcodes.RETURN);
         render.visitMaxs(1, 5);
         render.visitEnd();
+
+        // Java 6 classes may omit or carry stale stack-map frames because HotSpot fails over to
+        // the inference verifier below major 51, as load-time ASM transformers commonly rely on.
+        MethodVisitor untouched = writer.visitMethod(
+            Opcodes.ACC_PUBLIC, "untouched", "(I)I", null, null);
+        Label positive = new Label();
+        untouched.visitCode();
+        untouched.visitVarInsn(Opcodes.ILOAD, 1);
+        untouched.visitJumpInsn(Opcodes.IFGE, positive);
+        untouched.visitVarInsn(Opcodes.ILOAD, 1);
+        untouched.visitInsn(Opcodes.INEG);
+        untouched.visitInsn(Opcodes.IRETURN);
+        untouched.visitLabel(positive);
+        untouched.visitVarInsn(Opcodes.ILOAD, 1);
+        untouched.visitInsn(Opcodes.IRETURN);
+        untouched.visitMaxs(1, 2);
+        untouched.visitEnd();
 
         MethodVisitor handler = writer.visitMethod(
             Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,

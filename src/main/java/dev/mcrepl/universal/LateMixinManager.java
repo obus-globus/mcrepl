@@ -752,9 +752,12 @@ final class LateMixinManager {
         }
         final boolean recomputeFrames =
             upgradeVersion || constructorRedirect || !originalMaxLocals.isEmpty();
+        // A reader-backed writer copies unhooked methods verbatim. Below major 51 their frames may
+        // be absent or stale because HotSpot fails over to the inference verifier, which major 51
+        // forbids, so a promoted class re-emits every method with recomputed frames.
         ClassWriter writer = !recomputeFrames
             ? new ClassWriter(reader, ClassWriter.COMPUTE_MAXS)
-            : new LoaderAwareClassWriter(reader, targetLoader);
+            : new LoaderAwareClassWriter(upgradeVersion ? null : reader, targetLoader);
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override
             public void visit(
