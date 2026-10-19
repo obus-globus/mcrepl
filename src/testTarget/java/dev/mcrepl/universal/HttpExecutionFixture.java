@@ -35,6 +35,9 @@ public final class HttpExecutionFixture {
             final String pid = ProcessIds.current();
             final byte[] first = bytes(HttpFixtureSnippet.A.class);
             final byte[] second = bytes(HttpFixtureSnippet.B.class);
+            check(Boolean.TRUE.equals(Json.decodeObject(Main.request(pid, "POST",
+                "/exec?class=" + Main.encode(HttpFixtureSnippet.Resident.class.getName()),
+                bytes(HttpFixtureSnippet.Resident.class))).get("installed")), "resident installed");
             Future<String> a = clients.submit(() -> Main.request(pid, "POST",
                 "/exec?class=" + Main.encode(HttpFixtureSnippet.A.class.getName()), first));
             Future<String> b = clients.submit(() -> Main.request(pid, "POST",
@@ -43,9 +46,13 @@ public final class HttpExecutionFixture {
             check(!a.isDone() && !b.isDone(), "both requests remain blocked");
             for (int i = 0; i < 4; i++) {
                 check(status(endpoint, "POST", "/exec", TOKEN) == 503, "excess execution rejected");
-                check(status(endpoint, "POST", "/uninstall?class=absent", TOKEN) == 503,
-                    "uninstall shares the admission limit");
+                check(status(endpoint, "POST", "/uninstall?class=absent", TOKEN) == 404,
+                    "uninstall has its own admission while executions block");
             }
+            Map<String, Object> resident = Json.decodeObject(Main.lifecycleRequest(pid,
+                "/uninstall?class=" + Main.encode(HttpFixtureSnippet.Resident.class.getName())));
+            check("uninstalled".equals(resident.get("status")),
+                "unrelated resident REPL uninstalls while both execution slots block");
             for (String path : new String[] {"/ping", "/info", "/installed"}) {
                 check(status(endpoint, "GET", path, TOKEN) == 200, path + " remains responsive");
             }

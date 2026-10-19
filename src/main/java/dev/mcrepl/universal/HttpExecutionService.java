@@ -30,6 +30,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -38,15 +39,20 @@ import java.util.concurrent.TimeoutException;
 
 final class HttpExecutionService {
     private static final long SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS = 120_000L;
-    // At most two of the four transport workers may wait for submitted work.
-    private final Semaphore executionRequests = new Semaphore(2);
+    private static final int EXECUTION_PERMITS = 2;
+    private static final int UNINSTALL_PERMITS = 1;
+    // Waiting /exec and /uninstall requests each hold a transport worker; two more stay free
+    // for status and stop. Uninstall has its own permit so hung async snippets cannot block it.
+    private static final int TRANSPORT_THREADS = EXECUTION_PERMITS + UNINSTALL_PERMITS + 2;
+    private final Semaphore executionRequests = new Semaphore(EXECUTION_PERMITS);
+    private final Semaphore uninstallRequests = new Semaphore(UNINSTALL_PERMITS);
     private final Control control;
     private final AgentOptions options;
-    private String token;
+    private volatile String token;
     private java.io.File discoveryFile;
     private HttpServer server;
     private ExecutorService transportExecutor;
-    private ExecutorService executionExecutor;
+    private volatile ExecutorService executionExecutor;
 
     HttpExecutionService(Control control, AgentOptions options) {
         this.control = control;
@@ -59,12 +65,14 @@ final class HttpExecutionService {
     synchronized void start() throws IOException {
         if (server != null) return;
         HttpServer created = HttpServer.create(new InetSocketAddress("127.0.0.1", options.port), 0);
-        ExecutorService createdTransport = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
+        ExecutorService createdTransport = new ThreadPoolExecutor(
+            TRANSPORT_THREADS, TRANSPORT_THREADS, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<Runnable>(64), new DaemonThreadFactory("mcrepl-http"),
             new ThreadPoolExecutor.AbortPolicy());
-        ExecutorService createdExecution = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<Runnable>(32), new DaemonThreadFactory("mcrepl-exec"),
-            new ThreadPoolExecutor.AbortPolicy());
+        // Submissions are admitted by executionRequests, so this queue never exceeds the permits.
+        ExecutorService createdExecution = new ThreadPoolExecutor(
+            EXECUTION_PERMITS, EXECUTION_PERMITS, 0L, TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<Runnable>(), new DaemonThreadFactory("mcrepl-exec"));
         created.setExecutor(createdTransport);
         created.createContext("/ping", new PingHandler());
         created.createContext("/target", new TargetHandler());
@@ -273,18 +281,10 @@ final class HttpExecutionService {
                         "error", "entry class is absent from submission: " + className));
                     return;
                 }
-                ExecutorService currentExecution = executionExecutor;
-                if (currentExecution == null) {
+                Future<Map<String, Object>> submitted = submitExecution(new ExecuteRequest(
+                    submission, className, methodName, executionMode, sha256(bytes), replace));
+                if (submitted == null) {
                     send(exchange, 503, map("ok", Boolean.FALSE, "error", "execution service is stopping"));
-                    return;
-                }
-                Future<Map<String, Object>> submitted;
-                try {
-                    submitted = currentExecution.submit(new ExecuteRequest(
-                        submission, className, methodName, executionMode, sha256(bytes), replace));
-                } catch (RejectedExecutionException saturated) {
-                    send(exchange, 503, map("ok", Boolean.FALSE,
-                        "error", "execution queue is full; existing snippets may be nonterminating"));
                     return;
                 }
                 Map<String, Object> response;
@@ -340,10 +340,10 @@ final class HttpExecutionService {
                     send(exchange, 405, map("ok", Boolean.FALSE, "error", "POST required"));
                     return;
                 }
-                admitted = executionRequests.tryAcquire();
+                admitted = uninstallRequests.tryAcquire();
                 if (!admitted) {
                     send(exchange, 503, map("ok", Boolean.FALSE,
-                        "code", "execution-busy", "error", "execution request limit reached"));
+                        "code", "uninstall-busy", "error", "uninstall request limit reached"));
                     return;
                 }
                 Map<String, String> query = query(exchange.getRequestURI());
@@ -365,32 +365,9 @@ final class HttpExecutionService {
                     send(exchange, ifPresent ? 200 : 404, absent);
                     return;
                 }
-                ExecutorService currentExecution = executionExecutor;
-                if (currentExecution == null) {
-                    send(exchange, 503, map(
-                        "ok", Boolean.FALSE, "error", "execution service is stopping"));
-                    return;
-                }
-                Future<Map<String, Object>> submitted;
-                try {
-                    submitted = currentExecution.submit(new UninstallRequest(removal));
-                } catch (RejectedExecutionException saturated) {
-                    send(exchange, 503, map(
-                        "ok", Boolean.FALSE,
-                        "error", "execution queue is full; existing snippets may be nonterminating"));
-                    return;
-                }
-                Map<String, Object> response;
-                try {
-                    response = submitted.get();
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    send(exchange, 503, map(
-                        "ok", Boolean.FALSE, "error", "request interrupted; result unknown"));
-                    return;
-                } catch (ExecutionException failure) {
-                    response = executionFailure(failure.getCause());
-                }
+                // Cleanup is dispatched to its lane by Control (async lifecycle executor or a
+                // main thread), so this worker only waits and never competes with snippets.
+                Map<String, Object> response = uninstall(removal);
                 int status = Boolean.TRUE.equals(response.get("ok")) ? 200
                     : "stale-generation".equals(response.get("code")) ? 409
                     : Boolean.TRUE.equals(response.get("timedOut")) ? 504 : 500;
@@ -400,7 +377,7 @@ final class HttpExecutionService {
             } catch (Throwable failure) {
                 send(exchange, 500, failure(failure));
             } finally {
-                if (admitted) executionRequests.release();
+                if (admitted) uninstallRequests.release();
                 exchange.close();
             }
         }
@@ -601,22 +578,14 @@ final class HttpExecutionService {
         }
     }
 
-    private final class UninstallRequest implements Callable<Map<String, Object>> {
-        private final InstalledReplManager.Removal removal;
-
-        UninstallRequest(InstalledReplManager.Removal removal) {
-            this.removal = removal;
-        }
-
-        @Override
-        public Map<String, Object> call() {
-            try {
-                return control.executeLifecycleMode(new Callable<Map<String, Object>>() {
-                    @Override
-                    public Map<String, Object> call() throws Exception {
-                        return control.installedReplManager().uninstall(removal);
-                    }
-                }, removal.executionMode, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
+    private Map<String, Object> uninstall(final InstalledReplManager.Removal removal) {
+        try {
+            return control.executeLifecycleMode(new Callable<Map<String, Object>>() {
+                @Override
+                public Map<String, Object> call() throws Exception {
+                    return control.installedReplManager().uninstall(removal);
+                }
+            }, removal.executionMode, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
         } catch (Throwable failure) {
             Map<String, Object> response = executionFailure(failure);
             if (failure instanceof InstalledReplManager.StaleGenerationException) {
@@ -624,6 +593,16 @@ final class HttpExecutionService {
             }
             return response;
         }
+    }
+
+    /** Returns null once stop() has shut the execution pool down. */
+    private Future<Map<String, Object>> submitExecution(ExecuteRequest request) {
+        ExecutorService current = executionExecutor;
+        if (current == null) return null;
+        try {
+            return current.submit(request);
+        } catch (RejectedExecutionException stopped) {
+            return null;
         }
     }
 

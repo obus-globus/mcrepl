@@ -20,6 +20,10 @@ public final class HttpFixtureSnippet {
         public static Object run() throws Exception { return block(); }
         public static Object uninstall(Map<String, Object> context) { return "removed"; }
     }
+    public static final class Resident {
+        public static Object run() { return "resident"; }
+        public static Object uninstall(Map<String, Object> context) { return "removed"; }
+    }
     public static final class Quick {
         public static Object run$value() { return "encoded-method"; }
     }
