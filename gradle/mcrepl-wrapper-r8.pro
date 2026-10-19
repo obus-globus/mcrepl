@@ -16,6 +16,9 @@
 -keep class dev.mcrepl.universal.loader.** { *; }
 -keep class dev.mcrepl.universal.mixin.** { *; }
 -keep class dev.mcrepl.api.** { *; }
+# Its constant is inlined everywhere, but keeping it preserves the "R8 removes only library
+# classes" invariant that verifyUniversalJar checks.
+-keep class dev.mcrepl.universal.BuildVersion { *; }
 
 -keepclassmembers class dev.mcrepl.universal.** {
     public *;
