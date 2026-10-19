@@ -4,6 +4,6 @@ license="MIT"
 
 [[mods]]
 modId="mcrepl"
-version="0.4.6"
+version="${version}"
 displayName="mcREPL"
 description='''Universal in-process REPL runtime for Minecraft.'''

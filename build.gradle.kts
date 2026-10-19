@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.mcrepl"
-version = "0.4.6"
+version = "0.4.7"
 
 repositories {
     mavenCentral()
@@ -35,8 +35,41 @@ val r8 by configurations.creating {
     isCanBeResolved = true
 }
 
+// project.version is the only version source: Java reads it from a generated constant and the
+// loader metadata files receive it through resource expansion.
+val generatedVersionSource = layout.buildDirectory.dir("generated/sources/version/java")
+val generateVersionSource by tasks.registering {
+    val version = project.version.toString()
+    inputs.property("version", version)
+    outputs.dir(generatedVersionSource)
+    doLast {
+        val source = generatedVersionSource.get().file("dev/mcrepl/universal/BuildVersion.java").asFile
+        source.parentFile.mkdirs()
+        source.writeText(
+            """
+            |package dev.mcrepl.universal;
+            |
+            |/** Generated from the Gradle project version. */
+            |public final class BuildVersion {
+            |    public static final String VERSION = "$version";
+            |
+            |    private BuildVersion() {}
+            |}
+            |""".trimMargin())
+    }
+}
+
 sourceSets.main {
+    java.srcDir(generateVersionSource)
     compileClasspath += loaderStubs.output + universalFrontend.output
+}
+
+tasks.processResources {
+    val version = project.version.toString()
+    inputs.property("version", version)
+    filesMatching(listOf("fabric.mod.json", "mcmod.info", "META-INF/mods.toml", "META-INF/neoforge.mods.toml")) {
+        expand("version" to version)
+    }
 }
 
 dependencies {
