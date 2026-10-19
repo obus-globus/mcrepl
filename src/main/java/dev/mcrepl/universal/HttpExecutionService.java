@@ -464,7 +464,6 @@ final class HttpExecutionService {
                 payloadSha256,
                 submission.classes.size(),
                 submission.maximumClassMajor,
-                loader,
                 snippet,
                 method,
                 cleanupMethod,

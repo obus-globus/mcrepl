@@ -3,7 +3,6 @@ package dev.mcrepl.universal;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -31,25 +30,6 @@ final class ClassHierarchy {
 
     void addAll(Collection<byte[]> classes) {
         for (byte[] bytes : classes) add(bytes);
-    }
-
-    void merge(ClassHierarchy other) {
-        parents.putAll(other.parents);
-    }
-
-    List<String> searchOrder(String owner) {
-        List<String> result = new ArrayList<String>();
-        ArrayDeque<String> queue = new ArrayDeque<String>();
-        Set<String> seen = new HashSet<String>();
-        queue.add(owner);
-        while (!queue.isEmpty() && result.size() < 4096) {
-            String current = queue.removeFirst();
-            if (!seen.add(current)) continue;
-            result.add(current);
-            List<String> direct = parents.get(current);
-            if (direct != null) queue.addAll(direct);
-        }
-        return result;
     }
 
     List<List<String>> searchLevels(String owner) {

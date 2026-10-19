@@ -100,18 +100,6 @@ final class ExecutionRequirements {
         return result;
     }
 
-    ExecutionRequirements merge(ExecutionRequirements other) {
-        if (other == null) return this;
-        return new ExecutionRequirements(
-            instrumentation || other.instrumentation,
-            Math.max(mixinApi, other.mixinApi),
-            Math.max(managedLifecycle, other.managedLifecycle));
-    }
-
-    boolean isEmpty() {
-        return !instrumentation && mixinApi == 0 && managedLifecycle == 0;
-    }
-
     List<String> missingFrom(Map<String, Object> targetInfo) {
         List<String> missing = new ArrayList<String>();
         Object raw = targetInfo.get("capabilities");

@@ -28,7 +28,6 @@ final class InstalledReplManager {
         String payloadSha256,
         int classCount,
         int maximumClassMajor,
-        ClassLoader loader,
         Class<?> entryClass,
         Method runMethod,
         Method cleanupMethod,
@@ -38,7 +37,6 @@ final class InstalledReplManager {
             payloadSha256,
             classCount,
             maximumClassMajor,
-            loader,
             entryClass,
             runMethod,
             cleanupMethod,
@@ -51,7 +49,6 @@ final class InstalledReplManager {
         String payloadSha256,
         int classCount,
         int maximumClassMajor,
-        ClassLoader loader,
         Class<?> entryClass,
         Method runMethod,
         Method cleanupMethod,
@@ -80,7 +77,6 @@ final class InstalledReplManager {
                 payloadSha256,
                 classCount,
                 maximumClassMajor,
-                loader,
                 entryClass,
                 cleanupMethod,
                 executionMode,
@@ -401,10 +397,6 @@ final class InstalledReplManager {
         Class<?> entryClass,
         Method method,
         Map<String, Object> context) throws Throwable {
-        if (!Modifier.isStatic(method.getModifiers())) {
-            throw new IllegalStateException("cleanup method must be static: "
-                + entryClass.getName() + ".uninstall(java.util.Map)");
-        }
         try {
             return method.invoke(null, context);
         } catch (InvocationTargetException failure) {
@@ -606,7 +598,7 @@ final class InstalledReplManager {
         final String payloadSha256;
         final int classCount;
         final int maximumClassMajor;
-        final ClassLoader loader;
+        /** Retains the payload's submission class loader for the record's lifetime. */
         final Class<?> entryClass;
         final Method cleanupMethod;
         final String executionMode;
@@ -621,7 +613,6 @@ final class InstalledReplManager {
             String payloadSha256,
             int classCount,
             int maximumClassMajor,
-            ClassLoader loader,
             Class<?> entryClass,
             Method cleanupMethod,
             String executionMode,
@@ -633,7 +624,6 @@ final class InstalledReplManager {
             this.payloadSha256 = payloadSha256;
             this.classCount = classCount;
             this.maximumClassMajor = maximumClassMajor;
-            this.loader = loader;
             this.entryClass = entryClass;
             this.cleanupMethod = cleanupMethod;
             this.executionMode = executionMode;
