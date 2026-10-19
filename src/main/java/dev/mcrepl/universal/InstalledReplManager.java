@@ -259,6 +259,10 @@ final class InstalledReplManager {
         lifecycleState = LifecycleState.STOPPED;
     }
 
+    synchronized boolean isStopped() {
+        return lifecycleState == LifecycleState.STOPPED;
+    }
+
     synchronized boolean isEmpty() {
         return records.isEmpty();
     }

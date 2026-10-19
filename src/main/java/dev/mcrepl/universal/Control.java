@@ -53,10 +53,16 @@ public final class Control implements DynamicMBean {
     private volatile HttpExecutionService service;
     private volatile String lastArguments;
     private volatile Map<String, Object> cachedTargetSelection;
+    private volatile Replacement replacement;
 
     Control(String rendezvous) {
         this.rendezvous = rendezvous;
         this.activationLoader = Control.class.getClassLoader();
+    }
+
+    /** Records the different-version core this one replaced, for snapshots and attach output. */
+    void recordReplacement(Replacement replaced) {
+        replacement = replaced;
     }
 
     public synchronized void activate(
@@ -65,14 +71,14 @@ public final class Control implements DynamicMBean {
         Instrumentation suppliedInstrumentation,
         ClassLoader suppliedActivationLoader) {
         installedReplManager.activate();
-        if (mode != null && !mode.isEmpty()) activationModes.add(mode);
+        if (!mode.isEmpty()) activationModes.add(mode);
         if (arguments != null) lastArguments = arguments;
         if (suppliedInstrumentation != null) instrumentation = suppliedInstrumentation;
         boolean loaderChanged = suppliedActivationLoader != null && suppliedActivationLoader != activationLoader;
-        if (suppliedActivationLoader != null && (mode == null || mode.contains("mod") || activationLoader == null)) {
+        if (suppliedActivationLoader != null && mode.contains("mod")) {
             activationLoader = suppliedActivationLoader;
         }
-        if (loaderChanged || (mode != null && mode.contains("mod"))) cachedTargetSelection = null;
+        if (loaderChanged || mode.contains("mod")) cachedTargetSelection = null;
 
         mainThreadDispatcher.installRendezvous();
 
@@ -109,12 +115,20 @@ public final class Control implements DynamicMBean {
         return Json.encode(result);
     }
 
-    public void stopService() {
-        Map<String, Object> restoration = restoreHooksForStop();
-        if (!Boolean.TRUE.equals(restoration.get("restorationVerified"))) {
-            throw new IllegalStateException("hook restoration failed: " + Json.encode(restoration));
+    /**
+     * Permanently retires this Control before another version replaces it in the MBean server.
+     * A Control already stopped through the endpoint has restored everything and only releases
+     * its threads here.
+     */
+    void retire() {
+        if (!installedReplManager.isStopped()) {
+            Map<String, Object> restoration = restoreHooksForStop();
+            if (!Boolean.TRUE.equals(restoration.get("restorationVerified"))) {
+                throw new IllegalStateException("hook restoration failed: " + Json.encode(restoration));
+            }
+            stopEndpoint();
         }
-        stopEndpoint();
+        lifecycleExecutor.shutdown();
     }
 
     Map<String, Object> restoreHooksForStop() {
@@ -234,25 +248,26 @@ public final class Control implements DynamicMBean {
     }
 
     <T> T executeServerMain(Callable<T> callable, long timeoutMillis) throws Exception {
-        boolean loaderOwned = mainThreadDispatcher.hasObservedServerDrain() || hasLoaderModActivation();
-        if (!loaderOwned) serverHookManager.refresh(instrumentation);
-        if (!serverHookManager.isAvailable() && !mainThreadDispatcher.hasObservedServerDrain()
-            && !loaderOwned) {
-            throw new IllegalStateException("server-main execution unavailable: "
-                + serverHookManager.snapshot().get("detail"));
-        }
+        requireMainLane(serverHookManager, mainThreadDispatcher.hasObservedServerDrain(), "server-main");
         return mainThreadDispatcher.submitServer(callable, timeoutMillis);
     }
 
     <T> T executeClientMain(Callable<T> callable, long timeoutMillis) throws Exception {
-        boolean loaderOwned = mainThreadDispatcher.hasObservedClientDrain() || hasLoaderModActivation();
-        if (!loaderOwned) clientHookManager.refresh(instrumentation);
-        if (!clientHookManager.isAvailable() && !mainThreadDispatcher.hasObservedClientDrain()
-            && !loaderOwned) {
-            throw new IllegalStateException("client-main execution unavailable: "
-                + clientHookManager.snapshot().get("detail"));
-        }
+        requireMainLane(clientHookManager, mainThreadDispatcher.hasObservedClientDrain(), "client-main");
         return mainThreadDispatcher.submitClient(callable, timeoutMillis);
+    }
+
+    /**
+     * An observed loader drain owns the lane. Until one is observed, an available Instrumentation
+     * hook is installed even under loader activation, because a loader tick adapter may have failed
+     * to register; loader activation alone only permits queueing for a drain that may still begin.
+     */
+    private void requireMainLane(HookManager hooks, boolean observedDrain, String lane) {
+        if (observedDrain) return;
+        hooks.refresh(instrumentation);
+        if (!hooks.isAvailable() && !hasLoaderModActivation()) {
+            throw new IllegalStateException(lane + " execution unavailable: " + hooks.snapshot().get("detail"));
+        }
     }
 
     private synchronized boolean hasLoaderModActivation() {
@@ -311,6 +326,8 @@ public final class Control implements DynamicMBean {
         result.put("mainThread", mainThread);
         result.put("installedRepls", installedReplManager.snapshot());
         result.put("mixins", lateMixinManager.snapshot());
+        Replacement replaced = replacement;
+        if (replaced != null) result.put("replacedCore", replaced.toMap());
         HttpExecutionService current = service;
         if (current != null) {
             result.put("endpoint", current.endpoint());
@@ -342,7 +359,6 @@ public final class Control implements DynamicMBean {
 
     synchronized Map<String, Object> executionSnapshot() {
         Map<String, Object> result = targetSelection();
-        result.put("version", Bootstrap.VERSION);
         result.put("pid", ProcessIds.current());
         result.put("activationModes", activationModes());
         result.put("instrumentation", Boolean.valueOf(instrumentation != null));
@@ -395,6 +411,9 @@ public final class Control implements DynamicMBean {
 
     private Map<String, Object> withCapabilities(Map<String, Object> source) {
         Map<String, Object> result = copyTargetSelection(source);
+        result.put("version", Bootstrap.VERSION);
+        Replacement replaced = replacement;
+        if (replaced != null) result.put("replacedCore", replaced.toMap());
         Map<String, Object> capabilities = new LinkedHashMap<String, Object>();
         capabilities.put("instrumentation", Boolean.valueOf(instrumentation != null));
         capabilities.put("mixinApi", Integer.valueOf(ExecutionRequirements.MIXIN_API_VERSION));
@@ -421,6 +440,24 @@ public final class Control implements DynamicMBean {
             }
         }
         return restored;
+    }
+
+    /** A different-version core retired so this one could start, and the REPLs it uninstalled. */
+    static final class Replacement {
+        final String previousVersion;
+        final List<String> removedRepls;
+
+        Replacement(String previousVersion, List<String> removedRepls) {
+            this.previousVersion = previousVersion;
+            this.removedRepls = removedRepls;
+        }
+
+        Map<String, Object> toMap() {
+            Map<String, Object> result = new LinkedHashMap<String, Object>();
+            result.put("previousVersion", previousVersion);
+            result.put("removedRepls", new ArrayList<String>(removedRepls));
+            return result;
+        }
     }
 
     static final class LifecycleStartedTimeoutException extends TimeoutException {
@@ -503,7 +540,7 @@ public final class Control implements DynamicMBean {
         }
         if ("snapshot".equals(actionName)) return Json.encode(snapshot());
         if ("stop".equals(actionName)) {
-            stopService();
+            retire();
             return "stopped";
         }
         throw new ReflectionException(new NoSuchMethodException(actionName));

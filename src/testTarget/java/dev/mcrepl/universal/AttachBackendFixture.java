@@ -22,6 +22,18 @@ public final class AttachBackendFixture {
         }
         if (!discoveredSelf) throw new AssertionError("JVM discovery did not include the current process " + self);
 
+        if (Attacher.hasJdkAttach()) {
+            Class<?> loadFailure = Class.forName("com.sun.tools.attach.AgentLoadException");
+            Exception java8Success = (Exception) loadFailure.getConstructor(String.class)
+                .newInstance("Failed to load agent library: 0");
+            Exception java8Failure = (Exception) loadFailure.getConstructor(String.class)
+                .newInstance("Failed to load agent library: 100");
+            if (!Attacher.isJava8LoadSuccess(java8Success) || Attacher.isJava8LoadSuccess(java8Failure)
+                || Attacher.isJava8LoadSuccess(new java.io.IOException("0"))) {
+                throw new AssertionError("Java 8 load reply classification is wrong");
+            }
+        }
+
         System.out.println("PASS: attach backends; jdk.attach=" + Attacher.hasJdkAttach()
             + " native=" + Jattach.isSupportedPlatform());
     }

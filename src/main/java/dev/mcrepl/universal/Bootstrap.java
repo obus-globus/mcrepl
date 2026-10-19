@@ -4,24 +4,24 @@ import java.io.File;
 import java.lang.instrument.Instrumentation;
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Properties;
+import java.util.Map;
 import javax.management.InstanceAlreadyExistsException;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 
-/** Java-agent and cross-loader bootstrap. This class intentionally uses JDK-only types. */
+/**
+ * Agent payload and loader-entrypoint bootstrap. Agents reach it through
+ * {@code dev.mcrepl.universal.agent.AgentLauncher}, which loads it from the attached JAR in an
+ * isolated loader, so its version check always compares the attached build with the running one.
+ */
 public final class Bootstrap {
     public static final String VERSION = BuildVersion.VERSION;
     static final int PROTOCOL = 6;
     static final String OBJECT_NAME = "dev.mcrepl.universal:type=Control";
-    static final String FALLBACK_KEY = "dev.mcrepl.universal.control.v1";
-
-    private static volatile Control localFallback;
 
     private Bootstrap() {}
 
@@ -32,6 +32,20 @@ public final class Bootstrap {
 
     public static void agentmain(String arguments, Instrumentation instrumentation) {
         activate("agentmain", arguments, instrumentation);
+    }
+
+    /**
+     * Loader entrypoints call this from mod construction. An mcREPL failure is logged instead of
+     * propagated, because the loader would otherwise abort the whole game's startup; a later
+     * agent attach can still activate the service.
+     */
+    public static void activateFromLoader(String mode) {
+        try {
+            activate(mode, null, null);
+        } catch (Throwable failure) {
+            System.err.println("[mcrepl] " + mode + " activation failed; the game continues without mcREPL:");
+            failure.printStackTrace();
+        }
     }
 
     /**
@@ -117,60 +131,10 @@ public final class Bootstrap {
     public static void activate(String mode, String arguments, Instrumentation instrumentation) {
         try {
             activateThroughMBean(mode, arguments, instrumentation, Bootstrap.class.getClassLoader());
-        } catch (Throwable mbeanFailure) {
-            if (!isMBeanUnavailable(mbeanFailure)) {
-                if (mbeanFailure instanceof RuntimeException) throw (RuntimeException) mbeanFailure;
-                if (mbeanFailure instanceof Error) throw (Error) mbeanFailure;
-                throw new IllegalStateException("MBean activation failed", mbeanFailure);
-            }
-            activateThroughSystemProperties(mode, arguments, instrumentation, Bootstrap.class.getClassLoader());
-            System.err.println("[mcrepl] MBean rendezvous unavailable; using process properties fallback: "
-                + mbeanFailure);
-        }
-    }
-
-    private static boolean isMBeanUnavailable(Throwable failure) {
-        return failure instanceof SecurityException
-            || failure instanceof NoClassDefFoundError
-            || failure instanceof ExceptionInInitializerError;
-    }
-
-    private static void activateThroughSystemProperties(
-        String mode,
-        String arguments,
-        Instrumentation instrumentation,
-        ClassLoader activationLoader) {
-        Properties properties = System.getProperties();
-        Object control;
-        synchronized (properties) {
-            control = properties.get(FALLBACK_KEY);
-            if (control == null) {
-                Control candidate = new Control("system-properties");
-                properties.put(FALLBACK_KEY, candidate);
-                localFallback = candidate;
-                control = candidate;
-            }
-        }
-
-        if (control instanceof Control) {
-            ((Control) control).activate(mode, arguments, instrumentation, activationLoader);
-            return;
-        }
-
-        try {
-            Method activate = control.getClass().getMethod(
-                "activate", String.class, String.class, Instrumentation.class, ClassLoader.class);
-            activate.invoke(control, mode, arguments, instrumentation, activationLoader);
-        } catch (InvocationTargetException failure) {
-            Throwable cause = failure.getCause();
-            if (cause instanceof RuntimeException) throw (RuntimeException) cause;
-            if (cause instanceof Error) throw (Error) cause;
-            throw new IllegalStateException("cross-loader fallback activation failed", cause);
+        } catch (RuntimeException failure) {
+            throw failure;
         } catch (Exception failure) {
-            throw new IllegalStateException(
-                "invalid object stored under process rendezvous key " + FALLBACK_KEY + ": "
-                    + control.getClass().getName(),
-                failure);
+            throw new IllegalStateException("MBean activation failed", failure);
         }
     }
 
@@ -183,13 +147,11 @@ public final class Bootstrap {
         MBeanServer server = ManagementFactory.getPlatformMBeanServer();
         ObjectName name = new ObjectName(OBJECT_NAME);
 
+        Control.Replacement replacement = null;
         if (server.isRegistered(name)) {
-            Object installedVersion = server.getAttribute(name, "Version");
-            if (!VERSION.equals(String.valueOf(installedVersion))) {
-                server.invoke(name, "stop", new Object[0], new String[0]);
-                server.unregisterMBean(name);
-                System.out.println("[mcrepl] replaced process control version " + installedVersion
-                    + " with " + VERSION);
+            String installedVersion = String.valueOf(server.getAttribute(name, "Version"));
+            if (!VERSION.equals(installedVersion)) {
+                replacement = replaceInstalled(server, name, installedVersion);
             }
         }
 
@@ -197,10 +159,14 @@ public final class Bootstrap {
             Control candidate = new Control("platform-mbean");
             try {
                 server.registerMBean(candidate, name);
+            } catch (InstanceAlreadyExistsException raced) {
+                candidate.retire();
+                candidate = null;
+            }
+            if (candidate != null) {
+                candidate.recordReplacement(replacement);
                 candidate.activate(mode, arguments, instrumentation, activationLoader);
                 return;
-            } catch (InstanceAlreadyExistsException raced) {
-                candidate.stopService();
             }
         }
 
@@ -214,5 +180,36 @@ public final class Bootstrap {
                 Instrumentation.class.getName(),
                 ClassLoader.class.getName()
             });
+    }
+
+    /**
+     * A different mcREPL version owns the process. It is retired first: its resident REPLs are
+     * uninstalled and its hooks restored, so the attached version starts from clean game classes.
+     */
+    private static Control.Replacement replaceInstalled(
+        MBeanServer server,
+        ObjectName name,
+        String installedVersion) throws Exception {
+        List<String> removedRepls = installedReplIdentities(
+            Json.decodeObject(String.valueOf(server.getAttribute(name, "Snapshot"))));
+        server.invoke(name, "stop", new Object[0], new String[0]);
+        server.unregisterMBean(name);
+        System.out.println("[mcrepl] replaced process control version " + installedVersion
+            + " with " + VERSION + (removedRepls.isEmpty() ? ""
+                : "; uninstalled its resident REPLs " + removedRepls));
+        return new Control.Replacement(installedVersion, removedRepls);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> installedReplIdentities(Map<String, Object> snapshot) {
+        List<String> identities = new ArrayList<String>();
+        Object repls = snapshot.get("installedRepls");
+        if (!(repls instanceof Map)) return identities;
+        Object installed = ((Map<String, Object>) repls).get("installed");
+        if (!(installed instanceof List)) return identities;
+        for (Object record : (List<Object>) installed) {
+            if (record instanceof Map) identities.add(String.valueOf(((Map<String, Object>) record).get("identity")));
+        }
+        return identities;
     }
 }

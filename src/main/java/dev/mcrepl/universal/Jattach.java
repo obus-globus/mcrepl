@@ -26,8 +26,10 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Plain-JRE attach through vendored apangin/jattach 2.2 binaries. */
 final class Jattach {
     private static final String RESOURCE_ROOT = "/META-INF/mcrepl/jattach/";
-    private static final Pattern AGENT_RETURN = Pattern.compile("return code[:=]\\s*(-?\\d+)",
+    private static final Pattern AGENT_RETURN = Pattern.compile("(?:return code:\\s*)?(-?\\d+)",
         Pattern.CASE_INSENSITIVE);
+    /** Windows jattach copies each attach argument into a MAX_PATH buffer, silently truncating. */
+    private static final int WINDOWS_MAX_ARGUMENT = 259;
     private static final Map<String, String> SHA256;
     private static volatile File cachedBinary;
 
@@ -53,25 +55,33 @@ final class Jattach {
         Attacher.Log log)
         throws Exception {
         File binary = extractBinary();
-        String option = agentJar.getCanonicalPath()
-            + (agentArguments == null || agentArguments.isEmpty() ? "" : "=" + agentArguments);
+        String option = agentJar.getCanonicalPath() + "=" + agentArguments;
+        if (binary.getName().endsWith(".exe") && option.length() > WINDOWS_MAX_ARGUMENT) {
+            throw new IllegalStateException("native attach on Windows truncates the agent option string at "
+                + WINDOWS_MAX_ARGUMENT + " characters, but it needs " + option.length()
+                + "; run the injector on a JDK (jdk.attach) or from a shorter JAR path");
+        }
         final int[] agentReturn = {Integer.MIN_VALUE};
+        final boolean[] responseSeen = {false};
         int exit = run(new String[] {
             binary.getAbsolutePath(), pid, "load", "instrument", "false", option
         }, new LineConsumer() {
             @Override
             public void accept(String line) {
                 log.message(line);
-                Matcher match = AGENT_RETURN.matcher(line);
-                if (match.find()) agentReturn[0] = Integer.parseInt(match.group(1));
+                if (responseSeen[0] && agentReturn[0] == Integer.MIN_VALUE) {
+                    Matcher match = AGENT_RETURN.matcher(line.trim());
+                    if (match.matches()) agentReturn[0] = Integer.parseInt(match.group(1));
+                }
+                if (line.startsWith("JVM response code")) responseSeen[0] = true;
             }
         });
         if (exit != 0) throw new IllegalStateException("jattach exited with code " + exit);
+        // POSIX jattach exits with the agent's return code, but Windows jattach exits with the
+        // command status only. The line after the response code carries the agent's result:
+        // "return code: N" from Java 9+ targets, a bare number from Java 8 targets.
         if (agentReturn[0] != Integer.MIN_VALUE && agentReturn[0] != 0) {
             throw new IllegalStateException("agentmain returned " + agentReturn[0]);
-        }
-        if (agentReturn[0] == Integer.MIN_VALUE) {
-            log.message("jattach delivered the load command without reporting an agent return code");
         }
     }
 

@@ -26,7 +26,7 @@ final class JdkAttacher {
         Object machine = attach(pid);
         try {
             invokeVirtualMachine(machine, "loadAgent", new Class<?>[] {String.class, String.class},
-                agentJar.getCanonicalPath(), agentArguments == null ? "" : agentArguments);
+                agentJar.getCanonicalPath(), agentArguments);
         } finally {
             detach(machine);
         }

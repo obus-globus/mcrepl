@@ -8,6 +8,12 @@
     public static void main(java.lang.String[]);
 }
 
+-keep class dev.mcrepl.universal.agent.AgentLauncher {
+    public static void premain(java.lang.String,java.lang.instrument.Instrumentation);
+    public static void agentmain(java.lang.String,java.lang.instrument.Instrumentation);
+}
+
+# Invoked reflectively by AgentLauncher from an isolated payload loader.
 -keep class dev.mcrepl.universal.Bootstrap {
     public static void premain(java.lang.String,java.lang.instrument.Instrumentation);
     public static void agentmain(java.lang.String,java.lang.instrument.Instrumentation);

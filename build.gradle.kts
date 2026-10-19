@@ -67,7 +67,8 @@ sourceSets.main {
 tasks.processResources {
     val version = project.version.toString()
     inputs.property("version", version)
-    filesMatching(listOf("fabric.mod.json", "mcmod.info", "META-INF/mods.toml", "META-INF/neoforge.mods.toml")) {
+    filesMatching(listOf("fabric.mod.json", "mcmod.info", "META-INF/mods.toml", "META-INF/neoforge.mods.toml",
+        "META-INF/mcrepl/payload-version")) {
         expand("version" to version)
     }
 }
@@ -141,8 +142,8 @@ tasks.jar {
             "Implementation-Title" to "mcREPL",
             "Implementation-Version" to project.version,
             "Main-Class" to "dev.mcrepl.universal.Main",
-            "Premain-Class" to "dev.mcrepl.universal.Bootstrap",
-            "Agent-Class" to "dev.mcrepl.universal.Bootstrap",
+            "Premain-Class" to "dev.mcrepl.universal.agent.AgentLauncher",
+            "Agent-Class" to "dev.mcrepl.universal.agent.AgentLauncher",
             "Can-Redefine-Classes" to "true",
             "Can-Retransform-Classes" to "true",
             "FMLModType" to "MOD",
@@ -395,8 +396,11 @@ val verifyUniversalJar by tasks.registering {
                 check(stored.getEntry("dev/mcrepl/universal/Main.class") != null) {
                     "tree-shaken stored JAR lost the CLI entrypoint"
                 }
-                check(stored.getEntry("dev/mcrepl/universal/Bootstrap.class") != null) {
+                check(stored.getEntry("dev/mcrepl/universal/agent/AgentLauncher.class") != null) {
                     "tree-shaken stored JAR lost the agent entrypoint"
+                }
+                check(stored.getEntry("dev/mcrepl/universal/Bootstrap.class") != null) {
+                    "tree-shaken stored JAR lost the agent payload entrypoint"
                 }
                 check(stored.getEntry("dev/mcrepl/universal/loader/ForgeEntrypoint.class") != null) {
                     "tree-shaken stored JAR lost a loader entrypoint"
