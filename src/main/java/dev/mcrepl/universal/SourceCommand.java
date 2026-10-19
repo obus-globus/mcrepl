@@ -50,6 +50,8 @@ final class SourceCommand {
             if ("run".equals(command)) {
                 System.out.println("  --replace                             Atomically replace the same entry class.");
             }
+            System.out.println();
+            System.out.println("Java source options (not accepted with a .mcrepl bundle):");
         } else {
             System.out.println("  --out=<submission.zip>                Required output archive path.");
         }
@@ -197,12 +199,7 @@ final class SourceCommand {
             + "&method=run"
             + "&mode=" + Main.encode(prepared.options.mode)
             + (replace ? "&replace=true" : "");
-        return Main.request(
-            prepared.options.pid,
-            "POST",
-            path,
-            prepared.archive,
-            SubmissionArchive.CONTENT_TYPE);
+        return Main.submitArchive(prepared.options.pid, path, prepared.archive);
     }
 
     private static void write(Prepared prepared) throws Exception {

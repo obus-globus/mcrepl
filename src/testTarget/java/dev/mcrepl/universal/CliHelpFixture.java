@@ -30,6 +30,9 @@ public final class CliHelpFixture {
         check(run.contains("--replace"), "explicit replacement option");
         check(run.contains("run(java.util.Map<String, Object> context)"),
             "managed run context signature");
+        check(run.indexOf("Java source options") > run.indexOf("--replace")
+                && run.indexOf("Java source options") < run.indexOf("--source-namespace="),
+            "source-only options are labeled apart from bundle options");
 
         String toggle = capture("toggle", "--help");
         check(toggle.equals(capture("help", "toggle")), "toggle help aliases");
@@ -59,6 +62,7 @@ public final class CliHelpFixture {
         check(exec.contains("<pid|+>"), "automatic PID syntax");
         check(exec.contains("non-static method requires an accessible no-argument constructor"),
             "instance method contract");
+        check(exec.contains("instrumentation, mixins,"), "context lists the mixins service");
 
         String installed = capture("installed", "--help");
         check(installed.contains("installed <pid|+>"), "installed-list command");

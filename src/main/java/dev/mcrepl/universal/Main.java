@@ -98,8 +98,11 @@ public final class Main {
                 TargetCandidates.resolveActivePid(arguments[1]), path, classBytes));
         } else if ("run".equals(command) && arguments.length >= 3) {
             String[] runArguments = java.util.Arrays.copyOfRange(arguments, 1, arguments.length);
-            if (runArguments[1].endsWith(".mcrepl")) BundleCommand.run(runArguments);
-            else SourceCommand.run(runArguments, true);
+            if (runArguments[1].toLowerCase(java.util.Locale.ROOT).endsWith(".mcrepl")) {
+                BundleCommand.run(runArguments);
+            } else {
+                SourceCommand.run(runArguments, true);
+            }
         } else if ("prepare".equals(command) && arguments.length >= 3) {
             SourceCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), false);
         } else if ("check".equals(command) && arguments.length >= 2) {
@@ -193,6 +196,9 @@ public final class Main {
     }
 
     static boolean ping(String pid) {
+        // request() waits up to two seconds for a discovery record to appear; a JVM without one
+        // is simply not attached, which the UI polls for on a timer.
+        if (!Discovery.exists(pid)) return false;
         try {
             Map<String, Object> response = Json.decodeObject(request(
                 pid, "GET", "/ping", null, "application/octet-stream", 250));
@@ -260,6 +266,14 @@ public final class Main {
             bytes,
             archive ? SubmissionArchive.CONTENT_TYPE : "application/octet-stream",
             0);
+    }
+
+    /**
+     * Posts a submission archive without a read timeout: the target answers with the result or
+     * its own synchronized-execution deadline, which can exceed the status-request timeout.
+     */
+    static String submitArchive(String pid, String path, byte[] archive) throws Exception {
+        return request(pid, "POST", path, archive, SubmissionArchive.CONTENT_TYPE, 0);
     }
 
     static String lifecycleRequest(String pid, String path) throws Exception {
@@ -419,7 +433,8 @@ public final class Main {
         System.out.println("  <method>()");
         System.out.println("  <method>(java.util.Map<String, Object> context)");
         System.out.println("  The method may be static. A non-static method requires an accessible no-argument constructor.");
-        System.out.println("  Context keys include instrumentation, activationModes, runtime, and executionMode.");
+        System.out.println(
+            "  Context keys include instrumentation, mixins, activationModes, runtime, and executionMode.");
         System.out.println("  The returned value is reported as String.valueOf(result).");
         System.out.println("  Persistent REPLs may declare static uninstall(java.util.Map) cleanup.");
     }

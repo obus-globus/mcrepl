@@ -47,9 +47,7 @@ final class BundleCommand {
             + "&method=run"
             + "&mode=" + Main.encode(prepared.options.mode)
             + (replace ? "&replace=true" : "");
-        return Main.request(
-            prepared.pid, "POST", path,
-            selected.submissionArchive, SubmissionArchive.CONTENT_TYPE);
+        return Main.submitArchive(prepared.pid, path, selected.submissionArchive);
     }
 
     static Map<String, Object> requestTarget(String pid) throws Exception {
