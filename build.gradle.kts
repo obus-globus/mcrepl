@@ -310,7 +310,7 @@ val verifyUniversalJar by tasks.registering {
                 "net/neoforged/neoforge/event/TickEvent.class",
                 "net/neoforged/neoforge/event/tick/ServerTickEvent.class",
                 "net/neoforged/neoforge/client/event/ClientTickEvent.class",
-                "dev/mcrepl/universal/hook/HookBridge.class",
+                "dev/mcrepl/universal/hook/HookBridgeV2.class",
                 "org/tukaani/xz/LZMAInputStream.class",
                 "META-INF/versions/9/module-info.class",
                 "module-info.class"
@@ -336,7 +336,7 @@ val verifyUniversalJar by tasks.registering {
                     }
                     val major = ((header[6].toInt() and 0xff) shl 8) or (header[7].toInt() and 0xff)
                     check(major <= 52) { "${entry.name} has class major $major; bridge JAR must be Java 8 (52)" }
-                    if (entry.name == "dev/mcrepl/universal/hook/HookBridge.class") bridgeClassFound = true
+                    if (entry.name == "dev/mcrepl/universal/hook/HookBridgeV2.class") bridgeClassFound = true
                 }
                 check(bridgeClassFound) { "nested hook bridge class is missing" }
             }

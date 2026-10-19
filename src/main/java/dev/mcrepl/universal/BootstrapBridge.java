@@ -8,14 +8,17 @@ import java.util.jar.JarFile;
 
 /** Installs only the tiny JDK-only hook bridge into bootstrap visibility. */
 final class BootstrapBridge {
+    /** Internal name referenced by transformed bytecode; its ABI suffix is explained on the class. */
+    static final String BRIDGE_OWNER = "dev/mcrepl/universal/hook/HookBridgeV2";
+    private static final String BRIDGE_CLASS = BRIDGE_OWNER.replace('/', '.');
     private static final String RESOURCE = "/META-INF/mcrepl/hook-bridge.jar";
-    private static final String BRIDGE_CLASS = "dev.mcrepl.universal.hook.HookBridge";
     private static JarFile bridgeJar;
 
     private BootstrapBridge() {}
 
     static synchronized void install(Instrumentation instrumentation) throws Exception {
-        if (bridgeJar != null) return;
+        // A same-ABI bridge appended by an earlier core of this process is the same contract.
+        if (bridgeJar != null || bootstrapDefines(BRIDGE_CLASS)) return;
         InputStream input = BootstrapBridge.class.getResourceAsStream(RESOURCE);
         if (input == null) throw new IllegalStateException("missing nested bootstrap bridge " + RESOURCE);
         File extracted = File.createTempFile("universal-mcrepl-hook-bridge-", ".jar");
@@ -36,14 +39,22 @@ final class BootstrapBridge {
         JarFile opened = new JarFile(extracted);
         try {
             instrumentation.appendToBootstrapClassLoaderSearch(opened);
-            Class<?> bridge = Class.forName(BRIDGE_CLASS, true, null);
-            if (bridge.getClassLoader() != null) {
+            if (!bootstrapDefines(BRIDGE_CLASS)) {
                 throw new IllegalStateException("hook bridge was not defined by the bootstrap loader");
             }
             bridgeJar = opened;
         } catch (Throwable failure) {
             opened.close();
             throw failure;
+        }
+    }
+
+    private static boolean bootstrapDefines(String name) {
+        try {
+            Class.forName(name, true, null);
+            return true;
+        } catch (ClassNotFoundException absent) {
+            return false;
         }
     }
 }

@@ -35,24 +35,43 @@ public final class LateMixinCallSiteFixture {
 
     private static void verifyBootstrapFallbacks() throws Throwable {
         System.getProperties().remove(LateMixinDispatcher.PROPERTY_KEY);
-        Class<?> bridge = Class.forName("dev.mcrepl.universal.hook.HookBridge");
+        Class<?> bridge = Class.forName(BootstrapBridge.BRIDGE_OWNER.replace('/', '.'));
         Method bootstrap = bridge.getMethod(
             "bootstrap", MethodHandles.Lookup.class, String.class, MethodType.class,
-            Integer.TYPE);
+            Integer.TYPE, Integer.TYPE);
+        int skip = bridge.getField("FAILURE_SKIP").getInt(null);
+        int keepResult = bridge.getField("FAILURE_KEEP_RESULT").getInt(null);
+        int fail = bridge.getField("FAILURE_THROW").getInt(null);
         MethodType referenceType =
             MethodType.methodType(Object.class, Object.class, String.class);
         CallSite reference = (CallSite) bootstrap.invoke(
-            null, MethodHandles.lookup(), "mcrepl$hook", referenceType, Integer.valueOf(7170));
+            null, MethodHandles.lookup(), "mcrepl$hook", referenceType, Integer.valueOf(7170),
+            Integer.valueOf(keepResult));
         MethodHandle invoker = reference.dynamicInvoker();
         Object original = new Object();
         Object retained = (Object) invoker.invokeExact(original, "inactive");
         check(retained == original,
-            "inactive value-producing bridge preserves the original result");
+            "inactive return modifier preserves the original result");
 
         MethodType voidType = MethodType.methodType(Void.TYPE, String.class);
         CallSite noOp = (CallSite) bootstrap.invoke(
-            null, MethodHandles.lookup(), "mcrepl$hook", voidType, Integer.valueOf(7170));
+            null, MethodHandles.lookup(), "mcrepl$hook", voidType, Integer.valueOf(7170),
+            Integer.valueOf(skip));
         noOp.dynamicInvoker().invokeExact("inactive");
+
+        // A replacement shaped like a return modifier, e.g. static int max(int, int), must not
+        // invent its first argument as the result.
+        MethodType replacementType = MethodType.methodType(Integer.TYPE, Integer.TYPE, Integer.TYPE);
+        CallSite replacement = (CallSite) bootstrap.invoke(
+            null, MethodHandles.lookup(), "mcrepl$hook", replacementType, Integer.valueOf(7171),
+            Integer.valueOf(fail));
+        boolean threw = false;
+        try {
+            int ignored = (int) replacement.dynamicInvoker().invokeExact(1, 2);
+        } catch (IllegalStateException expected) {
+            threw = true;
+        }
+        check(threw, "inactive replacement throws instead of guessing a result");
     }
 
     private static void verifyValueCallSites() throws Throwable {

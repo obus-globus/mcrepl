@@ -2,52 +2,71 @@ package dev.mcrepl.universal;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Game-loader bridge used by the ordinary Fabric/Forge startup Mixin. */
+/**
+ * Game-loader bridge used by the loader tick adapters and startup Mixins. The process dispatcher
+ * may belong to another class loader's core, so it is reached only reflectively.
+ */
 public final class ModHookBridge {
-    private static volatile Object cachedServerDispatcher;
-    private static volatile Method cachedServerDrain;
-    private static volatile Object cachedClientDispatcher;
-    private static volatile Method cachedClientDrain;
-    private static volatile boolean reportedFailure;
+    private static final Set<String> reportedFailures =
+        Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private static volatile Binding serverDrain;
+    private static volatile Binding clientDrain;
 
     private ModHookBridge() {}
 
     public static void drainServer() {
-        invoke("drainServer", true);
+        Binding binding = bind(serverDrain, "drainServer");
+        serverDrain = binding;
+        invoke(binding, "drainServer");
     }
 
     public static void drainClient() {
-        invoke("drainClient", false);
+        Binding binding = bind(clientDrain, "drainClient");
+        clientDrain = binding;
+        invoke(binding, "drainClient");
     }
 
-    private static void invoke(String methodName, boolean server) {
+    /** A stopped or replaced dispatcher is never kept, so its core's loader stays collectable. */
+    private static Binding bind(Binding cached, String methodName) {
+        Object dispatcher = System.getProperties().get(MainThreadDispatcher.RENDEZVOUS_KEY);
+        if (dispatcher == null) return null;
+        if (cached != null && cached.dispatcher == dispatcher) return cached;
         try {
-            Object dispatcher = System.getProperties().get(MainThreadDispatcher.RENDEZVOUS_KEY);
-            if (dispatcher == null) return;
-            Object cachedDispatcher = server ? cachedServerDispatcher : cachedClientDispatcher;
-            Method drain = server ? cachedServerDrain : cachedClientDrain;
-            if (dispatcher != cachedDispatcher || drain == null) {
-                drain = dispatcher.getClass().getMethod(methodName);
-                if (server) {
-                    cachedServerDispatcher = dispatcher;
-                    cachedServerDrain = drain;
-                } else {
-                    cachedClientDispatcher = dispatcher;
-                    cachedClientDrain = drain;
-                }
-            }
-            drain.invoke(dispatcher);
-        } catch (InvocationTargetException failure) {
-            reportOnce(failure.getCause() == null ? failure : failure.getCause());
-        } catch (Throwable failure) {
-            reportOnce(failure);
+            return new Binding(dispatcher, dispatcher.getClass().getMethod(methodName));
+        } catch (NoSuchMethodException failure) {
+            report(methodName + " binding", failure);
+            return null;
         }
     }
 
-    private static void reportOnce(Throwable failure) {
-        if (reportedFailure) return;
-        reportedFailure = true;
-        System.err.println("[mcrepl] mod hook bridge disabled by failure: " + failure);
+    private static void invoke(Binding binding, String operation) {
+        if (binding == null) return;
+        try {
+            binding.method.invoke(binding.dispatcher);
+        } catch (InvocationTargetException failure) {
+            report(operation, failure.getCause() == null ? failure : failure.getCause());
+        } catch (Throwable failure) {
+            report(operation, failure);
+        }
+    }
+
+    /** Reports the first failure of each operation; later ticks keep retrying. */
+    private static void report(String operation, Throwable failure) {
+        if (!reportedFailures.add(operation)) return;
+        System.err.println("[mcrepl] mod hook bridge " + operation + " failed (repeats are not reported): " + failure);
+    }
+
+    private static final class Binding {
+        final Object dispatcher;
+        final Method method;
+
+        Binding(Object dispatcher, Method method) {
+            this.dispatcher = dispatcher;
+            this.method = method;
+        }
     }
 }

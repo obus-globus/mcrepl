@@ -163,7 +163,7 @@ public final class LateMixinFrameFixture {
                         check(("(L" + INTERNAL_NAME
                             + ";Ljava/lang/Object;Ljava/lang/Object;D)V").equals(callDescriptor),
                             "typed hook descriptor retains receiver and primitive argument");
-                        check("dev/mcrepl/universal/hook/HookBridge".equals(bootstrap.getOwner()),
+                        check(BootstrapBridge.BRIDGE_OWNER.equals(bootstrap.getOwner()),
                             "typed hook uses bootstrap-visible linker");
                         dynamicCalls[0]++;
                     }

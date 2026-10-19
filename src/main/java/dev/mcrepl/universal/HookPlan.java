@@ -12,7 +12,6 @@ import org.objectweb.asm.Opcodes;
 
 /** A small, evidence-selected method-body-only transformation. */
 final class HookPlan {
-    static final String BRIDGE_OWNER = "dev/mcrepl/universal/hook/HookBridge";
     static final String BRIDGE_DESCRIPTOR = "()V";
 
     final String id;
@@ -451,7 +450,7 @@ final class HookPlan {
                         super.visitCode();
                         super.visitMethodInsn(
                             Opcodes.INVOKESTATIC,
-                            BRIDGE_OWNER,
+                            BootstrapBridge.BRIDGE_OWNER,
                             bridgeMethod,
                             BRIDGE_DESCRIPTOR,
                             false);
@@ -488,7 +487,7 @@ final class HookPlan {
                         String calledDescriptor,
                         boolean isInterface) {
                         if (opcode == Opcodes.INVOKESTATIC
-                            && BRIDGE_OWNER.equals(owner)
+                            && BootstrapBridge.BRIDGE_OWNER.equals(owner)
                             && bridgeMethod.equals(calledName)
                             && BRIDGE_DESCRIPTOR.equals(calledDescriptor)) calls[0]++;
                     }

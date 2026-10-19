@@ -36,10 +36,10 @@ import org.objectweb.asm.TypePath;
 
 /** General reversible post-load-safe Mixin subset used by submitted REPLs. */
 final class LateMixinManager {
-    private static final String BRIDGE_OWNER = "dev/mcrepl/universal/hook/HookBridge";
+    private static final String BRIDGE_OWNER = BootstrapBridge.BRIDGE_OWNER;
     private static final String BRIDGE_METHOD = "bootstrap";
     private static final String BRIDGE_DESCRIPTOR = "(Ljava/lang/invoke/MethodHandles$Lookup;"
-        + "Ljava/lang/String;Ljava/lang/invoke/MethodType;I)Ljava/lang/invoke/CallSite;";
+        + "Ljava/lang/String;Ljava/lang/invoke/MethodType;II)Ljava/lang/invoke/CallSite;";
     private static final Handle BRIDGE_BOOTSTRAP = new Handle(
         Opcodes.H_INVOKESTATIC, BRIDGE_OWNER, BRIDGE_METHOD, BRIDGE_DESCRIPTOR, false);
 
@@ -1274,7 +1274,7 @@ final class LateMixinManager {
                 emitArguments(downstream, hook.handler.getParameterTypes(), 0);
                 downstream.visitInvokeDynamicInsn(
                     "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-                    Integer.valueOf(hook.id));
+                    bridgeArguments(hook));
                 downstream.visitInsn(
                     Type.getType(hook.handler.getReturnType()).getOpcode(Opcodes.IRETURN));
             }
@@ -1339,14 +1339,14 @@ final class LateMixinManager {
         emitArguments(visitor, hook.handler.getParameterTypes(), 0);
         visitor.visitInvokeDynamicInsn(
             "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-            Integer.valueOf(hook.id));
+            bridgeArguments(hook));
     }
 
     private static void emitCaptured(MethodVisitor visitor, Hook hook, int argumentsLocal) {
         emitArguments(visitor, hook.handler.getParameterTypes(), argumentsLocal);
         visitor.visitInvokeDynamicInsn(
             "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-            Integer.valueOf(hook.id));
+            bridgeArguments(hook));
     }
 
     private static void emitModifiedReturn(
@@ -1356,13 +1356,33 @@ final class LateMixinManager {
         emitArguments(visitor, hook.contextTypes(), argumentsLocal);
         visitor.visitInvokeDynamicInsn(
             "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-            Integer.valueOf(hook.id));
+            bridgeArguments(hook));
+    }
+
+    /**
+     * Hook id and the inactive-site behavior, matching HookBridgeV2's FAILURE_* constants. The
+     * bridge cannot link to mcREPL classes, so it receives the failure mode as a constant instead of
+     * inferring it from the call-site type.
+     */
+    private static Object[] bridgeArguments(Hook hook) {
+        int failureMode;
+        switch (hook.failureMode()) {
+            case SWALLOW:
+                failureMode = 0;
+                break;
+            case IDENTITY:
+                failureMode = 1;
+                break;
+            default:
+                failureMode = 2;
+        }
+        return new Object[] { Integer.valueOf(hook.id), Integer.valueOf(failureMode) };
     }
 
     private static void emitRedirect(MethodVisitor visitor, Hook hook) {
         visitor.visitInvokeDynamicInsn(
             "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-            Integer.valueOf(hook.id));
+            bridgeArguments(hook));
     }
 
     private static boolean isReturn(int opcode) {
@@ -1438,13 +1458,9 @@ final class LateMixinManager {
                         String name, String descriptor, Handle bootstrap, Object... arguments) {
                         if (BRIDGE_OWNER.equals(bootstrap.getOwner())
                             && BRIDGE_METHOD.equals(bootstrap.getName())
-                            && BRIDGE_DESCRIPTOR.equals(bootstrap.getDesc())) {
-                            for (Object argument : arguments) {
-                                if (argument instanceof Integer
-                                    && ((Integer) argument).intValue() == hookId) {
-                                    found[0] = true;
-                                }
-                            }
+                            && BRIDGE_DESCRIPTOR.equals(bootstrap.getDesc())
+                            && Integer.valueOf(hookId).equals(arguments[0])) {
+                            found[0] = true;
                         }
                     }
                 };
