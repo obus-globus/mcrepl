@@ -229,8 +229,10 @@ final class UniversalBundle {
             new String(manifestBytes, StandardCharsets.UTF_8));
         requireEquals("mcrepl-universal", string(manifest.get("format"), "manifest format"),
             "manifest format");
-        if (number(manifest.get("schema"), "manifest schema") != SCHEMA) {
-            throw new IllegalArgumentException("unsupported bundle schema " + manifest.get("schema"));
+        int schema = number(manifest.get("schema"), "manifest schema");
+        if (schema != SCHEMA) {
+            throw new IllegalArgumentException("unsupported bundle schema " + schema + " (this mcREPL reads "
+                + SCHEMA + "); rebuild the bundle from its source with `build`");
         }
         requireText(string(manifest.get("toolVersion"), "tool version"), "tool version", 128);
         requireSha256(string(manifest.get("sourceSha256"), "source SHA-256"), "source SHA-256");

@@ -31,6 +31,8 @@ public final class Main {
         }
     };
 
+    private static final long MAX_AGENT_JAR_BYTES = 64L * 1024 * 1024;
+
     private Main() {}
 
     public static void main(String[] arguments) throws Exception {
@@ -154,7 +156,8 @@ public final class Main {
         byte[] previousDiscovery = discoveryFile.isFile()
             ? Files.readAllBytes(discoveryFile.toPath()) : null;
         Discovery.delete(discoveryFile);
-        File jar = ownJar();
+        File source = ownJar();
+        File jar = immutableAgentCopy(source);
         final ProgressListener listener = progress;
         Attacher.Log log = new Attacher.Log() {
             @Override
@@ -179,7 +182,8 @@ public final class Main {
         if (!token.equals(discovery.getProperty("token"))) {
             throw new IllegalStateException("discovery token differs from the attach token");
         }
-        progress.message("attached pid=" + pid + " jar=" + jar.getCanonicalPath());
+        progress.message("attached pid=" + pid + " jar=" + source.getCanonicalPath()
+            + " copy=" + jar.getCanonicalPath());
         progress.message("discovery=" + discoveryFile.getCanonicalPath());
         String info = request(pid, "GET", "/target", null);
         long inspected = System.nanoTime();
@@ -325,6 +329,20 @@ public final class Main {
             throw new IllegalStateException("run this command from the built universal JAR, not " + location);
         }
         return location;
+    }
+
+    /**
+     * The target JVM reads an attached JAR lazily for as long as it runs, so a core attached
+     * straight from mcrepl.jar breaks once that file is rebuilt or replaced in place. It attaches
+     * an immutable content-addressed copy in the per-user cache instead.
+     */
+    private static File immutableAgentCopy(File jar) throws Exception {
+        InputStream input = Files.newInputStream(jar.toPath());
+        try {
+            return new ArtifactCache(ArtifactCache.defaultRoot()).importStream(input, MAX_AGENT_JAR_BYTES);
+        } finally {
+            input.close();
+        }
     }
 
     private static byte[] readAll(InputStream input) throws IOException {

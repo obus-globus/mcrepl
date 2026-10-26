@@ -99,7 +99,32 @@ public final class TargetIdentityFixture {
         } catch (Exception failure) {
             throw new AssertionError("constant server version boundary failed", failure);
         }
+        verifyUnionBackingJar();
         System.out.println("PASS: target identity hook profile and dynamic lanes");
+    }
+
+    private static void verifyUnionBackingJar() {
+        try {
+            java.nio.file.Path directory = java.nio.file.Files.createTempDirectory("mcrepl union #fixture");
+            java.io.File jar = directory.resolve("mod a.jar").toFile();
+            try {
+                java.nio.file.Files.write(jar.toPath(), new byte[0]);
+                String key = "union:" + jar.toURI().getRawPath();
+                java.io.File resolved = TargetIdentity.unionBackingJar(key + "%2342!/");
+                if (resolved == null || !resolved.getCanonicalFile().equals(jar.getCanonicalFile())) {
+                    throw new AssertionError("union jar was not resolved to its backing file: " + resolved);
+                }
+                if (TargetIdentity.unionBackingJar(key + "!/") != null
+                    || TargetIdentity.unionBackingJar(key.replace("mod%20a", "absent") + "%231!/") != null) {
+                    throw new AssertionError("malformed or absent union jar was resolved");
+                }
+            } finally {
+                jar.delete();
+                directory.toFile().delete();
+            }
+        } catch (java.io.IOException failure) {
+            throw new AssertionError("union jar fixture failed", failure);
+        }
     }
 
     public static final class FakeNeoVersionInfo {}

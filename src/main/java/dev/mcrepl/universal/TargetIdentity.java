@@ -36,7 +36,8 @@ import org.objectweb.asm.Opcodes;
 
 /** Fail-closed target identity and typed artifact-origin evidence. */
 final class TargetIdentity {
-    private static final int MAX_ORIGINS = 256;
+    /** Large modpacks exceed several hundred jars; matches the CLI's attached classpath limit. */
+    private static final int MAX_ORIGINS = 4096;
     private static final Set<String> KNOWN_GAME_CLASSES = Collections.unmodifiableSet(
         new LinkedHashSet<String>(Arrays.asList(
             "net.minecraft.server.MinecraftServer",
@@ -499,16 +500,38 @@ final class TargetIdentity {
                 return fromFile(new File(url.toURI()), evidence);
             } catch (Exception ignored) {}
         }
-        Map<String, Object> result = new LinkedHashMap<String, Object>();
-        String identifier = normalizedIdentifier(url.toExternalForm());
         String protocol = url.getProtocol() == null ? "" : url.getProtocol().toLowerCase(Locale.ROOT);
-        String kind = "jar".equals(protocol) || identifier.contains("!/") ? "nested-jar"
-            : "union".equals(protocol) ? "virtual" : "loader-container";
+        String identifier = normalizedIdentifier(url.toExternalForm());
+        if ("union".equals(protocol)) {
+            File backing = unionBackingJar(identifier);
+            if (backing != null) return fromFile(backing, evidence);
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        String kind = "union".equals(protocol) ? "virtual"
+            : "jar".equals(protocol) || identifier.contains("!/") ? "nested-jar" : "loader-container";
         result.put("kind", kind);
         result.put("identifier", identifier);
         result.put("evidence", evidence);
         result.put("materialized", Boolean.FALSE);
         return result;
+    }
+
+    /**
+     * securejarhandler's union filesystem (the module layers of modern Forge and NeoForge) names
+     * each jar {@code union:<encoded jar path>%23<filesystem index>!/}; that jar on disk is the
+     * path-backed origin.
+     */
+    static File unionBackingJar(String identifier) {
+        if (!identifier.startsWith("union:") || !identifier.endsWith("!/")) return null;
+        String key = identifier.substring("union:".length(), identifier.length() - 2);
+        int index = key.lastIndexOf("%23");
+        if (index <= 0 || !key.substring(index + 3).matches("[0-9]+")) return null;
+        try {
+            File jar = new File(new URI("file:" + key.substring(0, index)));
+            return jar.isFile() ? jar : null;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static String normalizedIdentifier(String identifier) {

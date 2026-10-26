@@ -87,6 +87,12 @@ a newer Mixin API) triggers the same attach automatically: a same-version core o
 Instrumentation, while a core of a different or unknown version is replaced, and the CLI first warns
 which resident REPLs that removes.
 
+The JVM reads an attached JAR lazily for as long as it runs, so `attach` hands it an immutable
+content-addressed copy from the per-user cache rather than `mcrepl.jar` itself; rebuilding or
+replacing `mcrepl.jar` while a game runs is safe. A core attached by 0.4.8 or earlier reads the
+original path: overwriting that file in place breaks the old core's later stop or replacement, so
+replace such a JAR only while its game is closed.
+
 The promoted CLI can also compile and submit a Java source file, including its sibling and nested
 classes:
 

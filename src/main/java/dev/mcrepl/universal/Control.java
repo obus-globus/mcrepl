@@ -140,6 +140,16 @@ public final class Control implements DynamicMBean {
             busy.put("installedRepls", installedReplManager.snapshot());
             return busy;
         }
+        try {
+            return restoreHooksWhileStopping();
+        } catch (RuntimeException | Error failure) {
+            // A failure that escapes restoration must not wedge the lifecycle in stopping.
+            installedReplManager.resumeAfterFailedStop();
+            throw failure;
+        }
+    }
+
+    private Map<String, Object> restoreHooksWhileStopping() {
         boolean replsRestored = stopInstalledRepls();
         if (!replsRestored || !installedReplManager.isEmpty()) {
             installedReplManager.resumeAfterFailedStop();
