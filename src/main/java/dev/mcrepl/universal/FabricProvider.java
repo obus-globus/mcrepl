@@ -302,8 +302,25 @@ final class FabricProvider {
         ArtifactCache.Resolved artifact = cache.fetch(
             provider, "intermediary/" + version, url, "SHA-256", sha256,
             ArtifactCache.MAX_METADATA_BYTES, offline, refresh);
-        NameMappings mappings = NameMappings.parseTinyV1(
-            MappingArtifacts.readTiny(artifact.file, label + " Intermediary"));
+        return intermediaryBridge(
+            provider, engineVersion, label, MappingArtifacts.readTiny(artifact.file, label + " Intermediary"),
+            artifact.sha256, version, side, cache, offline, refresh, verbose);
+    }
+
+    /** Builds the bridge from Tiny v1 text taken from the pinned artifact named by {@code artifactSha256}. */
+    static IntermediaryBridge intermediaryBridge(
+        String provider,
+        String engineVersion,
+        String label,
+        String tiny,
+        String artifactSha256,
+        String version,
+        String side,
+        ArtifactCache cache,
+        boolean offline,
+        boolean refresh,
+        boolean verbose) throws Exception {
+        NameMappings mappings = NameMappings.parseTinyV1(tiny);
         if (mappings.classCount() == 0 || mappings.methodCount() == 0) {
             throw new IOException(label + " Intermediary mappings are empty for " + version);
         }
@@ -315,12 +332,12 @@ final class FabricProvider {
         report.put("provider", provider);
         report.put("minecraftVersion", version);
         report.put("side", side);
-        report.put("artifactSha256", artifact.sha256);
+        report.put("artifactSha256", artifactSha256);
         report.put("officialJarSha256", officialSha256);
         String preparedKey = engineVersion + "\nportable-intermediary\n" + version + '\n' + side + '\n'
-            + officialSha256 + '\n' + artifact.sha256;
+            + officialSha256 + '\n' + artifactSha256;
         return new IntermediaryBridge(
-            distribution.gameJar, mappings, artifact.sha256, report,
+            distribution.gameJar, mappings, artifactSha256, report,
             cache, preparedKey, label + ' ' + side + " intermediary JAR for " + version, verbose);
     }
 

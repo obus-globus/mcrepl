@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.mcrepl"
-version = "0.4.9"
+version = "0.4.10"
 
 repositories {
     mavenCentral()
@@ -727,6 +727,16 @@ tasks.register<JavaExec>("verifyLegacyFabricProvider") {
     classpath = sourceSets["testTarget"].runtimeClasspath
     mainClass.set("dev.mcrepl.universal.LegacyFabricProviderFixture")
     args(layout.buildDirectory.dir("test-legacy-fabric-validation-cache").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("verifyLegacyFabricSources") {
+    dependsOn(tasks.named("compileTestTargetJava"))
+    group = "verification"
+    description = "Opt-in live proof that the pinned upstream Legacy Fabric Tiny sources match the Maven JARs."
+    classpath = sourceSets["testTarget"].runtimeClasspath
+    mainClass.set("dev.mcrepl.universal.LegacyFabricSourceFixture")
+    args(project.findProperty("mcreplTestCache")?.toString()
+        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
 }
 
 tasks.register<JavaExec>("verifyNeoForgeProvider") {
