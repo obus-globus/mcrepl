@@ -8,3 +8,10 @@
 *.iml
 /.vscode/
 /out/
+/gradle.properties
+/bin/
+.project
+.classpath
+/.settings/
+.DS_Store
+hs_err_pid*

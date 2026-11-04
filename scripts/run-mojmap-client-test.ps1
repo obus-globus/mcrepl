@@ -27,8 +27,8 @@ $integratedSource = Join-Path $projectRoot $integratedSourceRelative
 
 if ($Fabric -and $Version -ne '1.21.4') { throw 'The owned Fabric client fixture currently supports 1.21.4.' }
 
-$Java = if ($Version -eq '1.21.4') { $Java21 } else { $Java17 }
-if (Test-Path -LiteralPath (Assert-JavaHome $Java 'Java' 'JAVA25_HOME') -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
+$Java = if ($Version -eq '1.21.4') { Assert-JavaHome $Java21 'Java21' 'JAVA21_HOME' } else { Assert-JavaHome $Java17 'Java17' 'JAVA17_HOME' }
+if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
 if (Test-Path -LiteralPath (Assert-JavaHome $CliJava 'CliJava' 'JAVA25_HOME') -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
 foreach ($required in @($Java, $CliJava, $jar, $source, $openIntegratedSource, $integratedSource,
         (Join-Path $client 'client.jar'),
