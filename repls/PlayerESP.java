@@ -13,7 +13,8 @@ import java.util.Optional;
 
 /**
  * Installs a red three-dimensional bounding box around every other client-side player.
- * Use `mcrepl uninstall <pid|+> PlayerESP` to remove it and restore the transformed class.
+ * Use `java -jar mcrepl.jar uninstall <pid|+> PlayerESP` to remove it and restore the transformed
+ * class.
  */
 @ReplTarget(
     versions = "[1.7.10,26.3]",

@@ -6,7 +6,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Declares the execution lane a REPL entry class needs: {@code async}, {@code client-main}, or
+ * Declares the execution mode a REPL entry class needs: {@code async}, {@code client-main}, or
  * {@code server-main}. The CLI and graphical injector read it from the compiled entry class and
  * use it whenever no explicit {@code --mode} is given.
  */

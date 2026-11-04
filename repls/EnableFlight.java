@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft;
 
 /**
  * Grants the local player permission to start flying without sending an abilities packet.
- * Run this on the client main thread. A later server abilities update may revoke the permission.
+ * Run this on the client main thread.
  */
 @ReplTarget(
     versions = "[1.7.10,26.3]",

@@ -40,12 +40,12 @@ final class SourceCommand {
         System.out.println();
         System.out.println("Options:");
         if (execute) {
-            System.out.println("  --mode=async|client-main|server-main  Execution lane; default: the entry class's");
+            System.out.println("  --mode=async|client-main|server-main  Execution mode; default: the entry class's");
             System.out.println("                                         @ReplMode, else async.");
             if ("run".equals(command)) {
                 System.out.println("  --replace                             Atomically replace the same entry class;");
                 System.out.println("                                         without --mode or @ReplMode it keeps the");
-                System.out.println("                                         installed generation's lane.");
+                System.out.println("                                         installed generation's mode.");
             }
             System.out.println();
             System.out.println("Java source options (not accepted with a .mcrepl bundle):");
@@ -66,8 +66,8 @@ final class SourceCommand {
         if (execute) {
             System.out.println();
             System.out.println("The entry class must declare run() or run(java.util.Map<String, Object> context).");
-            System.out.println("Annotate it with @dev.mcrepl.api.ReplMode(\"client-main\") (or another lane) to");
-            System.out.println("declare the lane it needs; bundles and dropped files honor it too.");
+            System.out.println("Annotate it with @dev.mcrepl.api.ReplMode(\"client-main\") (or another mode) to");
+            System.out.println("declare the execution mode it needs; bundles and dropped files honor it too.");
         }
         System.out.println();
         System.out.println("Mapped source data is downloaded on demand and cached; it is not embedded in mcrepl.jar.");

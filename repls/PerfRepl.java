@@ -20,12 +20,12 @@ import perfrepl.ProfiledSectionRenderDispatcher;
 import perfrepl.ReusingPoseStack;
 
 /**
- * First payload-owned chunk-renderer prototype.
+ * Replaces Vanilla's chunk-section renderer with a payload-owned subclass that profiles it.
  *
- * This deliberately preserves Vanilla rendering behavior. It proves the
- * constructor/factory migration, ordinary stateful sidecar classes, packaged
- * resources, hot virtual overrides, measurements, and clean restoration needed
- * before replacing individual chunk compilation stages with faster algorithms.
+ * Rendering goes through Vanilla's own code. The REPL redirects the dispatcher constructor to
+ * its sidecar subclass, keeps profiling state in ordinary fields, loads a packaged resource,
+ * overrides the section compiler through an ordinary virtual call, measures scheduling and
+ * compile time, and restores the Vanilla renderer on uninstall.
  */
 @ReplTarget(
     versions = "1.21.3",

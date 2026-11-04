@@ -50,12 +50,14 @@ Building needs:
   stored wrapper jar, and the Java 8 toolchain runs the verification fixtures that execute the
   built jars on Java 8. Gradle locates them through its toolchain auto-detection (`JAVA_HOME` and
   common installation directories), or through `org.gradle.java.installations.paths` or
-  `org.gradle.java.installations.fromEnv=JAVA8_HOME,JAVA17_HOME` in `gradle.properties`; the
-  build has no toolchain download, so install both before building.
+  `org.gradle.java.installations.fromEnv=JAVA8_HOME,JAVA17_HOME`, set either on the command line
+  with `-P` or in a local, gitignored `gradle.properties`; the build has no toolchain download, so
+  install both before building.
 
 Compilation itself runs on the Gradle JDK and targets Java 8 bytecode with `--release 8`.
-CI (`.github/workflows/build-and-test.yml`) installs Temurin 8 and 25, runs
-`./gradlew prepareMcRepl inspectUniversalJar`, and then runs the JRE attach matrix.
+CI (`.github/workflows/build-and-test.yml`) installs Temurin 8, 17, and 25, runs
+`./gradlew -Porg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64,JAVA_HOME_17_X64 prepareMcRepl inspectUniversalJar`,
+and then runs the JRE attach matrix.
 
 ```powershell
 .\gradlew.bat clean prepareMcRepl inspectUniversalJar
@@ -78,11 +80,10 @@ dynamic attach. The selected instance also shows its resident REPLs with per-ent
 buttons. Drop one or more `.mcrepl` bundles or `.java` sources anywhere on the window to attach when
 needed and process them in order. A new identity installs, a changed payload of the same identity
 updates through a serialized replacement, and dropping the identical installed payload toggles it off.
-Preparation failures preserve the old installation; if the new `run` fails after the old installation
-has been removed, the old installation is not restored. If no instance is
+Preparation failures preserve the old installation. If no instance is
 available yet, the drop stays queued while the window waits; when several instances are available,
-it waits for an explicit selection. Drops run in the lane the entry class declares with
-`@ReplMode`; a replacement without one keeps the installed generation's lane, and anything else
+it waits for an explicit selection. Drops run in the execution mode the entry class declares with
+`@ReplMode`; a replacement without one keeps the installed generation's mode, and anything else
 runs `async`. Dropped Java source requires a compiler in the GUI's Java
 runtime, while precompiled bundles remain JRE-safe. Explicit commands remain available:
 
@@ -156,17 +157,16 @@ There is no descriptor or alternate project mode. The entry file alone owns `@Re
 `@SourceMapping`; `@Ver` may specialize declarations in every Java file. Source/resource paths and
 bytes form the deterministic source hash. Symlinks, unsafe/case-colliding paths, and unbounded
 payloads are rejected. Resources are available through the retained submission class loader
-(`getResource`, `getResources`, and `getResourceAsStream`); carrying one does not itself register it
-with Minecraft's resource manager.
+(`getResource`, `getResources`, and `getResourceAsStream`).
 Running an annotated entry `.java` directly against an attached instance specializes the entire
 graph for that instance and uses its selected source mapping automatically. `@ReplTarget` may be
 imported or fully qualified, and an explicit `@SourceMappings({...})` container is honored. An
 explicit conflicting `--source-namespace` or `--minecraft` is rejected; a matching one is accepted.
 
-An entry class may declare its execution lane with `@dev.mcrepl.api.ReplMode("client-main")`
-(or `server-main`/`async`). `run`, `toggle`, and dropped files choose the lane as: explicit
+An entry class may declare its execution mode with `@dev.mcrepl.api.ReplMode("client-main")`
+(or `server-main`/`async`). `run`, `toggle`, and dropped files choose the mode as: explicit
 `--mode`, else `@ReplMode`, else (for a `--replace` or replacing drop) the installed generation's
-lane, else `async`. The shipped REPLs declare `client-main`, so their commands need no `--mode`.
+mode, else `async`. The shipped REPLs declare `client-main`, so their commands need no `--mode`.
 
 `candidates` is the CLI form of the graphical injector's filtered process view: it lists JVMs
 classified as likely Minecraft plus processes where mcREPL is already active. `candidates --all`
@@ -199,8 +199,7 @@ java -jar mcrepl.jar build repls/EnableFlight.java
 java -jar mcrepl.jar run <pid> repls/EnableFlight.mcrepl
 ```
 
-It changes only the local allow-flight ability and sends no packet. The server remains authoritative
-and a later abilities sync can clear the change.
+It changes only the local allow-flight ability and sends no packet.
 
 [`repls/PlayerESP.java`](repls/PlayerESP.java) demonstrates persistent post-load hooks. It uses one
 source file and typed API branches to draw player AABBs across the same complete client catalog.
@@ -235,18 +234,18 @@ java -jar mcrepl.jar run <pid|+> repls/Fullbright.mcrepl
 java -jar mcrepl.jar uninstall <pid|+> Fullbright
 ```
 
-[`repls/PerfRepl.java`](repls/PerfRepl.java) is the first payload-owned chunk-renderer prototype.
+[`repls/PerfRepl.java`](repls/PerfRepl.java) replaces Vanilla's chunk-section renderer with a
+payload-owned subclass that profiles it.
 Its convention-discovered sidecar subclasses Vanilla's `SectionRenderDispatcher`, keeps profiling
 state in ordinary fields, and loads a packaged backend marker. An exact constructor redirect makes
 future dispatchers use that subclass; transactional post-install activation rebuilds an active
 renderer only after the redirect is visible. Uninstall restores the constructor first and then
-rebuilds Vanilla state. The current prototype deliberately delegates rendering unchanged while
-measuring scheduling, actual section-compile time and failures, synchronous rebuild, and
-upload-drain seams. Its payload-owned compiler is installed once during dispatcher construction,
+rebuilds Vanilla state. It renders through Vanilla's own code while measuring scheduling, actual
+section-compile time and failures, synchronous rebuild, and upload-drain seams. Its payload-owned compiler is installed once during dispatcher construction,
 so compilation profiling is an ordinary virtual call with no per-compile reflection, Mixin
 callback, or side-state lookup. Installation's renderer rebuild immediately supplies a real
-visible-section workload. The first real optimization independently adapts Embeddium's reusable
-pose-stack strategy: each section compile receives a payload-owned stack that recycles its pose and
+visible-section workload. Its pose-stack optimization adapts Embeddium's reusable pose-stack
+strategy: each section compile receives a payload-owned stack that recycles its pose and
 matrix objects instead of allocating them once per rendered block. Unsafe entries are discarded
 when an operation can change Pose's hidden trusted-normal state, while the section compiler's
 translate-only path remains allocation-free after the first entry at each stack depth. A controlled
@@ -264,13 +263,13 @@ java -jar mcrepl.jar run <pid> repls/PerfRepl.mcrepl
 java -jar mcrepl.jar uninstall <pid> PerfRepl
 ```
 
-Its `dev.mcrepl.api.mixin` annotations intentionally implement a small post-classload-safe subset,
-not arbitrary Sponge Mixin compatibility. `@Inject` adds exact static `void` handlers at `HEAD` or
+The `dev.mcrepl.api.mixin` annotations implement a small set of operations that apply safely to
+classes the game has already loaded. `@Inject` adds exact static `void` handlers at `HEAD` or
 normal `TAIL` of a concrete instance or static `void` method (use `@ModifyReturn` for value-returning
 methods); `@Replace` replaces a concrete instance/static method with an exact-typed handler;
 `@ModifyReturn` filters every normal non-void return; and `@Redirect` replaces explicitly selected
 instance/static invocations, field operations, or canonical `NEW`/`DUP`/constructor allocations.
-Redirects name an exact typed owner/operation and must choose an ordinal or `all = true`; malformed
+Redirects name an exact typed owner/operation plus an ordinal or `all = true`; malformed
 or unpaired allocation flows fail before retransformation. Value handlers use allocation-free
 exact typed call sites: return modifiers retain the original result on failure, while replacements
 and redirects propagate rather than fabricate one. Handlers remain in the submitted child class
@@ -291,8 +290,9 @@ also works). `help mappings status` documents the mapping catalog filters.
 dynamic Vanilla policy as JSON. All 32 stable pre-Mojmap Vanilla releases have exact pinned catalog
 entries: all 32 have Feather profiles, and 21 also have MCP profiles.
 Later exact Vanilla filters resolve only official manifest/version
-metadata, report client/server availability and live-certification state, and do not download the
-game JAR. It accepts `--cache`, `--offline`, and `--refresh`.
+metadata and report client/server availability plus which sides have run live
+(`dedicatedServerLiveCertified`, `clientLiveCertified`, `integratedServerLiveCertified`), without
+downloading the game JAR. It accepts `--cache`, `--offline`, and `--refresh`.
 
 Cross-loader mappings are composed as a directed, weighted graph rather than a table of
 source/loader pairs. Version-qualified source providers independently register edges such as
@@ -307,10 +307,10 @@ those profiles report zero mapping steps. `mappings status` reports both the res
 its edge IDs, while verbose compilation reports `graphPath`, `graphCost`, and compact per-edge
 providers.
 
-An explicit `--minecraft` fills in or confirms the target version. Vanilla providers prove it
-against official artifact hashes, and Forge accepts it when the runtime namespace proves the SRG
-generation but not the version. Fabric, Legacy Fabric, and NeoForge require the loader-reported
-version; there `--minecraft` can only confirm it.
+An explicit `--minecraft` fills in or confirms the target version. Vanilla providers check it
+against official artifact hashes, and Forge accepts it when the runtime namespace identifies the SRG
+generation but not the version. Fabric, Legacy Fabric, and NeoForge use the loader-reported
+version; there `--minecraft` confirms it.
 
 `runtime` source uses the target's native namespace. Attached `runtime` compilation automatically
 references path-backed target game/mod classpath entries and records their paths and hashes as a
@@ -318,15 +318,15 @@ target snapshot keyed by target identity and ordered paths; later compiles reuse
 hash while its size and modification time are unchanged, and the ABI key depends only on content.
 `--classpath=<paths>` adds explicit dependencies. Non-addressable virtual/nested
 loader origins are reported rather than silently omitted. Mapped namespaces (`mojmap`, `yarn`,
-`mcp`, `feather`) compile against the provider's Minecraft classes plus `--classpath` only; the
-target's mods are not on that classpath. The first friendly-name provider accepts any exact Vanilla version in the
+`mcp`, `feather`) compile against the provider's Minecraft classes plus the `--classpath`
+entries. The Mojmap provider accepts any exact Vanilla version in the
 official manifest that publishes the requested side's Mojmap mappings, plus named 26.1+ identity
 distributions. It resolves official Mojang metadata
 and ProGuard mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game
 artifact and libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.1+ artifacts use an explicit identity profile without a redundant generated
 JAR. An integrated server continues to use the client distribution's compile artifact while
-execution independently selects the client or server lane. Twenty-one of the 32 stable releases
+execution independently selects the client or server thread. Twenty-one of the 32 stable releases
 before Mojmap availability have exact pinned MCP profiles: 15 reuse authenticated Forge/MCP mapping
 bundles without introducing Forge runtime code, while six use loader-neutral MCP/MCPConfig SRG
 archives. The provider generates side-correct MCP and SRG intermediates, then remaps submissions
@@ -341,9 +341,8 @@ Tiny v1 artifacts; 1.14–1.14.3 layer exact Yarn mappings because official Mojm
 while 1.14.4 onward accept Mojmap. Named 26.1+ distributions use the loader-reported
 official/Mojmap identity path. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`. Yarn profiles
 generate side-correct named compile JARs through Tiny v2 and remap submissions back to Intermediary.
-The provider exposes Minecraft
-classes; Fabric API, loader-development artifacts, and target mods join the compile classpath
-through `--classpath`. The friendly default for 26.1+ is Mojmap. Every one of the 16 Legacy Fabric combinations in
+The provider's compile classpath holds the Minecraft classes, and `--classpath` adds Fabric API,
+loader-development artifacts, and target mods. The friendly default for 26.1+ is Mojmap. Every one of the 16 Legacy Fabric combinations in
 the generated release inventory, from 1.7.10 through 1.13.2, has an exact checksum-pinned Legacy
 Yarn/Intermediary profile. The provider generates named compile JARs from each authenticated target
 Intermediary artifact, adds the official distribution's libraries (so Mojang metadata and libraries
@@ -358,13 +357,13 @@ classic SRG, compressed SRG, and TSRG1 with checksum-pinned stable MCP names. Ve
 1.16.5 compile Mojmap through TSRG1, and 1.17.1 through 1.20.4 use official TSRG2. Forge 50 / Minecraft
 1.20.6 switched its production runtime to Mojmap, so every generated release from there onward uses
 an explicit Mojmap identity plan. Every required Forge artifact, userdev-declared MCPConfig, and
-name overlay is checksum-pinned. This covers the core Minecraft ABI, and compile inputs are
-reported as unpatched Minecraft classes.
+name overlay is checksum-pinned. The compile classpath holds the release's Minecraft classes, and
+`--classpath` adds Forge and mod jars.
 
 Universal source uses `@ReplTarget`, optional repeatable `@SourceMapping`, and member-level `@Ver`
 annotations from `dev.mcrepl.api`. `check` source-specializes, compiles, and dry-remaps every selected
 stable catalog target without launching Minecraft; `--minecraft=<exact-version>` narrows `check` to
-that version across all available loaders for a fast boundary loop. `build` performs the same proof
+that version across all available loaders for a fast boundary loop. `build` performs the same checks
 and writes a deterministic, source-free, whole-stream XZ/LZMA2 `.mcrepl` bundle; identical class and
 resource bytes are content-addressed once across all target variants. Its default output is beside
 the `.java` file. The
@@ -402,33 +401,30 @@ receives its options, classpath, and sources through an `@argfile`, so large mod
 below command-line limits); attachment and
 raw-class execution run on a JRE.
 
-The injector does not require a JDK. It first uses the JDK Attach API reflectively when available,
+The injector runs on a JRE. It first uses the JDK Attach API reflectively when available,
 including across Java generations, and falls back to the current platform's bundled,
 checksum-pinned jattach 2.2 binary when that API is absent or fails before the agent loaded. Once
 the target reports that the agent loaded or ran (`AgentLoadException`/`AgentInitializationException`),
-the failure is reported instead of running the agent a second time through jattach. On Windows,
-jattach truncates the agent option string at 259 characters, so a longer one is refused with an
-explicit error. This supports plain JRE
-launchers and cross-Java attachment without relaunching through the target runtime. It still
-respects HotSpot's normal attach permissions and cannot override an explicitly disabled attach
-mechanism. Discovery records are stored in the per-user directory `<java.io.tmpdir>/mcrepl-<user>`.
+the failure is reported instead of running the agent a second time through jattach. This supports
+plain JRE launchers and cross-Java attachment without relaunching through the target runtime, and
+it follows HotSpot's attach permissions. Discovery records are stored in the per-user directory `<java.io.tmpdir>/mcrepl-<user>`.
 If mcREPL activation fails during mod construction, the error is logged and the game keeps starting
 without mcREPL; a later attach can still activate it.
 
 Each attach rotates the bearer token and supplies an explicit discovery path to the target, so
 injector and game may use different `java.io.tmpdir` values. Discovery updates use owner-only POSIX
-permissions or Windows ACLs and atomic replacement. Set `-Dmcrepl.jattach.dir=<directory>` (on a
-filesystem that allows execution) on the injector when the system temporary filesystem is mounted
-`noexec`; native attach is bounded to 30 seconds.
+permissions or Windows ACLs and atomic replacement. `-Dmcrepl.jattach.dir=<directory>` on the
+injector selects the directory that receives the extracted jattach binary; native attach is bounded
+to 30 seconds.
 
-Synchronized work is cancellable only while queued. If its timeout expires after Minecraft's thread
-has begun executing it, the response is HTTP 504 with `executionState=running-result-unknown`; the
-code may still be running and must not be blindly retried. Asynchronous execution has no
-deadline. Transport and snippet executors are separate: at most two execution requests may run or
-wait at once, and further ones receive HTTP 503 with `code=execution-busy` before being submitted.
-Uninstall has its own single admission slot (`code=uninstall-busy` when taken), so even two
-nonterminating snippets cannot block an uninstall, and transport workers stay available for
-authenticated status/stop requests.
+Synchronized work that is still queued when its timeout expires is cancelled. When the timeout
+expires after Minecraft's thread has begun executing it, the response is HTTP 504 with
+`executionState=running-result-unknown` and the code runs to completion on that thread.
+Asynchronous execution runs without a deadline. Transport and snippet executors are separate: at
+most two execution requests may run or wait at once, and further ones receive HTTP 503 with
+`code=execution-busy` before being submitted. Uninstall has its own single admission slot
+(`code=uninstall-busy` when taken), so an uninstall is admitted while two snippets are running, and
+transport workers stay available for authenticated status/stop requests.
 Managed asynchronous cleanup uses a separate bounded lifecycle executor and the same 120-second
 deadline; a started timeout is reported as `cleanup-running-result-unknown` while its installation
 record remains in progress.
@@ -437,8 +433,8 @@ and dropped files all wait for the target's structured result or its 120-second
 synchronized-execution deadline. This also lets startup-agent
 requests survive long resource reloads before the first usable client tick.
 Ordinary attach and asynchronous submissions do not transform Minecraft classes. A synchronized
-server-main or client-main hook is selected and installed lazily by the first request for that lane,
-then reused by later requests. A submission using mcREPL Mixins explicitly opts into post-load class
+server-main or client-main hook is selected and installed lazily by the first request for that
+execution mode, then reused by later requests. A submission using mcREPL Mixins explicitly opts into post-load class
 retransformation. Persistent submissions are retained under their entry-class identity and may
 declare `public static uninstall(Map<String, Object>)` for payload-owned cleanup. `stop` removes
 installed submissions before every mcREPL transformer, retransforms the affected targets,
@@ -450,7 +446,7 @@ When payload state must be rebuilt only after its staged hooks are visible,
 runs `afterInstall` in the same execution mode. Callback failure rolls the hooks back and runs the
 payload's ordinary optional cleanup.
 
-Run the focused mod-only capability-upgrade and post-load-hook lifecycle proof:
+Run the focused mod-only capability-upgrade and post-load-hook lifecycle test:
 
 ```powershell
 .\scripts\run-late-mixin-upgrade-test.ps1 -Java C:\path\to\current-jdk\bin\java.exe
@@ -458,9 +454,10 @@ Run the focused mod-only capability-upgrade and post-load-hook lifecycle proof:
 
 ## Verification
 
-The scripts under `scripts/` are PowerShell 7 scripts for Windows: they call `gradlew.bat` and the
-`bin\java.exe` of each JDK they are given. A JDK parameter accepts a JDK directory or a `java`
-executable. The server and matrix scripts take their JDKs as explicit `-Java8`, `-Java17`,
+The scripts under `scripts/` are PowerShell 7 scripts. `run-jre-attach-test.ps1` runs on Windows
+and Linux (CI runs it on Ubuntu); the game and matrix scripts run on Windows, calling `gradlew.bat`
+and the `bin\java.exe` of each JDK they are given. A JDK parameter accepts a JDK directory or a
+`java` executable. The server and matrix scripts take their JDKs as explicit `-Java8`, `-Java17`,
 `-Java21`, and `-Java25` parameters, as shown below. The client scripts (`run-vanilla-client-test`,
 `run-mojmap-client-test`, `run-vanilla-client-hook-test`, and the client release matrices) default
 `-Java8`, `-Java17`, `-Java21`, `-Java25`, and `-CliJava` to `$env:JAVA8_HOME`, `$env:JAVA17_HOME`,
@@ -500,17 +497,22 @@ The MCP-only 21-release subset remains available for provider-focused diagnosis:
   -Java8 C:\path\to\jdk8 -Java25 C:\path\to\current-jdk
 ```
 
-Run the corresponding obfuscated client plus dynamically loaded integrated-server proof:
+Run the corresponding obfuscated client plus dynamically loaded integrated-server test. Each
+`setup-*` line provisions the client under `.clients/` that the following test lines launch; the
+Fabric test uses both the Fabric and the Vanilla 1.21.4 clients, and `run-vanilla-client-test.ps1`
+defaults to the 26.3 client:
 
 ```powershell
-.\scripts\setup-vanilla-client.ps1 -Version 1.21.4 -IncludeAssets
+.\scripts\setup-vanilla-client.ps1 -Version 1.20.1 -IncludeAssets
 .\scripts\run-mojmap-client-test.ps1 -Version 1.20.1 `
   -Java17 C:\path\to\jdk17 -CliJava C:\path\to\current-jdk
+.\scripts\setup-vanilla-client.ps1 -Version 1.21.4 -IncludeAssets
 .\scripts\run-mojmap-client-test.ps1 -Version 1.21.4 `
   -Java21 C:\path\to\jdk21 -CliJava C:\path\to\current-jdk
 .\scripts\setup-fabric-client.ps1 -Version 1.21.4
 .\scripts\run-mojmap-client-test.ps1 -Version 1.21.4 -Fabric `
   -Java21 C:\path\to\jdk21 -CliJava C:\path\to\current-jdk
+.\scripts\setup-vanilla-client.ps1 -Version 26.3 -IncludeAssets
 .\scripts\run-vanilla-client-test.ps1 -Activation agent-only `
   -Java C:\path\to\jdk25 -CliJava C:\path\to\current-jdk
 ```
@@ -523,8 +525,8 @@ Run the focused plain-JRE and cross-Java attach matrix:
 ```
 
 The matrix covers JRE 8→JRE 8, JRE 8→Java 25, JDK 25→JRE 8, and JDK 25→JDK 25. The first case
-deliberately runs both injector and target with the Java 8 `jre` executable, where `tools.jar` is not
-on the injector classpath. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the bundled
+runs both injector and target with the Java 8 `jre` executable, so the injector attaches without
+`tools.jar` on its classpath. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the bundled
 jattach provenance and license.
 
 Run mapped Legacy Yarn source against every generated Legacy Fabric release with online plus
@@ -587,7 +589,7 @@ Run all five generated mapped-server catalogs in one checkpointed invocation:
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-This is a 218-release/loader acceptance run, not an anchor suite. Each row executes mapped source online,
+This is a 218-release/loader acceptance run. Each row executes mapped source online,
 then repeats it from the CLI mapping cache with network access disabled. The aggregate report checks
 the child reports' JAR hash, completion flag, exact result count, and PASS status.
 
@@ -666,7 +668,7 @@ the game version, Forge where its promotions file or Maven metadata lists a buil
 where an exact Maven line exists. The current report contains 218 combinations: 76 Vanilla, 48 Fabric, 16 Legacy Fabric,
 55 Forge, and 23 NeoForge.
 
-Provision and execute the generated loader combinations rather than a hand-maintained anchor list:
+Provision and execute the generated loader combinations:
 
 ```powershell
 .\scripts\run-loader-release-matrix.ps1 `
@@ -734,8 +736,7 @@ version-named client JAR expected by ModLauncher:
 ```
 
 Every client row also compiles and runs a namespace-appropriate Minecraft source snippet online and
-offline on `client-main`; a successful raw hook alone is not enough. Run the complete generated
-client contract through one driver:
+offline on `client-main`. Run the complete generated client contract through one driver:
 
 ```powershell
 .\scripts\run-all-client-release-matrices.ps1 `
@@ -745,8 +746,8 @@ client contract through one driver:
 ```
 
 `-PlanOnly` currently emits and verifies exactly 862 cases: 152 Vanilla, 240 Fabric, 80 Legacy
-Fabric, 275 Forge, and 115 NeoForge. As with the server aggregate, green lane wrappers cannot hide
-missing or stale child rows.
+Fabric, 275 Forge, and 115 NeoForge. As with the server aggregate, the report checks that every
+child row is present and current.
 
 Run the entire generated release acceptance surface with one command and one resumable aggregate:
 
@@ -757,16 +758,14 @@ Run the entire generated release acceptance surface with one command and one res
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-The client lane runs concurrently with the server work; mapped-server execution finishes before the
-server activation lane reuses those owned server roots. The aggregate verifies 1,942 concrete cases:
-218 mapped-server releases, 862 server activation cases, and 862 client activation cases.
+The client matrices run concurrently with the server work; mapped-server execution finishes before
+the server activation matrices reuse those owned server roots. The aggregate verifies 1,942 concrete
+cases: 218 mapped-server releases, 862 server activation cases, and 862 client activation cases.
 `-PlanOnly` verifies the same counts without launching a game. A live run holds the tested JAR open
-read-only and verifies its digest again before reporting completion, so a concurrent rebuild cannot
-silently produce mixed-artifact evidence.
+read-only and verifies its digest again before reporting completion, so every recorded result
+belongs to that one JAR.
 
-`-ForgeJava8` selects the Java 8 that runs the Forge targets and defaults to `-Java8`. Forge
-1.16.4's ModLauncher 8 runs on Temurin 8u312, so point `-ForgeJava8` at that update while `-Java8`
-runs Vanilla and Fabric on a current Java 8.
+`-ForgeJava8` is the Java 8 runtime for the Forge targets; it defaults to `-Java8`.
 
 For the owned Vanilla client and integrated server, with `$env:JAVA25_HOME` set:
 
