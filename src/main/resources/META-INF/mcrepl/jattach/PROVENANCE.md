@@ -3,9 +3,11 @@
 These binaries provide the HotSpot attach protocol when the JVM running the mcREPL injector does
 not include the JDK Attach API.
 
-- Upstream: https://github.com/apangin/jattach
+- Upstream: https://github.com/jattach/jattach (copyright jattach authors)
 - Version: jattach 2.2 official release binaries
-- License: Apache License 2.0 (`LICENSE.txt` in this directory)
+- License: Apache License 2.0. The license text is `LICENSE` in the upstream repository at tag
+  v2.2 and ships beside `mcrepl.jar` as the `jattach-LICENSE.txt` asset of each mcREPL release at
+  https://github.com/obus-globus/mcrepl/releases.
 - Immediate source: the official v2.2 release assets at
   https://github.com/jattach/jattach/releases/tag/v2.2 (`jattach-linux-x64.tgz`,
   `jattach-linux-arm64.tgz`, `jattach-macos.zip`, `jattach-windows.zip`)

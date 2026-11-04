@@ -15,22 +15,47 @@ namespace and class loader directly.
 
 Minecraft 26.3 is included for Vanilla, Fabric, Forge (representative build 66.0.8), and
 NeoForge (26.3.0.34-beta). Both client and dedicated-server targets use Mojmap identity
-names and Java 25. Late attachment and startup/mod activation passed the
-[26.3 server verification](docs/MINECRAFT_26_3.md); client compilation and hook-bytecode
-checks passed, while live-client certification remains unchanged.
+names and Java 25.
 The official [26.3 release](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3),
 [Fabric update](https://www.fabricmc.net/2026/09/15/263.html),
 [Forge builds](https://files.minecraftforge.net/net/minecraftforge/forge/index_26.3.html), and
 [NeoForge metadata](https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml)
-provide the release coordinates. Existing caches automatically refresh Mojang's manifest when
-an online lookup cannot find the requested version; offline lookups remain offline.
+provide the release coordinates. An existing cache refreshes Mojang's manifest when an online
+lookup finds no entry for the requested version; offline lookups stay offline.
 
-Run `./gradlew.bat verifyMinecraft263` for actual client/server artifact and offline-cache
-verification across all four loaders. For example source coverage, run
-`java -jar build/libs/mcrepl.jar check repls/Fullbright.java --minecraft=26.3`
+Run `.\gradlew.bat verifyMinecraft263` to verify the 26.3 client and server artifacts and their
+offline cache across all four loaders. For example source coverage, run
+`java -jar build\libs\mcrepl.jar check repls\Fullbright.java --minecraft=26.3`
 (and likewise `EnableFlight.java` and `PlayerESP.java`).
 
+## Download
+
+Each release on the [GitHub releases page](https://github.com/obus-globus/mcrepl/releases) ships
+`mcrepl.jar` with its `mcrepl.jar.sha256` digest, plus the license texts as separate assets:
+`LICENSE.txt` (mcREPL, MIT), `THIRD_PARTY_NOTICES.md`, `ASM-LICENSE.txt`, and
+`jattach-LICENSE.txt`. The license texts live beside the jar rather than inside it; the build
+keeps them out of `mcrepl.jar` on purpose. The jar runs on Java 8 through 25 and needs no
+installation: run it directly, pass it as `-javaagent`, or drop it into a mods folder.
+
+A release is published by pushing a tag `v<version>` whose version equals `version` in
+`build.gradle.kts`; the `release.yml` workflow builds the jar, checks the tag against that
+version, and attaches the assets listed above.
+
 ## Build and run
+
+Building needs:
+
+- A JDK 17 or newer to run Gradle 9.3.1 (the wrapper downloads Gradle itself).
+- A Java 8 JDK and a Java 17 JDK as Gradle toolchains. The Java 17 toolchain runs R8 for the
+  stored wrapper jar, and the Java 8 toolchain runs the verification fixtures that execute the
+  built jars on Java 8. Gradle locates them through its toolchain auto-detection (`JAVA_HOME` and
+  common installation directories), or through `org.gradle.java.installations.paths` or
+  `org.gradle.java.installations.fromEnv=JAVA8_HOME,JAVA17_HOME` in `gradle.properties`; the
+  build has no toolchain download, so install both before building.
+
+Compilation itself runs on the Gradle JDK and targets Java 8 bytecode with `--release 8`.
+CI (`.github/workflows/build-and-test.yml`) installs Temurin 8 and 25, runs
+`./gradlew prepareMcRepl inspectUniversalJar`, and then runs the JRE attach matrix.
 
 ```powershell
 .\gradlew.bat clean prepareMcRepl inspectUniversalJar
@@ -81,19 +106,16 @@ the same version joins the running core (supplying Instrumentation to a mod-only
 different version, newer or older, replaces the running agent- or mod-started core, even one
 already stopped: the old core uninstalls its resident REPLs and restores its hooks first, and the
 attach output, `/target`, and `info` report `replacedCore {previousVersion, removedRepls}`.
-`/target` also carries the core `version`. Cores from 0.4.7 and earlier are replaced by a plain
-attach of 0.4.8 or later. A submission that needs a capability the target lacks (Instrumentation or
-a newer Mixin API) triggers the same attach automatically: a same-version core only gains
-Instrumentation, while a core of a different or unknown version is replaced, and the CLI first warns
-which resident REPLs that removes.
+`/target` also carries the core `version`. A submission that needs a capability the target lacks
+(Instrumentation or a newer Mixin API) triggers the same attach automatically: a same-version core
+only gains Instrumentation, while a core of a different or unknown version is replaced, and the CLI
+first warns which resident REPLs that removes.
 
 The JVM reads an attached JAR lazily for as long as it runs, so `attach` hands it an immutable
 content-addressed copy from the per-user cache rather than `mcrepl.jar` itself; rebuilding or
-replacing `mcrepl.jar` while a game runs is safe. A core attached by 0.4.8 or earlier reads the
-original path: overwriting that file in place breaks the old core's later stop or replacement, so
-replace such a JAR only while its game is closed.
+replacing `mcrepl.jar` while a game runs is safe.
 
-The promoted CLI can also compile and submit a Java source file, including its sibling and nested
+The CLI can also compile and submit a Java source file, including its sibling and nested
 classes:
 
 ```text
@@ -117,7 +139,7 @@ java -jar mcrepl.jar exec-server --help
 ```
 
 Bundle execution waits up to 30 seconds when an attached JVM is recognizably still starting.
-Provisional identities such as `1.21.3/vanilla/unknown` are never cached or used for variant
+Provisional identities such as `1.21.3/vanilla/unknown` stay out of the cache and out of variant
 selection; a timeout reports the stable `target-not-ready` marker and the last observed identity.
 
 An entry file is still the whole project for a small REPL. For a larger one, the same command
@@ -203,9 +225,8 @@ java -jar mcrepl.jar uninstall <pid> PlayerESP
 the complete client catalog. Through 1.21.1 it replaces Minecraft's final lightmap pixels
 immediately before upload, after calculation-changing launch transformers such as the original
 1.7.10 HardcoreDarkness mod. Minecraft 1.21.2+ generates the lightmap on the GPU, so that branch
-overrides only reads of the gamma option selected by object identity; the saved option is never
-changed. Install and restoration were visually verified in GTNH 2.7.3 with
-HardcoreDarkness-MC1.7.10-1.7 active. Uninstall restores the transformed method:
+overrides only reads of the gamma option selected by object identity and leaves the saved option
+as it is. Uninstall restores the transformed method:
 
 ```text
 java -jar mcrepl.jar check repls/Fullbright.java
@@ -256,8 +277,7 @@ and redirects propagate rather than fabricate one. Handlers remain in the submit
 loader; transformed game classes call them through the version-suffixed bootstrap bridge
 `HookBridgeV2`. A call site whose handler is no longer active follows its operation's explicit
 failure mode: injects are skipped, return modifiers keep the original value, and replacements and
-redirects throw. Hook failure reports name the installation identity and hook signature. See
-[`POST_LOAD_MIXIN_SPEC.md`](specs/POST_LOAD_MIXIN_SPEC.md).
+redirects throw. Hook failure reports name the installation identity and hook signature.
 Static targets are inferred from the handler shape: a handler whose first parameter is the target
 class prefers the instance method taking the remaining parameters, and `staticTarget = true` on
 `@Inject`, `@Replace`, or `@ModifyReturn` selects the static method with that first parameter
@@ -301,8 +321,7 @@ loader origins are reported rather than silently omitted. Mapped namespaces (`mo
 `mcp`, `feather`) compile against the provider's Minecraft classes plus `--classpath` only; the
 target's mods are not on that classpath. The first friendly-name provider accepts any exact Vanilla version in the
 official manifest that publishes the requested side's Mojmap mappings, plus named 26.1+ identity
-distributions. Six dedicated-server boundaries from 1.14.4 through 26.2 are live-certified; the
-three newest profiles also have client/integrated-server proof. It resolves official Mojang metadata
+distributions. It resolves official Mojang metadata
 and ProGuard mappings, verifies upstream SHA-1 plus local SHA-256, selects the side-correct game
 artifact and libraries, builds a content-keyed Mojmap compile JAR, and remaps resulting classes into obfuscated
 runtimes. The named 26.1+ artifacts use an explicit identity profile without a redundant generated
@@ -311,9 +330,8 @@ execution independently selects the client or server lane. Twenty-one of the 32 
 before Mojmap availability have exact pinned MCP profiles: 15 reuse authenticated Forge/MCP mapping
 bundles without introducing Forge runtime code, while six use loader-neutral MCP/MCPConfig SRG
 archives. The provider generates side-correct MCP and SRG intermediates, then remaps submissions
-MCP→SRG→the verified Mojang-obfuscated runtime. Four dedicated-server releases currently pass live
-late attach and offline replay; all 21 provider profiles materialize and replay offline. The 1.7.10
-client path also validates the official library overlay. All 32 releases from 1.7.10 through 1.14.3
+MCP→SRG→the verified Mojang-obfuscated runtime. All 21 provider profiles materialize and replay
+offline. The 1.7.10 client path also validates the official library overlay. All 32 releases from 1.7.10 through 1.14.3
 also use checksum-pinned Ornithe Calamus and Feather Gen2 artifacts. They generate side-correct
 Feather compile JARs and remap submissions Feather→Calamus→official, then continue into the target's
 Vanilla obfuscated, Fabric/Legacy Fabric Intermediary, or Forge SRG runtime. No neighboring release
@@ -323,10 +341,9 @@ Tiny v1 artifacts; 1.14–1.14.3 layer exact Yarn mappings because official Mojm
 while 1.14.4 onward accept Mojmap. Named 26.1+ distributions use the loader-reported
 official/Mojmap identity path. Fabric 1.21.4 additionally pins Yarn `1.21.4+build.8`. Yarn profiles
 generate side-correct named compile JARs through Tiny v2 and remap submissions back to Intermediary.
-The provider deliberately exposes
-Minecraft classes only; Fabric API, loader-development artifacts, target mods, and access wideners
-are not yet automatic compile dependencies. There is no fabricated Yarn profile for 26.1+: its
-friendly default remains Mojmap. Every one of the 16 Legacy Fabric combinations in
+The provider exposes Minecraft
+classes; Fabric API, loader-development artifacts, and target mods join the compile classpath
+through `--classpath`. The friendly default for 26.1+ is Mojmap. Every one of the 16 Legacy Fabric combinations in
 the generated release inventory, from 1.7.10 through 1.13.2, has an exact checksum-pinned Legacy
 Yarn/Intermediary profile. The provider generates named compile JARs from each authenticated target
 Intermediary artifact, adds the official distribution's libraries (so Mojang metadata and libraries
@@ -341,8 +358,8 @@ classic SRG, compressed SRG, and TSRG1 with checksum-pinned stable MCP names. Ve
 1.16.5 compile Mojmap through TSRG1, and 1.17.1 through 1.20.4 use official TSRG2. Forge 50 / Minecraft
 1.20.6 switched its production runtime to Mojmap, so every generated release from there onward uses
 an explicit Mojmap identity plan. Every required Forge artifact, userdev-declared MCPConfig, and
-name overlay is checksum-pinned. This covers the core Minecraft ABI; compile inputs
-are explicitly reported as unpatched, so Forge-added Minecraft members are not yet claimed.
+name overlay is checksum-pinned. This covers the core Minecraft ABI, and compile inputs are
+reported as unpatched Minecraft classes.
 
 Universal source uses `@ReplTarget`, optional repeatable `@SourceMapping`, and member-level `@Ver`
 annotations from `dev.mcrepl.api`. `check` source-specializes, compiles, and dry-remaps every selected
@@ -353,7 +370,7 @@ resource bytes are content-addressed once across all target variants. Its defaul
 the `.java` file. The
 built-in catalog currently contains 218 version/loader combinations and treats client and dedicated
 server separately, for 436 possible compile targets. The canonical `.java` remains the maintained
-artifact. See [`UNIVERSAL_REPL_SPEC.md`](specs/UNIVERSAL_REPL_SPEC.md) for the source and bundle contract.
+artifact.
 
 For a quick authoring check using the small closed-range test REPL:
 
@@ -383,9 +400,7 @@ references. Minecraft artifacts, mappings, and generated named JARs are cached l
 distributed inside mcREPL. Source compilation requires a JDK or `--javac=<path>` (an external javac
 receives its options, classpath, and sources through an `@argfile`, so large modpack classpaths stay
 below command-line limits); attachment and
-raw-class execution remain JRE-capable. See the reviewed
-[`MAPPED_SOURCE_CLI_SPEC.md`](specs/MAPPED_SOURCE_CLI_SPEC.md) and current
-[`MAPPED_SOURCE_CLI_RESULTS.md`](MAPPED_SOURCE_CLI_RESULTS.md).
+raw-class execution run on a JRE.
 
 The injector does not require a JDK. It first uses the JDK Attach API reflectively when available,
 including across Java generations, and falls back to the current platform's bundled,
@@ -397,8 +412,6 @@ explicit error. This supports plain JRE
 launchers and cross-Java attachment without relaunching through the target runtime. It still
 respects HotSpot's normal attach permissions and cannot override an explicitly disabled attach
 mechanism. Discovery records are stored in the per-user directory `<java.io.tmpdir>/mcrepl-<user>`.
-A CLI of 0.4.8 or later therefore cannot discover a never-attached mod-only target running 0.4.7 or
-earlier, which still uses the old shared directory; `attach` to that PID works and replaces it.
 If mcREPL activation fails during mod construction, the error is logged and the game keeps starting
 without mcREPL; a later attach can still activate it.
 
@@ -431,7 +444,7 @@ declare `public static uninstall(Map<String, Object>)` for payload-owned cleanup
 installed submissions before every mcREPL transformer, retransforms the affected targets,
 severs their exact-typed call sites, verifies that its bridge calls are absent, and returns the
 restoration ledger before closing the endpoint. The lifecycle rejects new runs while stopping,
-and installation/cleanup code never executes while holding the process-wide lifecycle lock.
+and installation/cleanup code runs outside the process-wide lifecycle lock.
 When payload state must be rebuilt only after its staged hooks are visible,
 `Mixins.install(context, afterInstall, definitions...)` publishes the hook transaction and then
 runs `afterInstall` in the same execution mode. Callback failure rolls the hooks back and runs the
@@ -444,6 +457,16 @@ Run the focused mod-only capability-upgrade and post-load-hook lifecycle proof:
 ```
 
 ## Verification
+
+The scripts under `scripts/` are PowerShell 7 scripts for Windows: they call `gradlew.bat` and the
+`bin\java.exe` of each JDK they are given. A JDK parameter accepts a JDK directory or a `java`
+executable. The server and matrix scripts take their JDKs as explicit `-Java8`, `-Java17`,
+`-Java21`, and `-Java25` parameters, as shown below. The client scripts (`run-vanilla-client-test`,
+`run-mojmap-client-test`, `run-vanilla-client-hook-test`, and the client release matrices) default
+`-Java8`, `-Java17`, `-Java21`, `-Java25`, and `-CliJava` to `$env:JAVA8_HOME`, `$env:JAVA17_HOME`,
+`$env:JAVA21_HOME`, and `$env:JAVA25_HOME`; `run-vanilla-client-test` also defaults `-Java` to
+`$env:JAVA25_HOME`, and `run-vanilla-client-hook-test` takes `-Java` explicitly. When neither the
+parameter nor its variable is set, the script stops with a message naming both.
 
 Run the fast plain-JVM late-attach, premain, transformer, catalog, and UI regression:
 
@@ -571,7 +594,7 @@ the child reports' JAR hash, completion flag, exact result count, and PASS statu
 Run synchronized execution once on every provisioned server runtime:
 
 ```powershell
-.\scripts\run-gate-d-server-matrix.ps1 `
+.\scripts\run-tick-hook-server-matrix.ps1 `
   -Java8 C:\path\to\jdk8 -Java17 C:\path\to\jdk17 `
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
@@ -584,11 +607,11 @@ Run mod-only synchronized execution without Instrumentation on every Fabric/Forg
   -Java21 C:\path\to\jdk21 -Java25 C:\path\to\jdk25
 ```
 
-The compatibility anchors are transition witnesses, not a support allowlist. Vanilla dedicated-server
-hook discovery is checked against every official stable release from 1.7.10 onward. Loader discovery
-is driven by the generated target inventory; mapped-source coverage is complete for all five
-generated Vanilla, Fabric, Legacy Fabric, Forge, and NeoForge sets. Live certification is recorded
-per generated release and activation instead of inferred from the transition witnesses.
+The focused matrices below pick representative releases; support follows the catalog, not these
+lists. Vanilla dedicated-server hook discovery is checked against every official stable release
+from 1.7.10 onward. Loader discovery is driven by the generated target inventory, and mapped-source
+coverage is complete for all five generated Vanilla, Fabric, Legacy Fabric, Forge, and NeoForge
+sets. Live results are recorded per generated release and activation.
 The focused Legacy Fabric
 all-activation matrix is:
 
@@ -639,8 +662,8 @@ Generate the complete target combination matrix from authoritative loader metada
 ```
 
 This records Vanilla for every stable release, Fabric or Legacy Fabric where its metadata publishes
-the game version, Forge where a promoted/Maven build exists, and NeoForge where an exact Maven line
-exists. The current report contains 218 combinations: 76 Vanilla, 48 Fabric, 16 Legacy Fabric,
+the game version, Forge where its promotions file or Maven metadata lists a build, and NeoForge
+where an exact Maven line exists. The current report contains 218 combinations: 76 Vanilla, 48 Fabric, 16 Legacy Fabric,
 55 Forge, and 23 NeoForge.
 
 Provision and execute the generated loader combinations rather than a hand-maintained anchor list:
@@ -658,7 +681,6 @@ startup-agent-plus-mod execution for every one of the 142 loader targets. `-Load
 provisioner resolves exact loader artifacts from the generated report and emits normalized launch
 metadata for Fabric, Legacy Fabric, legacy/plain/modern Forge, and both NeoForge coordinate eras.
 `-PlanOnly -SkipTargetRefresh` emits the complete 710-row plan without provisioning or launching.
-The complete live run is available through this driver but has not yet been recorded.
 
 The single server-activation acceptance entry point combines those 710 loader cases with late-agent
 and startup-agent execution on all 76 Vanilla releases:
@@ -684,8 +706,7 @@ five activation combinations:
 ```
 
 `-PlanOnly` emits its complete 240-case contract. The matrix uses the generated exact Loader build
-for each Minecraft release and checkpoints its report after every case. This client matrix is newly
-implemented and is not yet a recorded certification result.
+for each Minecraft release and checkpoints its report after every case.
 
 Legacy Fabric reuses the same owned Knot-client path with Legacy Fabric's authoritative launcher
 metadata and checksum-pinned libraries:
@@ -696,8 +717,7 @@ metadata and checksum-pinned libraries:
   -CliJava C:\path\to\current-jdk
 ```
 
-Its generated contract contains 16 releases × five activations = 80 client cases and is likewise
-awaiting live certification.
+Its generated contract contains 16 releases × five activations = 80 client cases.
 
 Forge and NeoForge clients are provisioned into project-owned launcher roots from their exact
 generated loader coordinates. The Forge/NeoForge installer output is normalized into the same client
@@ -744,11 +764,11 @@ server activation lane reuses those owned server roots. The aggregate verifies 1
 read-only and verifies its digest again before reporting completion, so a concurrent rebuild cannot
 silently produce mixed-artifact evidence.
 
-Use a legacy-compatible Java 8 for `-ForgeJava8`. Forge 1.16.4's ModLauncher 8 fails before mcREPL
-starts on some newer Java 8 updates; Temurin 8u312 is a known-good matrix fixture. This is separate
-from `-Java8`, which may point at a current Java 8 for Vanilla and Fabric.
+`-ForgeJava8` selects the Java 8 that runs the Forge targets and defaults to `-Java8`. Forge
+1.16.4's ModLauncher 8 runs on Temurin 8u312, so point `-ForgeJava8` at that update while `-Java8`
+runs Vanilla and Fabric on a current Java 8.
 
-For the owned Vanilla client and integrated server:
+For the owned Vanilla client and integrated server, with `$env:JAVA25_HOME` set:
 
 ```powershell
 .\scripts\setup-vanilla-client.ps1 -IncludeAssets
@@ -756,5 +776,12 @@ For the owned Vanilla client and integrated server:
 .\scripts\run-vanilla-client-test.ps1 -Activation premain-only
 ```
 
-See [`GATE_D_RESULTS.md`](GATE_D_RESULTS.md) for current synchronization evidence and
-[`UNIVERSAL_MCREPL_SPEC.md`](specs/UNIVERSAL_MCREPL_SPEC.md) for architecture and scope.
+`-Java` runs the game and `-CliJava` runs the CLI; both default to `$env:JAVA25_HOME`, and the
+26.3 client the script launches needs Java 25.
+
+## License
+
+mcREPL is released under the MIT License; see [`LICENSE`](LICENSE). The bundled third-party
+components (ASM, jattach, XZ for Java) and their licenses are listed in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Each GitHub release carries the license texts
+beside `mcrepl.jar`.
