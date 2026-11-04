@@ -12,7 +12,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import spike.HttpFixtureSnippet;
+import fixture.HttpFixtureSnippet;
 
 /** Real loopback regression for transport admission, recovery, and CLI query encoding. */
 public final class HttpExecutionFixture {

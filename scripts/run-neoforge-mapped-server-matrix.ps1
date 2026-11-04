@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $serverTest = Join-Path $PSScriptRoot 'run-loader-server-test.ps1'
-$source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapServerSnippet.java'
+$source = Join-Path $projectRoot 'src\testMappedSource\java\fixture\MojmapServerSnippet.java'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
 if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
     & (Join-Path $PSScriptRoot 'resolve-target-matrix.ps1') -Output $matrixFile

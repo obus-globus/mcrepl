@@ -14,8 +14,8 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $serverTest = Join-Path $PSScriptRoot 'run-loader-server-test.ps1'
-$mojmapSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapServerSnippet.java'
-$yarnSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\YarnMathServerSnippet.java'
+$mojmapSource = Join-Path $projectRoot 'src\testMappedSource\java\fixture\MojmapServerSnippet.java'
+$yarnSource = Join-Path $projectRoot 'src\testMappedSource\java\fixture\YarnMathServerSnippet.java'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
 if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
     & (Join-Path $PSScriptRoot 'resolve-target-matrix.ps1') -Output $matrixFile

@@ -42,7 +42,7 @@ public final class SourcePreparationFixture {
             if (!decoded.classes.keySet().equals(compiled.classes.keySet())) {
                 throw new AssertionError("decoded classes differ: " + decoded.classes.keySet());
             }
-            Class<?> entry = new FixtureLoader(decoded.classes).loadClass("spike.RuntimeSourceSnippet");
+            Class<?> entry = new FixtureLoader(decoded.classes).loadClass("fixture.RuntimeSourceSnippet");
             Method run = entry.getMethod("run", Map.class);
             Map<String, Object> context = new LinkedHashMap<String, Object>();
             context.put("executionMode", "fixture");

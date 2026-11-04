@@ -8,19 +8,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'JavaHome.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $client = Join-Path $projectRoot ".clients\vanilla-$Version"
 $game = Join-Path $client 'run'
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
-$clientSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\ClientThreadSnippet.class'
-$integratedSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\OpenIntegratedServerSnippet.class'
-$serverSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\ServerThreadSnippet.class'
-$helloSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\HelloSnippet.class'
-$mappedClientSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapClientSnippet.java'
-$mappedServerSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapIntegratedServerSnippet.java'
+$clientSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\ClientThreadSnippet.class'
+$integratedSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\OpenIntegratedServerSnippet.class'
+$serverSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\ServerThreadSnippet.class'
+$helloSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\HelloSnippet.class'
+$mappedClientSource = Join-Path $projectRoot 'src\testMappedSource\java\fixture\MojmapClientSnippet.java'
+$mappedServerSource = Join-Path $projectRoot 'src\testMappedSource\java\fixture\MojmapIntegratedServerSnippet.java'
 
-if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
-if (Test-Path -LiteralPath $CliJava -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
+if (Test-Path -LiteralPath (Assert-JavaHome $Java 'Java' 'JAVA25_HOME') -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
+if (Test-Path -LiteralPath (Assert-JavaHome $CliJava 'CliJava' 'JAVA25_HOME') -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
 foreach ($required in @($Java, $CliJava, $jar, (Join-Path $client 'client.jar'),
         (Join-Path $client 'version.json'), (Join-Path $client 'classpath.txt'), $clientSnippet,
         $integratedSnippet, $serverSnippet, $helloSnippet, $mappedClientSource, $mappedServerSource)) {
@@ -104,7 +105,7 @@ try {
     if ($Activation -eq 'agent-only') { [void](Invoke-Cli @('attach', [string]$process.Id)) }
 
     $clientMain = (Invoke-Cli @('exec-client', [string]$process.Id, $clientSnippet,
-        'spike.ClientThreadSnippet')) | ConvertFrom-Json
+        'fixture.ClientThreadSnippet')) | ConvertFrom-Json
     if (-not $clientMain.ok -or $clientMain.executionMode -ne 'client-main' -or
         $clientMain.result -notlike 'client-main;current=*;same=true;mode=client-main') {
         throw "Client-main execution failed: $($clientMain | ConvertTo-Json -Compress)"
@@ -128,7 +129,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddMinutes(2)
     while ([DateTime]::UtcNow -lt $deadline) {
         $integratedState = (Invoke-Cli @('exec-client', [string]$process.Id, $integratedSnippet,
-            'spike.OpenIntegratedServerSnippet')) | ConvertFrom-Json
+            'fixture.OpenIntegratedServerSnippet')) | ConvertFrom-Json
         if ($integratedState.ok -and $integratedState.result -eq 'integrated-server-started') { break }
         if (-not $integratedState.ok) {
             throw "Integrated-server startup failed: $($integratedState | ConvertTo-Json -Compress)"
@@ -139,7 +140,7 @@ try {
         throw "Timed out starting integrated server: $($integratedState | ConvertTo-Json -Compress)"
     }
     $serverMain = (Invoke-Cli @('exec-server', [string]$process.Id, $serverSnippet,
-        'spike.ServerThreadSnippet')) | ConvertFrom-Json
+        'fixture.ServerThreadSnippet')) | ConvertFrom-Json
     if (-not $serverMain.ok -or $serverMain.executionMode -ne 'server-main' -or
         $serverMain.result -notlike 'server-main;current=*;expected=*;same=true;mode=server-main') {
         throw "Integrated server-main execution failed: $($serverMain | ConvertTo-Json -Compress)"
@@ -158,7 +159,7 @@ try {
     if (-not $mappedServerOffline.ok -or $mappedServerOffline.result -ne $mappedServer.result) {
         throw "Offline mapped integrated-server source failed: $mappedServerOfflineOutput"
     }
-    $hello = (Invoke-Cli @('exec', [string]$process.Id, $helloSnippet, 'spike.HelloSnippet')) | ConvertFrom-Json
+    $hello = (Invoke-Cli @('exec', [string]$process.Id, $helloSnippet, 'fixture.HelloSnippet')) | ConvertFrom-Json
     $info = (Invoke-Cli @('info', [string]$process.Id)) | ConvertFrom-Json
     $requiredMode = if ($Activation -eq 'agent-only') { 'agentmain' } else { 'premain' }
     if ($info.side -ne 'client' -or -not $info.instrumentation -or

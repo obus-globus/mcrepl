@@ -9,26 +9,27 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'JavaHome.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $fixture = Join-Path $projectRoot ".clients\$(if ($Fabric) { 'fabric' } else { 'vanilla' })-$Version"
 $client = Join-Path $projectRoot ".clients\vanilla-$Version"
 $game = Join-Path $fixture 'run'
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $sourceRelative = if ($Fabric) {
-    'src\testMappedSource\java\spike\YarnClientSnippet.java'
-} else { 'src\testMappedSource\java\spike\MojmapClientSnippet.java' }
+    'src\testMappedSource\java\fixture\YarnClientSnippet.java'
+} else { 'src\testMappedSource\java\fixture\MojmapClientSnippet.java' }
 $source = Join-Path $projectRoot $sourceRelative
-$openIntegratedSource = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapOpenIntegratedServerSnippet.java'
+$openIntegratedSource = Join-Path $projectRoot 'src\testMappedSource\java\fixture\MojmapOpenIntegratedServerSnippet.java'
 $integratedSourceRelative = if ($Fabric) {
-    'src\testMappedSource\java\spike\YarnIntegratedServerSnippet.java'
-} else { 'src\testMappedSource\java\spike\MojmapIntegratedServerSnippet.java' }
+    'src\testMappedSource\java\fixture\YarnIntegratedServerSnippet.java'
+} else { 'src\testMappedSource\java\fixture\MojmapIntegratedServerSnippet.java' }
 $integratedSource = Join-Path $projectRoot $integratedSourceRelative
 
 if ($Fabric -and $Version -ne '1.21.4') { throw 'The owned Fabric client fixture currently supports 1.21.4.' }
 
 $Java = if ($Version -eq '1.21.4') { $Java21 } else { $Java17 }
-if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
-if (Test-Path -LiteralPath $CliJava -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
+if (Test-Path -LiteralPath (Assert-JavaHome $Java 'Java' 'JAVA25_HOME') -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
+if (Test-Path -LiteralPath (Assert-JavaHome $CliJava 'CliJava' 'JAVA25_HOME') -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
 foreach ($required in @($Java, $CliJava, $jar, $source, $openIntegratedSource, $integratedSource,
         (Join-Path $client 'client.jar'),
         (Join-Path $client 'version.json'), (Join-Path $fixture 'classpath.txt'))) {

@@ -20,10 +20,10 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'process-job.ps1')
 $server = Join-Path (Join-Path $projectRoot '.servers') $Profile
 $script:jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
-$gameSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\GameVisibilitySnippet.class'
-$helloSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\HelloSnippet.class'
-$serverThreadSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\ServerThreadSnippet.class'
-$sourceSnippet = Join-Path $projectRoot 'src\testSnippet\java\spike\RuntimeSourceSnippet.java'
+$gameSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\GameVisibilitySnippet.class'
+$helloSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\HelloSnippet.class'
+$serverThreadSnippet = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\ServerThreadSnippet.class'
+$sourceSnippet = Join-Path $projectRoot 'src\testSnippet\java\fixture\RuntimeSourceSnippet.java'
 
 if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
 if (-not (Test-Path -LiteralPath $Java -PathType Leaf)) { throw "Java executable not found: $Java" }
@@ -188,13 +188,13 @@ try {
         throw "Activation did not reach the expected final state: $($after | ConvertTo-Json -Compress)"
     }
     $game = (Invoke-Cli @('exec', [string]$process.Id, $gameSnippet,
-        'spike.GameVisibilitySnippet')) | ConvertFrom-Json
+        'fixture.GameVisibilitySnippet')) | ConvertFrom-Json
     if (-not $game.ok -or $game.result -notlike 'net.minecraft.server.MinecraftServer via *') {
         throw "Game-loader execution failed: $($game | ConvertTo-Json -Compress)"
     }
 
     $hello = (Invoke-Cli @('exec', [string]$process.Id, $helloSnippet,
-        'spike.HelloSnippet')) | ConvertFrom-Json
+        'fixture.HelloSnippet')) | ConvertFrom-Json
     if (-not $hello.ok -or $hello.result -notlike 'hello-from-submitted-bytecode*') {
         throw "Submitted-bytecode execution failed: $($hello | ConvertTo-Json -Compress)"
     }
@@ -205,7 +205,7 @@ try {
     $mappedOfflineExecution = $null
     if ($isVanilla -or $ExpectServerMain) {
         $serverMain = (Invoke-Cli @('exec-server', [string]$process.Id, $serverThreadSnippet,
-            'spike.ServerThreadSnippet')) | ConvertFrom-Json
+            'fixture.ServerThreadSnippet')) | ConvertFrom-Json
         if (-not $serverMain.ok -or $serverMain.executionMode -ne 'server-main' -or
             $serverMain.result -notlike 'server-main;current=*;expected=*;same=true;mode=server-main') {
             throw "Server-main execution failed: $($serverMain | ConvertTo-Json -Compress)"

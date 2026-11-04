@@ -18,6 +18,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'JavaHome.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
@@ -61,17 +62,17 @@ if ($PlanOnly) {
 if (-not (Test-Path -LiteralPath $jar -PathType Leaf)) { throw "Build mcREPL first: $jar" }
 $jarSha256 = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
 function Select-Java([string] $Version) {
-    if ($Version -match '^26\.') { return $Java25 }
+    if ($Version -match '^26\.') { return (Assert-JavaHome $Java25 'Java25' 'JAVA25_HOME') }
     $parts = $Version.Split('.')
     $minor = [int]$parts[1]
     $patch = if ($parts.Count -gt 2) { [int]$parts[2] } else { 0 }
-    if ($minor -ge 21 -or ($minor -eq 20 -and $patch -ge 5)) { return $Java21 }
-    if ($minor -ge 17) { return $Java17 }
+    if ($minor -ge 21 -or ($minor -eq 20 -and $patch -ge 5)) { return (Assert-JavaHome $Java21 'Java21' 'JAVA21_HOME') }
+    if ($minor -ge 17) { return (Assert-JavaHome $Java17 'Java17' 'JAVA17_HOME') }
     if ($Loader -eq 'forge') { return $ForgeJava8 }
-    return $Java8
+    return (Assert-JavaHome $Java8 'Java8' 'JAVA8_HOME')
 }
 
-$resolvedCliJava = if (Test-Path -LiteralPath $CliJava -PathType Container) {
+$resolvedCliJava = if (Test-Path -LiteralPath (Assert-JavaHome $CliJava 'CliJava' 'JAVA25_HOME') -PathType Container) {
     Join-Path $CliJava 'bin\java.exe'
 } else { $CliJava }
 if (-not (Test-Path -LiteralPath $resolvedCliJava -PathType Leaf)) {
@@ -94,7 +95,7 @@ function Resolve-MappedSnippet($Target) {
             # beta Loader for a stable Minecraft release does not require a hard-coded catalog row.
             return [pscustomobject]@{
                 Namespace = 'mojmap'
-                Source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapClientClassSnippet.java'
+                Source = Join-Path $projectRoot 'src\testMappedSource\java\fixture\MojmapClientClassSnippet.java'
                 Expected = 'mojmap-client=class-present;mode=client-main'
             }
         }
@@ -106,7 +107,7 @@ function Resolve-MappedSnippet($Target) {
     if ($namespace -eq 'mojmap') {
         return [pscustomobject]@{
             Namespace = 'mojmap'
-            Source = Join-Path $projectRoot 'src\testMappedSource\java\spike\MojmapClientClassSnippet.java'
+            Source = Join-Path $projectRoot 'src\testMappedSource\java\fixture\MojmapClientClassSnippet.java'
             Expected = 'mojmap-client=class-present;mode=client-main'
         }
     }
@@ -123,7 +124,7 @@ function Resolve-MappedSnippet($Target) {
     }
     return [pscustomobject]@{
         Namespace = 'mcp'
-        Source = Join-Path $projectRoot "src\testMappedSource\java\spike\$file"
+        Source = Join-Path $projectRoot "src\testMappedSource\java\fixture\$file"
         Expected = if ($file -in @(
             'McpServerSnippet.java', 'Mcp189ServerSnippet.java',
             'Mcp1122ServerSnippet.java', 'Mcp1132ServerSnippet.java')) {

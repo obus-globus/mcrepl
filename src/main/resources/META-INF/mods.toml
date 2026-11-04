@@ -1,9 +1,11 @@
 modLoader="javafml"
 loaderVersion="[1,)"
 license="MIT"
+issueTrackerURL="https://github.com/obus-globus/mcrepl/issues"
 
 [[mods]]
 modId="mcrepl"
 version="${version}"
 displayName="mcREPL"
+displayURL="https://github.com/obus-globus/mcrepl"
 description='''Universal in-process REPL runtime for Minecraft.'''

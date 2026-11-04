@@ -15,6 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'JavaHome.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'process-job.ps1')
 $baseClient = Join-Path $projectRoot ".clients\vanilla-$Version"
@@ -23,15 +24,15 @@ $game = Join-Path $client 'hook-run'
 $jar = if ([string]::IsNullOrWhiteSpace($McReplJar)) {
     Join-Path $projectRoot 'build\libs\mcrepl.jar'
 } else { [IO.Path]::GetFullPath($McReplJar) }
-$snippet = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\RawClientThreadSnippet.class'
+$snippet = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\RawClientThreadSnippet.class'
 $usesPremain = $Activation -in @('premain-only', 'premain-plus-mod')
 $usesMod = $Activation -in @('mod-only', 'mod-then-agent', 'premain-plus-mod')
 $expectedModMode = if ($Loader -eq 'legacy-fabric') { 'fabric-mod' } else { "$Loader-mod" }
 if ($Loader -eq 'vanilla' -and $usesMod) {
     throw 'Vanilla has no mod entrypoint; use agent-only or premain-only.'
 }
-if (Test-Path -LiteralPath $Java -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
-if (Test-Path -LiteralPath $CliJava -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
+if (Test-Path -LiteralPath (Assert-JavaHome $Java 'Java' 'JAVA25_HOME') -PathType Container) { $Java = Join-Path $Java 'bin\java.exe' }
+if (Test-Path -LiteralPath (Assert-JavaHome $CliJava 'CliJava' 'JAVA25_HOME') -PathType Container) { $CliJava = Join-Path $CliJava 'bin\java.exe' }
 foreach ($required in @($Java, $CliJava, $jar, $snippet,
         (Join-Path $baseClient 'client.jar'), (Join-Path $baseClient 'version.json'),
         (Join-Path $client 'classpath.txt'))) {
@@ -108,7 +109,7 @@ function Invoke-ClientMainProbe([Diagnostics.Process] $Process) {
         }
         try {
             return (Invoke-Cli @('exec-client', [string]$Process.Id, $snippet,
-                'spike.RawClientThreadSnippet')) | ConvertFrom-Json
+                'fixture.RawClientThreadSnippet')) | ConvertFrom-Json
         } catch {
             $lastFailure = $_
             $retryable = $_.Exception.Message -match

@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $Jar,
     [Parameter(Mandatory = $true)] [string] $Cache,
     [string] $Java = 'java',
-    [string] $Source = (Join-Path $PSScriptRoot '..\src\testUniversal\java\spike\UniversalSmokeRepl.java'),
+    [string] $Source = (Join-Path $PSScriptRoot '..\src\testUniversal\java\fixture\UniversalSmokeRepl.java'),
     [string] $Output,
     [switch] $Online
 )

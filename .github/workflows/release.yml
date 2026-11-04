@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - run: echo "JAVA8_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check that the tag matches the project version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+      - run: ./gradlew prepareMcRepl inspectUniversalJar
+      - name: Collect release assets
+        run: |
+          mkdir release
+          cp build/libs/mcrepl.jar release/
+          (cd release && sha256sum mcrepl.jar > mcrepl.jar.sha256)
+          cp LICENSE release/LICENSE.txt
+          cp THIRD_PARTY_NOTICES.md release/
+          cp licenses/ASM-LICENSE.txt release/
+          cp src/main/resources/META-INF/mcrepl/jattach/LICENSE.txt release/jattach-LICENSE.txt
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --title "mcREPL ${GITHUB_REF_NAME#v}" --generate-notes

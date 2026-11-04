@@ -4,6 +4,11 @@
   "version": "${version}",
   "name": "mcREPL",
   "description": "Universal in-process REPL runtime for Minecraft.",
+  "license": "MIT",
+  "contact": {
+    "homepage": "https://github.com/obus-globus/mcrepl",
+    "sources": "https://github.com/obus-globus/mcrepl"
+  },
   "environment": "*",
   "entrypoints": {
     "main": [

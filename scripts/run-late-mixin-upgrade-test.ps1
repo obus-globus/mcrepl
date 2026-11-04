@@ -7,11 +7,11 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $jar = Join-Path $root 'build\libs\mcrepl.jar'
 $targetClasses = Join-Path $root 'build\classes\java\testTarget'
-$source = Join-Path $root 'src\testSource\java\spike\LateMixinSnippet.java'
-$failingSource = Join-Path $root 'src\testSource\java\spike\FailingLateMixinSnippet.java'
-$propertyProbe = Join-Path $root 'src\testSource\java\spike\LateMixinPropertyProbe.java'
-$failedPropertyProbe = Join-Path $root 'src\testSource\java\spike\FailedLateMixinPropertyProbe.java'
-$oneShotSource = Join-Path $root 'src\testSnippet\java\spike\RuntimeSourceSnippet.java'
+$source = Join-Path $root 'src\testSource\java\fixture\LateMixinSnippet.java'
+$failingSource = Join-Path $root 'src\testSource\java\fixture\FailingLateMixinSnippet.java'
+$propertyProbe = Join-Path $root 'src\testSource\java\fixture\LateMixinPropertyProbe.java'
+$failedPropertyProbe = Join-Path $root 'src\testSource\java\fixture\FailedLateMixinPropertyProbe.java'
+$oneShotSource = Join-Path $root 'src\testSnippet\java\fixture\RuntimeSourceSnippet.java'
 $target = $null
 
 function Invoke-McRepl {
@@ -88,7 +88,7 @@ try {
     if ($enabled.result -notmatch '^\{status=staged,') {
         throw "first execution did not stage the hook: $($enabled | ConvertTo-Json -Compress -Depth 20)"
     }
-    if ($enabled.installed -ne $true -or $enabled.installationIdentity -ne 'spike.LateMixinSnippet') {
+    if ($enabled.installed -ne $true -or $enabled.installationIdentity -ne 'fixture.LateMixinSnippet') {
         throw "first execution did not commit the expected installation: $($enabled | ConvertTo-Json -Compress -Depth 20)"
     }
     if ($enabled.result -notmatch ';callsBefore=(\d+);callsAfter=(\d+)$') {
@@ -114,7 +114,7 @@ try {
     }
 
     $listed = Invoke-McRepl @('installed', $pidText)
-    if ($listed.count -ne 1 -or $listed.installed[0].identity -ne 'spike.LateMixinSnippet') {
+    if ($listed.count -ne 1 -or $listed.installed[0].identity -ne 'fixture.LateMixinSnippet') {
         throw "installed did not list the resident REPL: $($listed | ConvertTo-Json -Compress -Depth 20)"
     }
 
@@ -127,7 +127,7 @@ try {
         throw "duplicate default run did not fail as an installed conflict: $conflict"
     }
 
-    $disabled = Invoke-McRepl @('uninstall', $pidText, 'spike.LateMixinSnippet')
+    $disabled = Invoke-McRepl @('uninstall', $pidText, 'fixture.LateMixinSnippet')
     if ($disabled.status -ne 'uninstalled' -or $disabled.cleanupResult -notmatch '^cleanup=1;mode=async$') {
         throw "explicit uninstall did not run cleanup: $($disabled | ConvertTo-Json -Compress -Depth 20)"
     }
@@ -197,7 +197,7 @@ try {
         '--mode=async',
         '--replace'
     )
-    if ($replaced.installed -ne $true -or $replaced.installationIdentity -ne 'spike.LateMixinSnippet') {
+    if ($replaced.installed -ne $true -or $replaced.installationIdentity -ne 'fixture.LateMixinSnippet') {
         throw "--replace did not reinstall the resident REPL: $($replaced | ConvertTo-Json -Compress -Depth 20)"
     }
 

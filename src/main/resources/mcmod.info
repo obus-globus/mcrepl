@@ -5,7 +5,7 @@
     "description": "Universal in-process REPL runtime for Minecraft.",
     "version": "${version}",
     "mcversion": "",
-    "url": "",
+    "url": "https://github.com/obus-globus/mcrepl",
     "authorList": ["mcREPL"]
   }
 ]

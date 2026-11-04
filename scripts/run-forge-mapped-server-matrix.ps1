@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $serverTest = Join-Path $PSScriptRoot 'run-loader-server-test.ps1'
-$sourceRoot = Join-Path $projectRoot 'src\testMappedSource\java\spike'
+$sourceRoot = Join-Path $projectRoot 'src\testMappedSource\java\fixture'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
 
 function Resolve-JavaExecutable([string] $Value, [string] $Label) {

@@ -58,12 +58,12 @@ if ($LASTEXITCODE -ne 0) { throw "Gradle failed with exit code $LASTEXITCODE" }
 
 $script:jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
 $targetClasses = Join-Path $projectRoot 'build\classes\java\testTarget'
-$snippetClass = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\HelloSnippet.class'
+$snippetClass = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\HelloSnippet.class'
 $blockingSnippets = @(
-    @{ Class = 'spike.BlockingSnippet'; File = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\BlockingSnippet.class' },
-    @{ Class = 'spike.BlockingSnippet$Second'; File = Join-Path $projectRoot 'build\classes\java\testSnippet\spike\BlockingSnippet$Second.class' }
+    @{ Class = 'fixture.BlockingSnippet'; File = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\BlockingSnippet.class' },
+    @{ Class = 'fixture.BlockingSnippet$Second'; File = Join-Path $projectRoot 'build\classes\java\testSnippet\fixture\BlockingSnippet$Second.class' }
 )
-$sourceSnippet = Join-Path $projectRoot 'src\testSnippet\java\spike\RuntimeSourceSnippet.java'
+$sourceSnippet = Join-Path $projectRoot 'src\testSnippet\java\fixture\RuntimeSourceSnippet.java'
 New-Item -ItemType Directory -Force -Path $results | Out-Null
 
 $dynamic = $null
@@ -86,7 +86,7 @@ try {
     if (-not $dynamicInfo.instrumentation) { throw 'Dynamic target did not expose Instrumentation.' }
 
     $exec = (Invoke-Cli @('exec', [string]$dynamic.Id, $snippetClass,
-        'spike.HelloSnippet')) | ConvertFrom-Json
+        'fixture.HelloSnippet')) | ConvertFrom-Json
     if (-not $exec.ok -or $exec.result -notlike 'hello-from-submitted-bytecode*') {
         throw "Unexpected dynamic execution result: $($exec | ConvertTo-Json -Compress)"
     }
@@ -108,7 +108,7 @@ try {
         throw "Unexpected prepare result: $prepareOutput"
     }
     $preparedExec = (Invoke-Cli @('exec', [string]$dynamic.Id, $preparedArchive,
-        'spike.RuntimeSourceSnippet')) | ConvertFrom-Json
+        'fixture.RuntimeSourceSnippet')) | ConvertFrom-Json
     if (-not $preparedExec.ok -or
         $preparedExec.result -ne 'runtime-source+sibling+nested;mode=async' -or
         [int]$preparedExec.classCount -ne 3) {
@@ -179,7 +179,7 @@ try {
     }
 
     $exec = (Invoke-Cli @('exec', [string]$premain.Id, $snippetClass,
-        'spike.HelloSnippet')) | ConvertFrom-Json
+        'fixture.HelloSnippet')) | ConvertFrom-Json
     if (-not $exec.ok -or $exec.result -notlike 'hello-from-submitted-bytecode*') {
         throw "Unexpected premain execution result: $($exec | ConvertTo-Json -Compress)"
     }

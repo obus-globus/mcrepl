@@ -171,7 +171,6 @@ val configureUniversalArtifact: Jar.() -> Unit = {
         exclude("META-INF/MANIFEST.MF")
         exclude("META-INF/mcrepl/licenses/**")
         exclude("META-INF/mcrepl/jattach/LICENSE.txt")
-        exclude("META-INF/mcrepl/jattach/NOTICE.txt")
     }
     from(hookBridgeJar.flatMap { it.archiveFile }) {
         into("META-INF/mcrepl")
@@ -272,7 +271,6 @@ val verifyUniversalJar by tasks.registering {
             }
             listOf(
                 "META-INF/mcrepl/jattach/LICENSE.txt",
-                "META-INF/mcrepl/jattach/NOTICE.txt",
                 "META-INF/mcrepl/licenses/MCREPL-LICENSE.txt",
                 "META-INF/mcrepl/licenses/ASM-LICENSE.txt"
             ).forEach { name ->
@@ -455,11 +453,11 @@ tasks.register<JavaExec>("inspectUniversalJar") {
     args("inspect")
 }
 
-tasks.register<JavaExec>("verifyGateDTransform") {
+tasks.register<JavaExec>("verifyTickHookTransform") {
     dependsOn(tasks.named("compileTestTargetJava"))
     group = "verification"
     classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.GateDTransformFixture")
+    mainClass.set("dev.mcrepl.universal.TickHookTransformFixture")
 }
 
 tasks.register<JavaExec>("verifyHookCatalog") {
@@ -523,7 +521,7 @@ tasks.register<JavaExec>("verifySourcePreparation") {
     group = "verification"
     classpath = sourceSets["testTarget"].runtimeClasspath
     mainClass.set("dev.mcrepl.universal.SourcePreparationFixture")
-    args(layout.projectDirectory.file("src/testSnippet/java/spike/RuntimeSourceSnippet.java").asFile.absolutePath)
+    args(layout.projectDirectory.file("src/testSnippet/java/fixture/RuntimeSourceSnippet.java").asFile.absolutePath)
 }
 
 tasks.register<JavaExec>("verifyUniversalSource") {
@@ -801,7 +799,7 @@ tasks.register<JavaExec>("verifyAttachBackends") {
 
 tasks.register("prepareMcRepl") {
     dependsOn(universalJar, tasks.named("compileTestTargetJava"), tasks.named("compileTestSnippetJava"),
-        verifyUniversalJar, tasks.named("verifyGateDTransform"), tasks.named("verifyHookCatalog"),
+        verifyUniversalJar, tasks.named("verifyTickHookTransform"), tasks.named("verifyHookCatalog"),
         tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyExplicitDiscovery"),
         tasks.named("verifyAttachBackends"), tasks.named("verifySourcePreparation"),
         tasks.named("verifyUniversalSource"),

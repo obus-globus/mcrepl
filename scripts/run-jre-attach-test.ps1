@@ -82,7 +82,7 @@ function Invoke-AttachCase(
             throw "Target did not activate through agentmain: $($info | ConvertTo-Json -Compress)"
         }
         $exec = (Invoke-Cli $InjectorJava @(
-            'exec', [string]$target.Id, $script:snippetClass, 'spike.HelloSnippet')) | ConvertFrom-Json
+            'exec', [string]$target.Id, $script:snippetClass, 'fixture.HelloSnippet')) | ConvertFrom-Json
         if (-not $exec.ok -or $exec.result -notlike 'hello-from-submitted-bytecode*') {
             throw "Unexpected execution result: $($exec | ConvertTo-Json -Compress)"
         }
@@ -104,7 +104,7 @@ if (-not $SkipBuild) {
 
 $script:jar = Join-Path $projectRoot 'build/libs/mcrepl.jar'
 $script:targetClasses = Join-Path $projectRoot 'build/classes/java/testTarget'
-$script:snippetClass = Join-Path $projectRoot 'build/classes/java/testSnippet/spike/HelloSnippet.class'
+$script:snippetClass = Join-Path $projectRoot 'build/classes/java/testSnippet/fixture/HelloSnippet.class'
 $java8Jre = Resolve-Java $Java8 $true
 New-Item -ItemType Directory -Force -Path $results | Out-Null
 

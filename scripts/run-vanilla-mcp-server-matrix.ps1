@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $jar = Join-Path $projectRoot 'build\libs\mcrepl.jar'
-$sourceRoot = Join-Path $projectRoot 'src\testMappedSource\java\spike'
+$sourceRoot = Join-Path $projectRoot 'src\testMappedSource\java\fixture'
 $matrixFile = Join-Path $projectRoot 'build\reports\target-release-matrix.json'
 if (-not (Test-Path -LiteralPath $matrixFile -PathType Leaf)) {
     & (Join-Path $PSScriptRoot 'resolve-target-matrix.ps1') -Output $matrixFile
