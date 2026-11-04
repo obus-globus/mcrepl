@@ -1,7 +1,6 @@
 package dev.mcrepl.universal;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.reflect.Method;
@@ -285,7 +284,9 @@ final class JvmDiscovery {
 
     private static boolean isJavaExecutable(String command) {
         if (command == null || command.trim().isEmpty()) return false;
-        String name = new File(command).getName().toLowerCase(Locale.ROOT);
+        // Split on both separators: process listings report Windows paths regardless of the host.
+        String name = command.substring(Math.max(command.lastIndexOf('/'), command.lastIndexOf('\\')) + 1)
+            .toLowerCase(Locale.ROOT);
         return name.equals("java") || name.equals("java.exe") || name.equals("javaw") || name.equals("javaw.exe");
     }
 
