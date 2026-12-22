@@ -79,6 +79,8 @@ final class UniversalCommand {
                 }
                 System.err.println("[mcrepl] [" + (index + 1) + '/' + targets.size() + "] "
                     + target.selector() + " sourceMapping=" + sourceMapping);
+                Path targetDirectory = temporary.resolve(String.format(
+                    Locale.ROOT, "target-%05d", Integer.valueOf(index)));
                 try {
                     MappedSourceProvider.Resolution mapping = MappedSourceProvider.resolve(
                         target.targetInfo(), sourceMapping, target.minecraftVersion,
@@ -86,8 +88,6 @@ final class UniversalCommand {
                     List<File> compilerClasspath = new ArrayList<File>(mapping.compileClasspath);
                     MixinFrontend.addCompilerClasspath(compilerClasspath);
 
-                    Path targetDirectory = temporary.resolve(String.format(
-                        Locale.ROOT, "target-%05d", Integer.valueOf(index)));
                     File specializedFile = AttachedUniversalSource.materialize(
                         sourceGraph, parsedSources, target.sourceTarget(),
                         targetDirectory.resolve("source"));
@@ -129,6 +129,9 @@ final class UniversalCommand {
                     }
                 } catch (Exception failure) {
                     throw targetFailure(target, failure.getMessage(), failure);
+                } finally {
+                    // A full build has hundreds of targets; only the compiled bytes are needed later.
+                    LocalFiles.deleteTree(targetDirectory);
                 }
             }
 

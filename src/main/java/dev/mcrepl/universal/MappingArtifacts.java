@@ -1,6 +1,5 @@
 package dev.mcrepl.universal;
 
-import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -56,16 +55,8 @@ final class MappingArtifacts {
             }
             InputStream input = zip.getInputStream(entry);
             try {
-                ByteArrayOutputStream output = new ByteArrayOutputStream();
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = input.read(buffer)) >= 0) {
-                    if ((long) output.size() > ArtifactCache.MAX_METADATA_BYTES - read) {
-                        throw new IOException(provider + " entry exceeds metadata size limit: " + entryName);
-                    }
-                    output.write(buffer, 0, read);
-                }
-                return output.toByteArray();
+                return Streams.readAll(
+                    input, ArtifactCache.MAX_METADATA_BYTES, provider + " entry " + entryName);
             } finally {
                 input.close();
             }
@@ -77,16 +68,8 @@ final class MappingArtifacts {
     static String decompressLzma(byte[] compressed, String provider) throws IOException {
         InputStream input = new LZMAInputStream(new ByteArrayInputStream(compressed), 64 * 1024);
         try {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = input.read(buffer)) >= 0) {
-                if ((long) output.size() > ArtifactCache.MAX_METADATA_BYTES - read) {
-                    throw new IOException(provider + " LZMA data exceeds metadata size limit");
-                }
-                output.write(buffer, 0, read);
-            }
-            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+            return new String(Streams.readAll(
+                input, ArtifactCache.MAX_METADATA_BYTES, provider + " LZMA data"), StandardCharsets.UTF_8);
         } finally {
             input.close();
         }

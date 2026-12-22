@@ -1,6 +1,5 @@
 package dev.mcrepl.universal;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -555,16 +554,7 @@ final class MojangProvider {
 
     private static byte[] read(InputStream input, long maximum) throws IOException {
         try {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = input.read(buffer)) >= 0) {
-                if ((long) output.size() > maximum - read) {
-                    throw new IOException("ZIP entry exceeds " + maximum + " bytes");
-                }
-                output.write(buffer, 0, read);
-            }
-            return output.toByteArray();
+            return Streams.readAll(input, maximum, "ZIP entry");
         } finally {
             input.close();
         }

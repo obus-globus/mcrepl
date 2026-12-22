@@ -1,7 +1,6 @@
 package dev.mcrepl.universal;
 
 import java.io.BufferedReader;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -102,7 +101,7 @@ final class Jattach {
             InputStream input = Jattach.class.getResourceAsStream(RESOURCE_ROOT + entry.getKey());
             if (input == null) throw new FileNotFoundException("missing " + RESOURCE_ROOT + entry.getKey());
             try {
-                String actual = Digests.sha256(readAll(input));
+                String actual = Digests.sha256(Streams.readAll(input));
                 if (!entry.getValue().equals(actual)) {
                     throw new IOException(entry.getKey() + " SHA-256 is " + actual + ", expected " + entry.getValue());
                 }
@@ -187,14 +186,6 @@ final class Jattach {
             throw new IllegalStateException("cannot read jattach output", failure);
         }
         return process.exitValue();
-    }
-
-    private static byte[] readAll(InputStream input) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int read;
-        while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-        return output.toByteArray();
     }
 
     private interface LineConsumer {

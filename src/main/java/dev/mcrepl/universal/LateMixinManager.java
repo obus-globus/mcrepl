@@ -788,10 +788,11 @@ final class LateMixinManager {
                     new IdentityHashMap<Hook, Integer>();
                 final Map<String, Integer> allocationOccurrences =
                     new LinkedHashMap<String, Integer>();
-                return new MethodVisitor(Opcodes.ASM9, downstream) {
+                return new InstructionVisitor(downstream) {
                     private boolean suppressDuplicate;
 
-                    private void requireNoPendingDuplicate() {
+                    @Override
+                    void operandInstruction() {
                         if (suppressDuplicate) {
                             throw new IllegalStateException(
                                 "selected NEW is not followed immediately by DUP");
@@ -809,7 +810,7 @@ final class LateMixinManager {
                         }
                         for (Hook hook : matching) {
                             if ("INJECT".equals(hook.operation) && "HEAD".equals(hook.at)) {
-                                emit(this.mv, hook);
+                                emit(this.mv, hook, 0);
                             }
                         }
                     }
@@ -827,7 +828,7 @@ final class LateMixinManager {
                         if (isReturn(opcode)) {
                             for (Hook hook : matching) {
                                 if ("INJECT".equals(hook.operation) && "TAIL".equals(hook.at)) {
-                                    emitCaptured(this.mv, hook, capturedArgumentsLocal.intValue());
+                                    emit(this.mv, hook, capturedArgumentsLocal.intValue());
                                 } else if ("MODIFY_RETURN".equals(hook.operation)) {
                                     emitModifiedReturn(
                                         this.mv, hook, capturedArgumentsLocal.intValue());
@@ -844,7 +845,7 @@ final class LateMixinManager {
                         String calledName,
                         String calledDescriptor,
                         boolean ownerInterface) {
-                        requireNoPendingDuplicate();
+                        operandInstruction();
                         Hook selectedNew = selectedNewRedirect(
                             matching,
                             redirectOccurrences,
@@ -854,7 +855,7 @@ final class LateMixinManager {
                             calledName,
                             calledDescriptor);
                         if (selectedNew != null) {
-                            emitRedirect(this.mv, selectedNew);
+                            emitCall(this.mv, selectedNew);
                             return;
                         }
                         Hook selected = selectedRedirect(
@@ -865,7 +866,7 @@ final class LateMixinManager {
                             calledName,
                             calledDescriptor);
                         if (selected != null) {
-                            emitRedirect(this.mv, selected);
+                            emitCall(this.mv, selected);
                             return;
                         }
                         super.visitMethodInsn(
@@ -878,7 +879,7 @@ final class LateMixinManager {
                         String owner,
                         String fieldName,
                         String fieldDescriptor) {
-                        requireNoPendingDuplicate();
+                        operandInstruction();
                         Hook selected = selectedRedirect(
                             matching,
                             redirectOccurrences,
@@ -887,7 +888,7 @@ final class LateMixinManager {
                             fieldName,
                             fieldDescriptor);
                         if (selected != null) {
-                            emitRedirect(this.mv, selected);
+                            emitCall(this.mv, selected);
                             return;
                         }
                         super.visitFieldInsn(opcode, owner, fieldName, fieldDescriptor);
@@ -895,7 +896,7 @@ final class LateMixinManager {
 
                     @Override
                     public void visitTypeInsn(int opcode, String owner) {
-                        requireNoPendingDuplicate();
+                        operandInstruction();
                         if (opcode == Opcodes.NEW) {
                             Integer previous = allocationOccurrences.get(owner);
                             int occurrence = previous == null ? 0 : previous.intValue();
@@ -908,71 +909,6 @@ final class LateMixinManager {
                             }
                         }
                         super.visitTypeInsn(opcode, owner);
-                    }
-
-                    @Override
-                    public void visitIntInsn(int opcode, int operand) {
-                        requireNoPendingDuplicate();
-                        super.visitIntInsn(opcode, operand);
-                    }
-
-                    @Override
-                    public void visitVarInsn(int opcode, int variable) {
-                        requireNoPendingDuplicate();
-                        super.visitVarInsn(opcode, variable);
-                    }
-
-                    @Override
-                    public void visitInvokeDynamicInsn(
-                        String name,
-                        String descriptor,
-                        Handle bootstrap,
-                        Object... arguments) {
-                        requireNoPendingDuplicate();
-                        super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
-                    }
-
-                    @Override
-                    public void visitJumpInsn(int opcode, Label label) {
-                        requireNoPendingDuplicate();
-                        super.visitJumpInsn(opcode, label);
-                    }
-
-                    @Override
-                    public void visitLdcInsn(Object value) {
-                        requireNoPendingDuplicate();
-                        super.visitLdcInsn(value);
-                    }
-
-                    @Override
-                    public void visitIincInsn(int variable, int increment) {
-                        requireNoPendingDuplicate();
-                        super.visitIincInsn(variable, increment);
-                    }
-
-                    @Override
-                    public void visitTableSwitchInsn(
-                        int minimum,
-                        int maximum,
-                        Label fallback,
-                        Label... labels) {
-                        requireNoPendingDuplicate();
-                        super.visitTableSwitchInsn(minimum, maximum, fallback, labels);
-                    }
-
-                    @Override
-                    public void visitLookupSwitchInsn(
-                        Label fallback,
-                        int[] keys,
-                        Label[] labels) {
-                        requireNoPendingDuplicate();
-                        super.visitLookupSwitchInsn(fallback, keys, labels);
-                    }
-
-                    @Override
-                    public void visitMultiANewArrayInsn(String descriptor, int dimensions) {
-                        requireNoPendingDuplicate();
-                        super.visitMultiANewArrayInsn(descriptor, dimensions);
                     }
                 };
             }
@@ -1004,29 +940,21 @@ final class LateMixinManager {
                 final String descriptor,
                 String signature,
                 String[] exceptions) {
-                return new MethodVisitor(Opcodes.ASM9) {
-                    private final List<PendingNew> pending = new ArrayList<PendingNew>();
-                    private final Map<String, Integer> ownerOrdinals =
-                        new LinkedHashMap<String, Integer>();
-                    private PendingNew awaitingDuplicate;
-
-                    private void breakImmediateDuplicate() {
-                        if (awaitingDuplicate != null) {
-                            awaitingDuplicate.canonical = false;
-                            awaitingDuplicate = null;
-                        }
+                return new RedirectScanner() {
+                    private boolean targets(Hook hook) {
+                        return hook.targetMethod.getName().equals(name)
+                            && Type.getMethodDescriptor(hook.targetMethod).equals(descriptor);
                     }
 
-                    private void observe(
+                    @Override
+                    void operation(
                         int opcode,
                         String owner,
                         String selectedName,
                         String selectedDescriptor) {
                         for (Hook hook : counts.keySet()) {
-                            if (hook.targetMethod.getName().equals(name)
-                                && Type.getMethodDescriptor(hook.targetMethod).equals(descriptor)
-                                && matchesRedirect(
-                                    hook, opcode, owner, selectedName, selectedDescriptor)) {
+                            if (targets(hook) && matchesRedirect(
+                                hook, opcode, owner, selectedName, selectedDescriptor)) {
                                 counts.put(
                                     hook, Integer.valueOf(counts.get(hook).intValue() + 1));
                             }
@@ -1034,108 +962,17 @@ final class LateMixinManager {
                     }
 
                     @Override
-                    public void visitMethodInsn(
-                        int opcode,
-                        String owner,
-                        String calledName,
-                        String calledDescriptor,
-                        boolean ownerInterface) {
-                        breakImmediateDuplicate();
-                        if (opcode == Opcodes.INVOKESPECIAL && "<init>".equals(calledName)) {
-                            PendingNew allocation = removePending(owner);
-                            if (allocation != null) {
-                                for (Hook hook : allocations.keySet()) {
-                                    if (hook.targetMethod.getName().equals(name)
-                                        && Type.getMethodDescriptor(hook.targetMethod)
-                                            .equals(descriptor)
-                                        && hook.selectedOwner.equals(owner)
-                                        && hook.selectedDescriptor.equals(calledDescriptor)) {
-                                        int initializationOrdinal =
-                                            counts.get(hook).intValue();
-                                        allocations.get(hook).add(
-                                            new NewMatch(
-                                                allocation, initializationOrdinal));
-                                        counts.put(
-                                            hook,
-                                            Integer.valueOf(initializationOrdinal + 1));
-                                    }
-                                }
+                    void constructed(Allocation allocation, String constructorDescriptor) {
+                        for (Hook hook : allocations.keySet()) {
+                            if (targets(hook)
+                                && hook.selectedOwner.equals(allocation.owner)
+                                && hook.selectedDescriptor.equals(constructorDescriptor)) {
+                                int initializationOrdinal = counts.get(hook).intValue();
+                                allocations.get(hook).add(
+                                    new NewMatch(allocation, initializationOrdinal));
+                                counts.put(hook, Integer.valueOf(initializationOrdinal + 1));
                             }
                         }
-                        observe(opcode, owner, calledName, calledDescriptor);
-                    }
-
-                    @Override
-                    public void visitFieldInsn(
-                        int opcode,
-                        String owner,
-                        String fieldName,
-                        String fieldDescriptor) {
-                        breakImmediateDuplicate();
-                        observe(opcode, owner, fieldName, fieldDescriptor);
-                    }
-
-                    @Override
-                    public void visitTypeInsn(int opcode, String owner) {
-                        breakImmediateDuplicate();
-                        if (opcode != Opcodes.NEW) return;
-                        Integer previous = ownerOrdinals.get(owner);
-                        int ordinal = previous == null ? 0 : previous.intValue();
-                        ownerOrdinals.put(owner, Integer.valueOf(ordinal + 1));
-                        PendingNew allocation = new PendingNew(owner, ordinal);
-                        pending.add(allocation);
-                        awaitingDuplicate = allocation;
-                    }
-
-                    @Override
-                    public void visitInsn(int opcode) {
-                        if (awaitingDuplicate != null) {
-                            awaitingDuplicate.canonical = opcode == Opcodes.DUP;
-                            awaitingDuplicate = null;
-                        }
-                    }
-
-                    @Override public void visitIntInsn(int opcode, int operand) {
-                        breakImmediateDuplicate();
-                    }
-                    @Override public void visitVarInsn(int opcode, int variable) {
-                        breakImmediateDuplicate();
-                    }
-                    @Override public void visitInvokeDynamicInsn(
-                        String name, String descriptor, Handle bootstrap, Object... arguments) {
-                        breakImmediateDuplicate();
-                    }
-                    @Override public void visitJumpInsn(int opcode, Label label) {
-                        breakImmediateDuplicate();
-                    }
-                    @Override public void visitLdcInsn(Object value) {
-                        breakImmediateDuplicate();
-                    }
-                    @Override public void visitIincInsn(int variable, int increment) {
-                        breakImmediateDuplicate();
-                    }
-                    @Override public void visitTableSwitchInsn(
-                        int minimum, int maximum, Label fallback, Label... labels) {
-                        breakImmediateDuplicate();
-                    }
-                    @Override public void visitLookupSwitchInsn(
-                        Label fallback, int[] keys, Label[] labels) {
-                        breakImmediateDuplicate();
-                    }
-                    @Override public void visitMultiANewArrayInsn(
-                        String descriptor, int dimensions) {
-                        breakImmediateDuplicate();
-                    }
-
-                    private PendingNew removePending(String owner) {
-                        for (int index = pending.size() - 1; index >= 0; index--) {
-                            PendingNew allocation = pending.get(index);
-                            if (owner.equals(allocation.owner)) {
-                                pending.remove(index);
-                                return allocation;
-                            }
-                        }
-                        return null;
                     }
                 };
             }
@@ -1169,7 +1006,7 @@ final class LateMixinManager {
                 Set<Integer> initializations = new HashSet<Integer>();
                 for (int ordinal = 0; ordinal < matches.size(); ordinal++) {
                     if (!hook.selectAll && hook.selectedOrdinal != ordinal) continue;
-                    PendingNew allocation = matches.get(ordinal).allocation;
+                    RedirectScanner.Allocation allocation = matches.get(ordinal).allocation;
                     if (!allocation.canonical) {
                         throw new IllegalArgumentException(
                             "@Redirect NEW requires an immediately duplicated canonical allocation: "
@@ -1245,25 +1082,11 @@ final class LateMixinManager {
         String owner,
         String selectedName,
         String selectedDescriptor) {
-        if (!"REDIRECT".equals(hook.operation)
-            || !hook.selectedOwner.equals(owner)
-            || !hook.selectedName.equals(selectedName)
-            || !hook.selectedDescriptor.equals(selectedDescriptor)) {
-            return false;
-        }
-        if ("INVOKE".equals(hook.at)) {
-            return opcode >= Opcodes.INVOKEVIRTUAL && opcode <= Opcodes.INVOKEINTERFACE
-                && (opcode == Opcodes.INVOKESTATIC) == hook.selectedStatic;
-        }
-        if ("FIELD_GET".equals(hook.at)) {
-            return (opcode == Opcodes.GETSTATIC || opcode == Opcodes.GETFIELD)
-                && (opcode == Opcodes.GETSTATIC) == hook.selectedStatic;
-        }
-        if ("FIELD_SET".equals(hook.at)) {
-            return (opcode == Opcodes.PUTSTATIC || opcode == Opcodes.PUTFIELD)
-                && (opcode == Opcodes.PUTSTATIC) == hook.selectedStatic;
-        }
-        return false;
+        return "REDIRECT".equals(hook.operation)
+            && hook.selectedOwner.equals(owner)
+            && hook.selectedName.equals(selectedName)
+            && hook.selectedDescriptor.equals(selectedDescriptor)
+            && RedirectScanner.performs(hook.at, hook.selectedStatic, opcode);
     }
 
     private static MethodVisitor replacement(final MethodVisitor downstream, final Hook hook) {
@@ -1271,10 +1094,7 @@ final class LateMixinManager {
             @Override
             public void visitCode() {
                 downstream.visitCode();
-                emitArguments(downstream, hook.handler.getParameterTypes(), 0);
-                downstream.visitInvokeDynamicInsn(
-                    "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-                    bridgeArguments(hook));
+                emit(downstream, hook, 0);
                 downstream.visitInsn(
                     Type.getType(hook.handler.getReturnType()).getOpcode(Opcodes.IRETURN));
             }
@@ -1335,28 +1155,16 @@ final class LateMixinManager {
         };
     }
 
-    private static void emit(MethodVisitor visitor, Hook hook) {
-        emitArguments(visitor, hook.handler.getParameterTypes(), 0);
-        visitor.visitInvokeDynamicInsn(
-            "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-            bridgeArguments(hook));
-    }
-
-    private static void emitCaptured(MethodVisitor visitor, Hook hook, int argumentsLocal) {
+    /** Loads the handler's arguments from their original locals, or from a copy, and calls it. */
+    private static void emit(MethodVisitor visitor, Hook hook, int argumentsLocal) {
         emitArguments(visitor, hook.handler.getParameterTypes(), argumentsLocal);
-        visitor.visitInvokeDynamicInsn(
-            "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-            bridgeArguments(hook));
+        emitCall(visitor, hook);
     }
 
-    private static void emitModifiedReturn(
-        MethodVisitor visitor,
-        Hook hook,
-        int argumentsLocal) {
+    /** Calls a handler whose first argument, the original result, is already on the stack. */
+    private static void emitModifiedReturn(MethodVisitor visitor, Hook hook, int argumentsLocal) {
         emitArguments(visitor, hook.contextTypes(), argumentsLocal);
-        visitor.visitInvokeDynamicInsn(
-            "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
-            bridgeArguments(hook));
+        emitCall(visitor, hook);
     }
 
     /**
@@ -1379,7 +1187,8 @@ final class LateMixinManager {
         return new Object[] { Integer.valueOf(hook.id), Integer.valueOf(failureMode) };
     }
 
-    private static void emitRedirect(MethodVisitor visitor, Hook hook) {
+    /** Calls the handler with the arguments that are already on the stack. */
+    private static void emitCall(MethodVisitor visitor, Hook hook) {
         visitor.visitInvokeDynamicInsn(
             "mcrepl$hook", Type.getMethodDescriptor(hook.handler), BRIDGE_BOOTSTRAP,
             bridgeArguments(hook));
@@ -1524,22 +1333,11 @@ final class LateMixinManager {
         }
     }
 
-    private static final class PendingNew {
-        final String owner;
-        final int ownerOrdinal;
-        boolean canonical;
-
-        PendingNew(String owner, int ownerOrdinal) {
-            this.owner = owner;
-            this.ownerOrdinal = ownerOrdinal;
-        }
-    }
-
     private static final class NewMatch {
-        final PendingNew allocation;
+        final RedirectScanner.Allocation allocation;
         final int initializationOrdinal;
 
-        NewMatch(PendingNew allocation, int initializationOrdinal) {
+        NewMatch(RedirectScanner.Allocation allocation, int initializationOrdinal) {
             this.allocation = allocation;
             this.initializationOrdinal = initializationOrdinal;
         }
@@ -1571,10 +1369,6 @@ final class LateMixinManager {
         final boolean selectedStatic;
         final int selectedOrdinal;
         final boolean selectAll;
-
-        Hook(int id, Class<?> definition, Class<?> target, Method targetMethod, Method handler, String at) {
-            this(id, definition, target, targetMethod, handler, "INJECT", at);
-        }
 
         Hook(
             int id,

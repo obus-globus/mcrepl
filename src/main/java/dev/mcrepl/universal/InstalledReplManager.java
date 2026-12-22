@@ -421,7 +421,7 @@ final class InstalledReplManager {
         throw new IllegalStateException(failure);
     }
 
-    private static String safeString(Object value) {
+    static String safeString(Object value) {
         try {
             return String.valueOf(value);
         } catch (Throwable failure) {

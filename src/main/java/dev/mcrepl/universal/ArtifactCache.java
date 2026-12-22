@@ -240,7 +240,7 @@ final class ArtifactCache {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(15_000);
             connection.setReadTimeout(45_000);
-            connection.setRequestProperty("User-Agent", "mcREPL/0.2 artifact-provider");
+            connection.setRequestProperty("User-Agent", "mcREPL/" + Bootstrap.VERSION + " artifact-provider");
             int status = connection.getResponseCode();
             if (status >= 300 && status < 400) {
                 String location = connection.getHeaderField("Location");

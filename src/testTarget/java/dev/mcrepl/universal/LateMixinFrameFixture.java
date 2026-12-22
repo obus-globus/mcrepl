@@ -35,10 +35,10 @@ public final class LateMixinFrameFixture {
             "handler", target, Object.class, Object.class, Double.TYPE);
         Class<?> hookType = Class.forName("dev.mcrepl.universal.LateMixinManager$Hook");
         java.lang.reflect.Constructor<?> hookConstructor = hookType.getDeclaredConstructor(
-            Integer.TYPE, Class.class, Class.class, Method.class, Method.class, String.class);
+            Integer.TYPE, Class.class, Class.class, Method.class, Method.class, String.class, String.class);
         hookConstructor.setAccessible(true);
         Object hook = hookConstructor.newInstance(
-            Integer.valueOf(1234), target, target, targetMethod, handler, "TAIL");
+            Integer.valueOf(1234), target, target, targetMethod, handler, "INJECT", "TAIL");
         Method transform = LateMixinManager.class.getDeclaredMethod(
             "transform", byte[].class, java.util.List.class);
         transform.setAccessible(true);
