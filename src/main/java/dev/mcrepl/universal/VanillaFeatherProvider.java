@@ -325,5 +325,4 @@ final class VanillaFeatherProvider {
             this.featherSha256 = featherSha256;
         }
     }
-
 }

@@ -63,7 +63,7 @@ final class ClassHierarchy {
                 if (entry.isDirectory() || !entry.getName().endsWith(".class")) continue;
                 InputStream input = zip.getInputStream(entry);
                 try {
-                    result.add(readAll(input, SubmissionArchive.MAX_CLASS_BYTES));
+                    result.add(Streams.readAll(input, SubmissionArchive.MAX_CLASS_BYTES, "class entry " + entry.getName()));
                 } finally {
                     input.close();
                 }
@@ -72,16 +72,5 @@ final class ClassHierarchy {
             zip.close();
         }
         return result;
-    }
-
-    private static byte[] readAll(InputStream input, int maximum) throws IOException {
-        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int read;
-        while ((read = input.read(buffer)) >= 0) {
-            if (output.size() > maximum - read) throw new IOException("class entry exceeds " + maximum + " bytes");
-            output.write(buffer, 0, read);
-        }
-        return output.toByteArray();
     }
 }

@@ -42,7 +42,7 @@ final class ReplArtifactAction {
                 new String[] {pid, exact.getPath()}, "run");
             return new Prepared(
                 bundle.selected.entryClass,
-                LocalFiles.sha256(bundle.selected.submissionArchive)) {
+                Digests.sha256(bundle.selected.submissionArchive)) {
                 @Override
                 String execute(boolean replace, String installedMode) throws Exception {
                     return BundleCommand.execute(bundle, replace, installedMode);

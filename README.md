@@ -424,7 +424,7 @@ You need:
 
 - A JDK 17 or newer to run Gradle. The wrapper downloads Gradle 9.3.1 itself.
 - A Java 8 JDK and a Java 17 JDK as Gradle toolchains. Gradle finds them by auto-detection, or you
-  point it at them with `-Porg.gradle.java.installations.fromEnv=JAVA8_HOME,JAVA17_HOME` or with
+  point it at them with `-Dorg.gradle.java.installations.fromEnv=JAVA8_HOME,JAVA17_HOME` or with
   `org.gradle.java.installations.paths` in a local, gitignored `gradle.properties`. The build does
   not download toolchains.
 
@@ -466,6 +466,11 @@ Fast checks that need no game:
   hook catalog and fails unless each matches exactly one plan.
 - `resolve-target-matrix.ps1` regenerates the 218-combination target inventory from the loaders'
   own metadata.
+
+Gradle's opt-in `verifyReleaseArtifacts` task downloads one named release (26.1 or later) and
+resolves its mapped sources for every catalogued loader and side, online and again offline. It takes
+the newest catalogued release, or `-PminecraftRelease=<version>`. `verify<Provider>` tasks do the
+same for the pinned profiles of each mapping provider.
 
 The full acceptance run provisions every catalogued release and executes mapped source and every
 activation mode against it:

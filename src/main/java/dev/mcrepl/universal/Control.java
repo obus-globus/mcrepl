@@ -299,27 +299,9 @@ public final class Control implements DynamicMBean {
         if (lastArguments != null) result.put("agentArgumentsPresent", Boolean.TRUE);
         Map<String, Object> detection = RuntimeDetector.detect(instrumentation, activationLoader);
         result.putAll(detection);
-        Map<String, Object> mainThread = new LinkedHashMap<String, Object>();
         Map<String, Object> serverHook = serverHookManager.snapshot();
-        mainThread.put("state", serverHook.get("state"));
-        mainThread.put("detail", serverHook.get("detail"));
-        mainThread.put("serverMainAvailable", Boolean.valueOf(serverHookManager.isAvailable()));
-        mainThread.put("ledger", serverHook.get("ledger"));
         Map<String, Object> clientHook = clientHookManager.snapshot();
-        mainThread.put("clientHook", clientHook);
-        mainThread.put("clientMainAvailable", Boolean.valueOf(clientHookManager.isAvailable()));
-        mainThread.putAll(mainThreadDispatcher.snapshot());
-        if (!serverHookManager.isAvailable() && mainThreadDispatcher.hasObservedServerDrain()) {
-            mainThread.put("state", "installed-by-loader-mixin");
-            mainThread.put("detail", "loader-owned server tick hook");
-            mainThread.put("serverMainAvailable", Boolean.TRUE);
-        }
-        if (!clientHookManager.isAvailable() && mainThreadDispatcher.hasObservedClientDrain()) {
-            clientHook.put("state", "installed-by-loader-mixin");
-            clientHook.put("detail", "loader-owned client tick hook");
-            clientHook.put("available", Boolean.TRUE);
-            mainThread.put("clientMainAvailable", Boolean.TRUE);
-        }
+        Map<String, Object> mainThread = mainThreadSnapshot(serverHook, clientHook);
         @SuppressWarnings("unchecked")
         Map<String, Object> target = (Map<String, Object>) result.get("target");
         TargetIdentity.addRuntimeState(
@@ -372,9 +354,17 @@ public final class Control implements DynamicMBean {
         result.put("pid", ProcessIds.current());
         result.put("activationModes", activationModes());
         result.put("instrumentation", Boolean.valueOf(instrumentation != null));
+        result.put("mainThread", mainThreadSnapshot(
+            serverHookManager.snapshot(), clientHookManager.snapshot()));
+        result.put("mixins", lateMixinManager.snapshot());
+        return result;
+    }
+
+    /** Both main lanes, counting a lane as available once a loader's own tick hook drains it. */
+    private Map<String, Object> mainThreadSnapshot(
+        Map<String, Object> serverHook,
+        Map<String, Object> clientHook) {
         Map<String, Object> mainThread = new LinkedHashMap<String, Object>();
-        Map<String, Object> serverHook = serverHookManager.snapshot();
-        Map<String, Object> clientHook = clientHookManager.snapshot();
         mainThread.put("state", serverHook.get("state"));
         mainThread.put("detail", serverHook.get("detail"));
         mainThread.put("serverMainAvailable", Boolean.valueOf(serverHookManager.isAvailable()));
@@ -382,9 +372,18 @@ public final class Control implements DynamicMBean {
         mainThread.put("clientHook", clientHook);
         mainThread.put("clientMainAvailable", Boolean.valueOf(clientHookManager.isAvailable()));
         mainThread.putAll(mainThreadDispatcher.snapshot());
-        result.put("mainThread", mainThread);
-        result.put("mixins", lateMixinManager.snapshot());
-        return result;
+        if (!serverHookManager.isAvailable() && mainThreadDispatcher.hasObservedServerDrain()) {
+            mainThread.put("state", "installed-by-loader-mixin");
+            mainThread.put("detail", "loader-owned server tick hook");
+            mainThread.put("serverMainAvailable", Boolean.TRUE);
+        }
+        if (!clientHookManager.isAvailable() && mainThreadDispatcher.hasObservedClientDrain()) {
+            clientHook.put("state", "installed-by-loader-mixin");
+            clientHook.put("detail", "loader-owned client tick hook");
+            clientHook.put("available", Boolean.TRUE);
+            mainThread.put("clientMainAvailable", Boolean.TRUE);
+        }
+        return mainThread;
     }
 
     private void cacheTargetSelection(Map<String, Object> detection) {
@@ -494,22 +493,6 @@ public final class Control implements DynamicMBean {
         public T call() throws Exception {
             started.set(true);
             return delegate.call();
-        }
-    }
-
-    private static final class DaemonThreadFactory implements java.util.concurrent.ThreadFactory {
-        private final String prefix;
-        private int number;
-
-        DaemonThreadFactory(String prefix) {
-            this.prefix = prefix;
-        }
-
-        @Override
-        public synchronized Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, prefix + '-' + (++number));
-            thread.setDaemon(true);
-            return thread;
         }
     }
 

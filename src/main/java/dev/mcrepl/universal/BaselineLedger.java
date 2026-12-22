@@ -1,6 +1,5 @@
 package dev.mcrepl.universal;
 
-import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -9,14 +8,13 @@ final class BaselineLedger {
     private Entry entry;
 
     synchronized void installed(HookPlan plan, Class<?> target, byte[] baseline, byte[] transformed) {
-        entry = new Entry(plan.id, target.getName(), hash(baseline), hash(transformed), null);
+        entry = new Entry(plan.id, target.getName(), Digests.sha256(baseline), Digests.sha256(transformed), null);
     }
 
     synchronized void restored(byte[] restored) {
         if (entry == null) throw new IllegalStateException("no hook transaction is installed");
-        entry = new Entry(entry.plan, entry.target, entry.baselineHash, entry.transformedHash, hash(restored));
+        entry = new Entry(entry.plan, entry.target, entry.baselineHash, entry.transformedHash, Digests.sha256(restored));
     }
-
 
     synchronized Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
@@ -37,17 +35,6 @@ final class BaselineLedger {
             }
         }
         return result;
-    }
-
-    private static String hash(byte[] bytes) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-            StringBuilder text = new StringBuilder(digest.length * 2);
-            for (byte value : digest) text.append(String.format("%02x", value & 0xff));
-            return text.toString();
-        } catch (Exception impossible) {
-            throw new AssertionError(impossible);
-        }
     }
 
     private static final class Entry {

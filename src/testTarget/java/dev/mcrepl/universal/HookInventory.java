@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -125,14 +124,14 @@ public final class HookInventory {
         Map<String, Object> report = new LinkedHashMap<String, Object>();
         report.put("label", label);
         report.put("source", source.getCanonicalPath());
-        report.put("sourceSha256", sha256(Files.readAllBytes(source.toPath())));
+        report.put("sourceSha256", Digests.sha256(Files.readAllBytes(source.toPath())));
         report.put("classLocation", located.location);
-        report.put("classSha256", sha256(located.bytes));
+        report.put("classSha256", Digests.sha256(located.bytes));
         report.put("classMajor", Integer.valueOf(reader.readUnsignedShort(6)));
         report.put("status", matchedPlans.size() == 1 ? "supported"
             : matchedPlans.isEmpty() ? "unsupported" : "ambiguous");
         report.put("matchedPlans", matchedPlans);
-        report.put("loopFingerprint", sha256(join(edgeFingerprintInput).getBytes(StandardCharsets.UTF_8)));
+        report.put("loopFingerprint", Digests.sha256(join(edgeFingerprintInput).getBytes(StandardCharsets.UTF_8)));
         report.put("loopEdges", loopEdges);
         return report;
     }
@@ -229,13 +228,6 @@ public final class HookInventory {
         } finally {
             input.close();
         }
-    }
-
-    private static String sha256(byte[] bytes) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder result = new StringBuilder(digest.length * 2);
-        for (byte value : digest) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
     }
 
     private static String join(List<String> values) {

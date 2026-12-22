@@ -88,12 +88,8 @@ final class CompileClasspath {
                 if (!ordinaryClass(name)) return FileVisitResult.CONTINUE;
                 InputStream input = new BufferedInputStream(new FileInputStream(file.toFile()));
                 try {
-                    try {
-                        record(classes, name, digest(input), file.toString(),
-                            rejectDifferentDuplicates);
-                    } catch (java.security.NoSuchAlgorithmException impossible) {
-                        throw new IOException(impossible);
-                    }
+                    record(classes, name, digest(input), file.toString(),
+                        rejectDifferentDuplicates);
                 } finally {
                     input.close();
                 }
@@ -108,14 +104,12 @@ final class CompileClasspath {
             && !name.startsWith("META-INF/versions/");
     }
 
-    private static String digest(InputStream input) throws IOException, java.security.NoSuchAlgorithmException {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    private static String digest(InputStream input) throws IOException {
+        MessageDigest digest = Digests.newSha256();
         byte[] buffer = new byte[32 * 1024];
         int read;
         while ((read = input.read(buffer)) >= 0) digest.update(buffer, 0, read);
-        StringBuilder result = new StringBuilder(64);
-        for (byte value : digest.digest()) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
+        return Digests.hex(digest.digest());
     }
 
     private static void record(

@@ -76,7 +76,7 @@ final class ArtifactCache {
         boolean offline,
         boolean refresh) throws Exception {
         requireHttps(url);
-        String refKey = sha256(provider + '\n' + logicalId);
+        String refKey = key(provider + '\n' + logicalId);
         File ref = new File(new File(refs, safe(provider)), refKey + ".properties");
         File lockFile = new File(locks, refKey + ".lock");
         return locked(lockFile, new LockedOperation<Resolved>() {
@@ -113,7 +113,7 @@ final class ArtifactCache {
     }
 
     File prepared(String logicalKey, PreparedBuilder builder) throws Exception {
-        String key = sha256(logicalKey);
+        String key = key(logicalKey);
         File directory = child("prepared");
         makePrivate(directory);
         File output = new File(directory, key + ".jar");
@@ -168,9 +168,9 @@ final class ArtifactCache {
     File importStream(InputStream input, long maximumBytes) throws Exception {
         File temp = File.createTempFile("import-", ".tmp", temporary);
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            MessageDigest digest = Digests.newSha256();
             long size = copy(input, temp, maximumBytes, digest, null);
-            return publishObject(temp, hex(digest.digest()), size);
+            return publishObject(temp, Digests.hex(digest.digest()), size);
         } finally {
             Files.deleteIfExists(temp.toPath());
         }
@@ -240,7 +240,7 @@ final class ArtifactCache {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(15_000);
             connection.setReadTimeout(45_000);
-            connection.setRequestProperty("User-Agent", "mcREPL/0.2 artifact-provider");
+            connection.setRequestProperty("User-Agent", "mcREPL/" + Bootstrap.VERSION + " artifact-provider");
             int status = connection.getResponseCode();
             if (status >= 300 && status < 400) {
                 String location = connection.getHeaderField("Location");
@@ -259,7 +259,7 @@ final class ArtifactCache {
                 throw new IOException("download exceeds " + maximumBytes + " bytes: " + current);
             }
             File temp = File.createTempFile("download-", ".tmp", temporary);
-            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+            MessageDigest sha256 = Digests.newSha256();
             MessageDigest upstream = expectedAlgorithm == null
                 ? null : MessageDigest.getInstance(expectedAlgorithm);
             try {
@@ -274,12 +274,12 @@ final class ArtifactCache {
                     throw new IOException("download length is " + size + ", expected " + declared);
                 }
                 if (upstream != null) {
-                    String observed = hex(upstream.digest());
+                    String observed = Digests.hex(upstream.digest());
                     if (!observed.equalsIgnoreCase(expectedHash)) {
                         throw new IOException(expectedAlgorithm + " is " + observed + ", expected " + expectedHash);
                     }
                 }
-                return new Download(temp, current, size, hex(sha256.digest()));
+                return new Download(temp, current, size, Digests.hex(sha256.digest()));
             } catch (Throwable failure) {
                 Files.deleteIfExists(temp.toPath());
                 throw failure;
@@ -337,7 +337,7 @@ final class ArtifactCache {
         } finally {
             input.close();
         }
-        String result = hex(digest.digest());
+        String result = Digests.hex(digest.digest());
         DIGESTS.put(key, new FileDigest(size, modified, result));
         return result;
     }
@@ -439,18 +439,12 @@ final class ArtifactCache {
         return sanitized.isEmpty() ? "provider" : sanitized;
     }
 
-    private static String sha256(String value) throws Exception {
-        return hex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+    private static String key(String value) {
+        return Digests.sha256(value.getBytes(StandardCharsets.UTF_8));
     }
 
     private static boolean lowerHex(String value, int length) {
         return value != null && value.length() == length && value.matches("[0-9a-f]+$");
-    }
-
-    private static String hex(byte[] bytes) {
-        StringBuilder result = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
     }
 
     private static <T> T locked(File supplied, LockedOperation<T> operation) throws Exception {

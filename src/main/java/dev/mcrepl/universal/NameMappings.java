@@ -112,27 +112,16 @@ final class NameMappings {
             }
         }
 
-        Map<String, String> inverseClasses = invert(classes, "class");
-        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        Builder result = new Builder(classes, true);
         for (RawMember member : members) {
             String namedDescriptor = member.descriptor(classes, false);
             String obfuscatedDescriptor = member.descriptor(classes, true);
             String obfuscatedOwner = mapClass(classes, member.owner);
             MemberKey namedKey = new MemberKey(member.owner, member.namedName, namedDescriptor);
             MemberKey obfuscatedKey = new MemberKey(obfuscatedOwner, member.obfuscatedName, obfuscatedDescriptor);
-            if (member.method) {
-                putUnique(forwardMethods, namedKey, member.obfuscatedName, "method");
-                putUnique(inverseMethods, obfuscatedKey, member.namedName, "method");
-            } else {
-                putUnique(forwardFields, namedKey, member.obfuscatedName, "field");
-                putUnique(inverseFields, obfuscatedKey, member.namedName, "field");
-            }
+            result.add(member.method, namedKey, obfuscatedKey);
         }
-        return new NameMappings(
-            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+        return result.build();
     }
 
     static NameMappings parseTinyV1(Path file) throws IOException {
@@ -171,26 +160,15 @@ final class NameMappings {
             }
         }
 
-        Map<String, String> inverseClasses = invert(classes, "class");
-        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        Builder result = new Builder(classes, true);
         for (TinyMember member : members) {
             String targetOwner = mapClass(classes, member.owner);
             String targetDescriptor = mapDescriptor(member.descriptor, classes);
             MemberKey sourceKey = new MemberKey(member.owner, member.sourceName, member.descriptor);
             MemberKey targetKey = new MemberKey(targetOwner, member.targetName, targetDescriptor);
-            if (member.method) {
-                putUnique(forwardMethods, sourceKey, member.targetName, "method");
-                putUnique(inverseMethods, targetKey, member.sourceName, "method");
-            } else {
-                putUnique(forwardFields, sourceKey, member.targetName, "field");
-                putUnique(inverseFields, targetKey, member.sourceName, "field");
-            }
+            result.add(member.method, sourceKey, targetKey);
         }
-        return new NameMappings(
-            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+        return result.build();
     }
 
     /** Parses class/member names from two selected namespaces in a Tiny v2 mapping. */
@@ -239,11 +217,7 @@ final class NameMappings {
             // Parameters, locals, comments, and mapping properties do not affect bytecode names.
         }
 
-        Map<String, String> inverseClasses = invert(classes, "class");
-        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        Builder result = new Builder(classes, true);
         for (TinyMember member : members) {
             String sourceOwner = mapClass(baseToSource, member.owner);
             String targetOwner = mapClass(baseToTarget, member.owner);
@@ -251,16 +225,9 @@ final class NameMappings {
             String targetDescriptor = mapDescriptor(member.descriptor, baseToTarget);
             MemberKey sourceKey = new MemberKey(sourceOwner, member.sourceName, sourceDescriptor);
             MemberKey targetKey = new MemberKey(targetOwner, member.targetName, targetDescriptor);
-            if (member.method) {
-                putUnique(forwardMethods, sourceKey, member.targetName, "method");
-                putUnique(inverseMethods, targetKey, member.sourceName, "method");
-            } else {
-                putUnique(forwardFields, sourceKey, member.targetName, "field");
-                putUnique(inverseFields, targetKey, member.sourceName, "field");
-            }
+            result.add(member.method, sourceKey, targetKey);
         }
-        return new NameMappings(
-            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+        return result.build();
     }
 
     /** Parses classic SRG source-to-target class/member mappings. */
@@ -292,26 +259,15 @@ final class NameMappings {
             }
         }
 
-        Map<String, String> inverseClasses = invert(classes, "class");
-        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        Builder result = new Builder(classes, false);
         for (SrgMember member : members) {
             MemberKey source = new MemberKey(
                 member.source.owner, member.source.name, member.sourceDescriptor);
             MemberKey target = new MemberKey(
                 member.target.owner, member.target.name, member.targetDescriptor);
-            if (member.method) {
-                putUnique(forwardMethods, source, member.target.name, "method");
-                putInverseOrAmbiguous(inverseMethods, target, member.source.name);
-            } else {
-                putUnique(forwardFields, source, member.target.name, "field");
-                putInverseOrAmbiguous(inverseFields, target, member.source.name);
-            }
+            result.add(member.method, source, target);
         }
-        return new NameMappings(
-            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+        return result.build();
     }
 
     /** Parses first-generation TSRG source-to-target mappings (owner implied for members). */
@@ -359,11 +315,7 @@ final class NameMappings {
             }
         }
 
-        Map<String, String> inverseClasses = invert(classes, "class");
-        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        Builder result = new Builder(classes, false);
         for (SrgMember member : members) {
             String targetDescriptor = member.method
                 ? mapDescriptor(member.sourceDescriptor, classes) : "";
@@ -371,16 +323,9 @@ final class NameMappings {
                 member.source.owner, member.source.name, member.sourceDescriptor);
             MemberKey target = new MemberKey(
                 member.target.owner, member.target.name, targetDescriptor);
-            if (member.method) {
-                putUnique(forwardMethods, source, member.target.name, "method");
-                putInverseOrAmbiguous(inverseMethods, target, member.source.name);
-            } else {
-                putUnique(forwardFields, source, member.target.name, "field");
-                putInverseOrAmbiguous(inverseFields, target, member.source.name);
-            }
+            result.add(member.method, source, target);
         }
-        return new NameMappings(
-            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+        return result.build();
     }
 
     /** Parses TSRG2 and optionally replaces its target class namespace with an official class map. */
@@ -438,11 +383,7 @@ final class NameMappings {
         }
         if (!header) throw bad(0, "empty TSRG2 mapping");
 
-        Map<String, String> inverseClasses = invert(classes, "class");
-        Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
-        Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+        Builder result = new Builder(classes, true);
         for (SrgMember member : members) {
             String targetDescriptor = member.method
                 ? mapDescriptor(member.sourceDescriptor, classes) : "";
@@ -450,16 +391,9 @@ final class NameMappings {
                 member.source.owner, member.source.name, member.sourceDescriptor);
             MemberKey target = new MemberKey(
                 member.target.owner, member.target.name, targetDescriptor);
-            if (member.method) {
-                putUnique(forwardMethods, source, member.target.name, "method");
-                putUnique(inverseMethods, target, member.source.name, "method");
-            } else {
-                putUnique(forwardFields, source, member.target.name, "field");
-                putUnique(inverseFields, target, member.source.name, "field");
-            }
+            result.add(member.method, source, target);
         }
-        return new NameMappings(
-            classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+        return result.build();
     }
 
     /** Builds a target-namespace-to-friendly overlay from globally named MCP CSV entries. */
@@ -651,6 +585,37 @@ final class NameMappings {
         return new IllegalArgumentException(message + " at mapping line " + (zeroBasedLine + 1));
     }
 
+    /** Indexes parsed members in both directions. */
+    private static final class Builder {
+        private final Map<String, String> classes;
+        private final Map<String, String> inverseClasses;
+        /** False for formats whose valid files may map two source members onto one target. */
+        private final boolean bijective;
+        private final Map<MemberKey, String> forwardFields = new LinkedHashMap<MemberKey, String>();
+        private final Map<MemberKey, String> inverseFields = new LinkedHashMap<MemberKey, String>();
+        private final Map<MemberKey, String> forwardMethods = new LinkedHashMap<MemberKey, String>();
+        private final Map<MemberKey, String> inverseMethods = new LinkedHashMap<MemberKey, String>();
+
+        Builder(Map<String, String> classes, boolean bijective) {
+            this.classes = classes;
+            this.inverseClasses = invert(classes, "class");
+            this.bijective = bijective;
+        }
+
+        void add(boolean method, MemberKey source, MemberKey target) {
+            String kind = method ? "method" : "field";
+            Map<MemberKey, String> inverse = method ? inverseMethods : inverseFields;
+            putUnique(method ? forwardMethods : forwardFields, source, target.name, kind);
+            if (bijective) putUnique(inverse, target, source.name, kind);
+            else putInverseOrAmbiguous(inverse, target, source.name);
+        }
+
+        NameMappings build() {
+            return new NameMappings(
+                classes, inverseClasses, forwardFields, inverseFields, forwardMethods, inverseMethods);
+        }
+    }
+
     static final class View extends Remapper {
         private final Map<String, String> classes;
         private final Map<MemberKey, String> fields;
@@ -767,12 +732,6 @@ final class NameMappings {
                             AnnotationVisitor annotationVisitor) {
                             return View.this.annotationRemapper(descriptor, annotationVisitor);
                         }
-
-                        @Override
-                        protected AnnotationVisitor createAnnotationRemapper(
-                            AnnotationVisitor annotationVisitor) {
-                            return View.this.annotationRemapper(null, annotationVisitor);
-                        }
                     };
                 }
 
@@ -810,12 +769,6 @@ final class NameMappings {
                     String descriptor,
                     AnnotationVisitor annotationVisitor) {
                     return View.this.annotationRemapper(descriptor, annotationVisitor);
-                }
-
-                @Override
-                protected AnnotationVisitor createAnnotationRemapper(
-                    AnnotationVisitor annotationVisitor) {
-                    return View.this.annotationRemapper(null, annotationVisitor);
                 }
             };
         }

@@ -1,7 +1,6 @@
 package dev.mcrepl.universal;
 
 import java.awt.GraphicsEnvironment;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -10,7 +9,6 @@ import java.net.URLEncoder;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.SecureRandom;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Base64;
@@ -60,10 +58,11 @@ public final class Main {
             return;
         }
         String command = arguments[0];
+        String[] rest = java.util.Arrays.copyOfRange(arguments, 1, arguments.length);
         if ("ui".equals(command) && arguments.length == 1) {
             launchUi();
         } else if ("candidates".equals(command)) {
-            TargetCandidates.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
+            TargetCandidates.run(rest);
         } else if ("inspect".equals(command)) {
             inspect();
         } else if ("attach".equals(command) && arguments.length == 2) {
@@ -73,46 +72,31 @@ public final class Main {
         } else if ("installed".equals(command) && arguments.length == 2) {
             LifecycleCommand.installed(arguments[1]);
         } else if ("uninstall".equals(command) && arguments.length >= 3) {
-            LifecycleCommand.uninstall(
-                java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
+            LifecycleCommand.uninstall(rest);
         } else if ("toggle".equals(command) && arguments.length >= 3) {
-            LifecycleCommand.toggle(
-                java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
-        } else if ("exec".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
+            LifecycleCommand.toggle(rest);
+        } else if (("exec".equals(command) || "exec-server".equals(command) || "exec-client".equals(command))
+            && (arguments.length == 4 || arguments.length == 5)) {
             String method = arguments.length == 5 ? arguments[4] : "run";
             byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
             String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method);
-            System.out.println(executionRequest(
-                TargetCandidates.resolveActivePid(arguments[1]), path, classBytes));
-        } else if ("exec-server".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
-            String method = arguments.length == 5 ? arguments[4] : "run";
-            byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
-            String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method)
-                + "&mode=server-main";
-            System.out.println(executionRequest(
-                TargetCandidates.resolveActivePid(arguments[1]), path, classBytes));
-        } else if ("exec-client".equals(command) && (arguments.length == 4 || arguments.length == 5)) {
-            String method = arguments.length == 5 ? arguments[4] : "run";
-            byte[] classBytes = Files.readAllBytes(new File(arguments[2]).toPath());
-            String path = "/exec?class=" + encode(arguments[3]) + "&method=" + encode(method)
-                + "&mode=client-main";
+            if (!"exec".equals(command)) path += "&mode=" + command.substring("exec-".length()) + "-main";
             System.out.println(executionRequest(
                 TargetCandidates.resolveActivePid(arguments[1]), path, classBytes));
         } else if ("run".equals(command) && arguments.length >= 3) {
-            String[] runArguments = java.util.Arrays.copyOfRange(arguments, 1, arguments.length);
-            if (runArguments[1].toLowerCase(java.util.Locale.ROOT).endsWith(".mcrepl")) {
-                BundleCommand.run(runArguments);
+            if (rest[1].toLowerCase(java.util.Locale.ROOT).endsWith(".mcrepl")) {
+                BundleCommand.run(rest);
             } else {
-                SourceCommand.run(runArguments, true);
+                SourceCommand.run(rest, true);
             }
         } else if ("prepare".equals(command) && arguments.length >= 3) {
-            SourceCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), false);
+            SourceCommand.run(rest, false);
         } else if ("check".equals(command) && arguments.length >= 2) {
-            UniversalCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), false);
+            UniversalCommand.run(rest, false);
         } else if ("build".equals(command) && arguments.length >= 2) {
-            UniversalCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length), true);
+            UniversalCommand.run(rest, true);
         } else if ("mappings".equals(command) && arguments.length >= 2) {
-            MappingCommand.run(java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
+            MappingCommand.run(rest);
         } else if ("stop".equals(command) && arguments.length == 2) {
             System.out.println(lifecycleRequest(
                 TargetCandidates.resolveActivePid(arguments[1]), "/stop"));
@@ -151,7 +135,7 @@ public final class Main {
 
     static String attach(String pid, ProgressListener progress) throws Exception {
         long started = System.nanoTime();
-        String token = randomToken();
+        String token = AgentOptions.randomToken();
         File discoveryFile = Discovery.file(pid).getCanonicalFile();
         byte[] previousDiscovery = discoveryFile.isFile()
             ? Files.readAllBytes(discoveryFile.toPath()) : null;
@@ -255,7 +239,7 @@ public final class Main {
         }
         int status = connection.getResponseCode();
         InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        String response = new String(readAll(input), StandardCharsets.UTF_8);
+        String response = input == null ? "" : new String(Streams.readAll(input), StandardCharsets.UTF_8);
         if (status >= 400) throw new IOException("HTTP " + status + ": " + response);
         return response;
     }
@@ -285,22 +269,10 @@ public final class Main {
     }
 
     private static Properties awaitDiscovery(String pid, long timeoutMillis) throws Exception {
-        long deadline = System.currentTimeMillis() + timeoutMillis;
-        IOException lastFailure = null;
-        while (System.currentTimeMillis() < deadline) {
-            if (Discovery.exists(pid)) {
-                try {
-                    Properties values = Discovery.read(pid);
-                    if (pid.equals(values.getProperty("pid"))) return values;
-                } catch (IOException incompleteWrite) {
-                    lastFailure = incompleteWrite;
-                }
-            }
-            Thread.sleep(50L);
-        }
-        throw new IOException("timed out waiting for discovery file " + Discovery.file(pid), lastFailure);
+        return awaitDiscovery(Discovery.file(pid), pid, null, timeoutMillis);
     }
 
+    /** Waits for a readable record of {@code pid}, and for the given token unless it is null. */
     private static Properties awaitDiscovery(
         File file,
         String pid,
@@ -313,14 +285,16 @@ public final class Main {
                 try {
                     Properties values = Discovery.read(file);
                     if (pid.equals(values.getProperty("pid"))
-                        && expectedToken.equals(values.getProperty("token"))) return values;
+                        && (expectedToken == null || expectedToken.equals(values.getProperty("token")))) {
+                        return values;
+                    }
                 } catch (IOException incompleteWrite) {
                     lastFailure = incompleteWrite;
                 }
             }
             Thread.sleep(50L);
         }
-        throw new IOException("timed out waiting for authenticated discovery file " + file, lastFailure);
+        throw new IOException("timed out waiting for discovery file " + file, lastFailure);
     }
 
     private static File ownJar() throws Exception {
@@ -345,25 +319,8 @@ public final class Main {
         }
     }
 
-    private static byte[] readAll(InputStream input) throws IOException {
-        if (input == null) return new byte[0];
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int read;
-        while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-        return output.toByteArray();
-    }
-
     static String encode(String value) throws Exception {
         return URLEncoder.encode(value, "UTF-8");
-    }
-
-    private static String randomToken() {
-        byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
-        StringBuilder result = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
     }
 
     private static long elapsedMillis(long start, long end) {
@@ -483,5 +440,4 @@ public final class Main {
         System.out.println();
         System.out.println("Run 'java -jar mcrepl.jar help <command>' or '<command> --help' for details.");
     }
-
 }

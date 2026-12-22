@@ -10,4 +10,3 @@ public final class FabricEntrypoint implements ModInitializer {
         Bootstrap.activateFromLoader("fabric-mod");
     }
 }
-

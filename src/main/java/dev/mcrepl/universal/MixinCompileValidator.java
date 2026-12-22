@@ -1,6 +1,5 @@
 package dev.mcrepl.universal;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
@@ -20,13 +19,6 @@ import org.objectweb.asm.Type;
 
 /** Launchless exact-method validation for the initial post-load-safe Mixin subset. */
 final class MixinCompileValidator {
-    private static final String MIXIN = "Ldev/mcrepl/api/mixin/Mixin;";
-    private static final String INJECT = "Ldev/mcrepl/api/mixin/Inject;";
-    private static final String REPLACE = "Ldev/mcrepl/api/mixin/Replace;";
-    private static final String MODIFY_RETURN = "Ldev/mcrepl/api/mixin/ModifyReturn;";
-    private static final String REDIRECT = "Ldev/mcrepl/api/mixin/Redirect;";
-    private static final String AT = "Ldev/mcrepl/api/mixin/At;";
-
     private MixinCompileValidator() {}
 
     /** Validates every definition against the compile classpath. */
@@ -92,7 +84,7 @@ final class MixinCompileValidator {
 
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
-                if (!MIXIN.equals(descriptor)) return null;
+                if (!MixinAnnotations.MIXIN.equals(descriptor)) return null;
                 definition.mixin = true;
                 return new AnnotationVisitor(Opcodes.ASM9) {
                     @Override
@@ -115,11 +107,7 @@ final class MixinCompileValidator {
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public AnnotationVisitor visitAnnotation(String annotation, boolean visible) {
-                        String operation = INJECT.equals(annotation) ? "INJECT"
-                            : REPLACE.equals(annotation) ? "REPLACE"
-                            : MODIFY_RETURN.equals(annotation) ? "MODIFY_RETURN"
-                            : REDIRECT.equals(annotation) ? "REDIRECT"
-                            : null;
+                        String operation = MixinAnnotations.operation(annotation);
                         if (operation == null) return null;
                         final Hook hook = new Hook(name, access, descriptor, operation);
                         definition.hooks.add(hook);
@@ -139,7 +127,7 @@ final class MixinCompileValidator {
 
                             @Override
                             public AnnotationVisitor visitAnnotation(String name, String descriptor) {
-                                if (!"at".equals(name) || !AT.equals(descriptor)
+                                if (!"at".equals(name) || !MixinAnnotations.AT.equals(descriptor)
                                     || (!"INJECT".equals(hook.operation)
                                         && !"REDIRECT".equals(hook.operation))) return null;
                                 return new AnnotationVisitor(Opcodes.ASM9) {
@@ -298,8 +286,8 @@ final class MixinCompileValidator {
     private static void validateTarget(byte[] bytes, String owner, final Hook hook) {
         final int[] matches = new int[1];
         final int[] selectedOperations = new int[1];
-        final List<CompileNewMatch> allocationMatches =
-            new ArrayList<CompileNewMatch>();
+        final List<RedirectScanner.Allocation> allocationMatches =
+            new ArrayList<RedirectScanner.Allocation>();
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public MethodVisitor visitMethod(
@@ -323,146 +311,29 @@ final class MixinCompileValidator {
                         hook.targetAccess = access;
                     }
                     if ("REDIRECT".equals(hook.operation)) {
-                        return new MethodVisitor(Opcodes.ASM9) {
-                            private final List<CompilePendingNew> pending =
-                                new ArrayList<CompilePendingNew>();
-                            private final java.util.Map<String, Integer> ownerOrdinals =
-                                new java.util.LinkedHashMap<String, Integer>();
-                            private CompilePendingNew awaitingDuplicate;
-
-                            private void breakImmediateDuplicate() {
-                                if (awaitingDuplicate != null) {
-                                    awaitingDuplicate.canonical = false;
-                                    awaitingDuplicate = null;
-                                }
-                            }
-
-                            private void observe(
+                        return new RedirectScanner() {
+                            @Override
+                            void operation(
                                 int opcode,
                                 String selectedOwner,
                                 String selectedName,
                                 String selectedDescriptor) {
-                                if (redirectMatches(
-                                    hook,
-                                    opcode,
-                                    selectedOwner,
-                                    selectedName,
-                                    selectedDescriptor)) {
+                                if (hook.selectedOwner.equals(selectedOwner)
+                                    && hook.selectedName.equals(selectedName)
+                                    && hook.selectedDescriptor.equals(selectedDescriptor)
+                                    && performs(hook.at, hook.operationStatic, opcode)) {
                                     selectedOperations[0]++;
                                 }
                             }
 
                             @Override
-                            public void visitMethodInsn(
-                                int opcode,
-                                String selectedOwner,
-                                String selectedName,
-                                String selectedDescriptor,
-                                boolean ownerInterface) {
-                                breakImmediateDuplicate();
+                            void constructed(Allocation allocation, String constructorDescriptor) {
                                 if ("NEW".equals(hook.at)
-                                    && opcode == Opcodes.INVOKESPECIAL
-                                    && "<init>".equals(selectedName)) {
-                                    CompilePendingNew allocation =
-                                        removePending(selectedOwner);
-                                    if (allocation != null
-                                        && hook.selectedOwner.equals(selectedOwner)
-                                        && hook.selectedDescriptor.equals(selectedDescriptor)) {
-                                        selectedOperations[0]++;
-                                        allocationMatches.add(
-                                            new CompileNewMatch(allocation));
-                                    }
-                                    return;
+                                    && hook.selectedOwner.equals(allocation.owner)
+                                    && hook.selectedDescriptor.equals(constructorDescriptor)) {
+                                    selectedOperations[0]++;
+                                    allocationMatches.add(allocation);
                                 }
-                                observe(
-                                    opcode, selectedOwner, selectedName, selectedDescriptor);
-                            }
-
-                            @Override
-                            public void visitFieldInsn(
-                                int opcode,
-                                String selectedOwner,
-                                String selectedName,
-                                String selectedDescriptor) {
-                                breakImmediateDuplicate();
-                                observe(
-                                    opcode, selectedOwner, selectedName, selectedDescriptor);
-                            }
-
-                            @Override
-                            public void visitTypeInsn(int opcode, String selectedOwner) {
-                                breakImmediateDuplicate();
-                                if (opcode == Opcodes.NEW) {
-                                    Integer previous = ownerOrdinals.get(selectedOwner);
-                                    int ordinal =
-                                        previous == null ? 0 : previous.intValue();
-                                    ownerOrdinals.put(
-                                        selectedOwner, Integer.valueOf(ordinal + 1));
-                                    CompilePendingNew allocation =
-                                        new CompilePendingNew(selectedOwner, ordinal);
-                                    pending.add(allocation);
-                                    awaitingDuplicate = allocation;
-                                }
-                            }
-
-                            @Override
-                            public void visitInsn(int opcode) {
-                                if (awaitingDuplicate != null) {
-                                    awaitingDuplicate.canonical = opcode == Opcodes.DUP;
-                                    awaitingDuplicate = null;
-                                }
-                            }
-
-                            @Override public void visitIntInsn(int opcode, int operand) {
-                                breakImmediateDuplicate();
-                            }
-                            @Override public void visitVarInsn(int opcode, int variable) {
-                                breakImmediateDuplicate();
-                            }
-                            @Override public void visitInvokeDynamicInsn(
-                                String name,
-                                String descriptor,
-                                org.objectweb.asm.Handle bootstrap,
-                                Object... arguments) {
-                                breakImmediateDuplicate();
-                            }
-                            @Override public void visitJumpInsn(
-                                int opcode, org.objectweb.asm.Label label) {
-                                breakImmediateDuplicate();
-                            }
-                            @Override public void visitLdcInsn(Object value) {
-                                breakImmediateDuplicate();
-                            }
-                            @Override public void visitIincInsn(int variable, int increment) {
-                                breakImmediateDuplicate();
-                            }
-                            @Override public void visitTableSwitchInsn(
-                                int minimum,
-                                int maximum,
-                                org.objectweb.asm.Label fallback,
-                                org.objectweb.asm.Label... labels) {
-                                breakImmediateDuplicate();
-                            }
-                            @Override public void visitLookupSwitchInsn(
-                                org.objectweb.asm.Label fallback,
-                                int[] keys,
-                                org.objectweb.asm.Label[] labels) {
-                                breakImmediateDuplicate();
-                            }
-                            @Override public void visitMultiANewArrayInsn(
-                                String descriptor, int dimensions) {
-                                breakImmediateDuplicate();
-                            }
-
-                            private CompilePendingNew removePending(String selectedOwner) {
-                                for (int index = pending.size() - 1; index >= 0; index--) {
-                                    CompilePendingNew candidate = pending.get(index);
-                                    if (candidate.owner.equals(selectedOwner)) {
-                                        pending.remove(index);
-                                        return candidate;
-                                    }
-                                }
-                                return null;
                             }
                         };
                     }
@@ -494,16 +365,16 @@ final class MixinCompileValidator {
             if ("NEW".equals(hook.at)) {
                 java.util.Collections.sort(
                     allocationMatches,
-                    new java.util.Comparator<CompileNewMatch>() {
+                    new java.util.Comparator<RedirectScanner.Allocation>() {
                         @Override
-                        public int compare(CompileNewMatch left, CompileNewMatch right) {
-                            return left.allocation.ownerOrdinal
-                                - right.allocation.ownerOrdinal;
+                        public int compare(
+                            RedirectScanner.Allocation left, RedirectScanner.Allocation right) {
+                            return left.ownerOrdinal - right.ownerOrdinal;
                         }
                     });
                 for (int ordinal = 0; ordinal < allocationMatches.size(); ordinal++) {
                     if (!hook.selectAll && hook.selectedOrdinal != ordinal) continue;
-                    if (!allocationMatches.get(ordinal).allocation.canonical) {
+                    if (!allocationMatches.get(ordinal).canonical) {
                         throw new IllegalArgumentException(
                             "@Redirect NEW requires an immediately duplicated canonical allocation");
                     }
@@ -511,33 +382,6 @@ final class MixinCompileValidator {
             }
         }
     }
-
-    private static boolean redirectMatches(
-        Hook hook,
-        int opcode,
-        String owner,
-        String name,
-        String descriptor) {
-        if (!hook.selectedOwner.equals(owner)
-            || !hook.selectedName.equals(name)
-            || !hook.selectedDescriptor.equals(descriptor)) {
-            return false;
-        }
-        if ("INVOKE".equals(hook.at)) {
-            return opcode >= Opcodes.INVOKEVIRTUAL && opcode <= Opcodes.INVOKEINTERFACE
-                && (opcode == Opcodes.INVOKESTATIC) == hook.operationStatic;
-        }
-        if ("NEW".equals(hook.at)) {
-            return opcode == Opcodes.INVOKESPECIAL && "<init>".equals(name);
-        }
-        if ("FIELD_GET".equals(hook.at)) {
-            return (opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC)
-                && (opcode == Opcodes.GETSTATIC) == hook.operationStatic;
-        }
-        return (opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC)
-            && (opcode == Opcodes.PUTSTATIC) == hook.operationStatic;
-    }
-
 
     private static byte[] findClass(String internalName, List<File> classpath) throws Exception {
         String relative = internalName + ".class";
@@ -565,11 +409,7 @@ final class MixinCompileValidator {
 
     private static byte[] read(InputStream input) throws Exception {
         try {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) >= 0) output.write(buffer, 0, count);
-            return output.toByteArray();
+            return Streams.readAll(input);
         } finally {
             input.close();
         }
@@ -580,25 +420,6 @@ final class MixinCompileValidator {
         boolean mixin;
         String targetOwner;
         final List<Hook> hooks = new ArrayList<Hook>();
-    }
-
-    private static final class CompilePendingNew {
-        final String owner;
-        final int ownerOrdinal;
-        boolean canonical;
-
-        CompilePendingNew(String owner, int ownerOrdinal) {
-            this.owner = owner;
-            this.ownerOrdinal = ownerOrdinal;
-        }
-    }
-
-    private static final class CompileNewMatch {
-        final CompilePendingNew allocation;
-
-        CompileNewMatch(CompilePendingNew allocation) {
-            this.allocation = allocation;
-        }
     }
 
     private static final class Hook {

@@ -30,7 +30,7 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
-      - run: ./gradlew -Porg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64,JAVA_HOME_17_X64 prepareMcRepl inspectUniversalJar
+      - run: ./gradlew -Dorg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64,JAVA_HOME_17_X64 prepareMcRepl inspectUniversalJar
       - name: Collect release assets
         run: |
           mkdir release

@@ -24,6 +24,6 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew -Porg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64,JAVA_HOME_17_X64 prepareMcRepl inspectUniversalJar
+      - run: ./gradlew -Dorg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64,JAVA_HOME_17_X64 prepareMcRepl inspectUniversalJar
       - shell: pwsh
         run: ./scripts/run-jre-attach-test.ps1 -SkipBuild -Java8 $env:JAVA8_HOME -Java25 $env:JAVA_HOME

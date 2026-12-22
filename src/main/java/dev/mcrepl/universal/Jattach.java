@@ -1,7 +1,6 @@
 package dev.mcrepl.universal;
 
 import java.io.BufferedReader;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -10,8 +9,6 @@ import java.io.InputStreamReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -104,7 +101,7 @@ final class Jattach {
             InputStream input = Jattach.class.getResourceAsStream(RESOURCE_ROOT + entry.getKey());
             if (input == null) throw new FileNotFoundException("missing " + RESOURCE_ROOT + entry.getKey());
             try {
-                String actual = sha256(readAll(input));
+                String actual = Digests.sha256(Streams.readAll(input));
                 if (!entry.getValue().equals(actual)) {
                     throw new IOException(entry.getKey() + " SHA-256 is " + actual + ", expected " + entry.getValue());
                 }
@@ -150,20 +147,9 @@ final class Jattach {
     }
 
     private static void verifySha256(Path file, String expected, String resource) throws IOException {
-        String actual = sha256(Files.readAllBytes(file));
+        String actual = Digests.sha256(Files.readAllBytes(file));
         if (!expected.equals(actual)) {
             throw new IOException("bundled " + resource + " SHA-256 is " + actual + ", expected " + expected);
-        }
-    }
-
-    private static String sha256(byte[] content) throws IOException {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(content);
-            StringBuilder result = new StringBuilder(digest.length * 2);
-            for (byte value : digest) result.append(String.format("%02x", value & 0xff));
-            return result.toString();
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IOException("SHA-256 is unavailable", impossible);
         }
     }
 
@@ -200,14 +186,6 @@ final class Jattach {
             throw new IllegalStateException("cannot read jattach output", failure);
         }
         return process.exitValue();
-    }
-
-    private static byte[] readAll(InputStream input) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int read;
-        while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-        return output.toByteArray();
     }
 
     private interface LineConsumer {

@@ -2,6 +2,7 @@ package dev.mcrepl.universal;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -51,5 +52,12 @@ final class AgentOptions {
             }
         }
         return new AgentOptions(port, values.get("token"), discoveryFile);
+    }
+
+    /** A fresh bearer token for one service, chosen by the injector or by a service started without one. */
+    static String randomToken() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Digests.hex(bytes);
     }
 }

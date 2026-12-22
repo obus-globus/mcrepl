@@ -18,7 +18,6 @@ import java.net.URLConnection;
 import java.net.URLStreamHandler;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -57,7 +56,7 @@ final class HttpExecutionService {
     HttpExecutionService(Control control, AgentOptions options) {
         this.control = control;
         this.options = options;
-        this.token = options.token == null || options.token.isEmpty() ? randomToken() : options.token;
+        this.token = options.token == null || options.token.isEmpty() ? AgentOptions.randomToken() : options.token;
         this.discoveryFile = options.discoveryFile == null
             ? Discovery.file(ProcessIds.current()) : options.discoveryFile;
     }
@@ -170,234 +169,240 @@ final class HttpExecutionService {
         return false;
     }
 
-    private final class InfoHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            try {
-                if (!authenticate(exchange)) return;
-                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "GET required"));
-                    return;
-                }
-                send(exchange, 200, control.snapshot());
-            } finally {
-                exchange.close();
-            }
-        }
-    }
+    /**
+     * Answers one endpoint: checks the token and method, and reports a failure as JSON instead of
+     * closing the connection without a response.
+     */
+    private abstract class Endpoint implements HttpHandler {
+        private final String method;
 
-    private final class PingHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            try {
-                if (!authenticate(exchange)) return;
-                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "GET required"));
-                    return;
-                }
-                send(exchange, 200, map(
-                    "ok", Boolean.TRUE,
-                    "pid", ProcessIds.current(),
-                    "protocol", Integer.valueOf(Bootstrap.PROTOCOL)));
-            } finally {
-                exchange.close();
-            }
+        Endpoint(String method) {
+            this.method = method;
         }
-    }
 
-    private final class TargetHandler implements HttpHandler {
+        abstract void respond(HttpExchange exchange) throws Exception;
+
         @Override
-        public void handle(HttpExchange exchange) throws IOException {
+        public final void handle(HttpExchange exchange) throws IOException {
             try {
                 if (!authenticate(exchange)) return;
-                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "GET required"));
+                if (!method.equalsIgnoreCase(exchange.getRequestMethod())) {
+                    send(exchange, 405, map("ok", Boolean.FALSE, "error", method + " required"));
                     return;
                 }
-                send(exchange, 200, control.targetSelection());
-            } finally {
-                exchange.close();
-            }
-        }
-    }
-
-    private final class ExecHandler implements HttpHandler {
-        @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            boolean admitted = false;
-            try {
-                if (!authenticate(exchange)) return;
-                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "POST required"));
-                    return;
-                }
-                admitted = executionRequests.tryAcquire();
-                if (!admitted) {
-                    send(exchange, 503, map("ok", Boolean.FALSE,
-                        "code", "execution-busy", "error", "execution request limit reached"));
-                    return;
-                }
-                Map<String, String> query = query(exchange.getRequestURI());
-                String className = query.get("class");
-                String methodName = query.containsKey("method") ? query.get("method") : "run";
-                String executionMode = query.containsKey("mode") ? query.get("mode") : "async";
-                boolean replace = "true".equalsIgnoreCase(query.get("replace"));
-                if (className == null || className.isEmpty()) {
-                    send(exchange, 400, map("ok", Boolean.FALSE, "error", "missing class query parameter"));
-                    return;
-                }
-                if (!ExecutionModes.supported(executionMode)) {
-                    send(exchange, 400, map("ok", Boolean.FALSE, "error", "unsupported execution mode: " + executionMode));
-                    return;
-                }
-                String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
-                boolean archive = contentType != null
-                    && contentType.toLowerCase(java.util.Locale.ROOT)
-                        .startsWith(SubmissionArchive.CONTENT_TYPE);
-                int maximumRequest = archive
-                    ? SubmissionArchive.MAX_ARCHIVE_BYTES : SubmissionArchive.MAX_CLASS_BYTES;
-                byte[] bytes = readBounded(exchange.getRequestBody(), maximumRequest);
-                SubmissionArchive.Decoded submission = archive
-                    ? SubmissionArchive.decode(bytes, RuntimeDetector.javaFeature())
-                    : SubmissionArchive.single(className, bytes, RuntimeDetector.javaFeature());
-                ExecutionRequirements requirements = ExecutionRequirements.fromClasses(submission.classes);
-                java.util.List<String> missing = requirements.missingFrom(control.targetSelection());
-                if (!missing.isEmpty()) {
-                    Map<String, Object> response = map(
-                        "ok", Boolean.FALSE,
-                        "code", "capability-required",
-                        "missing", missing,
-                        "requirements", requirements.manifest(),
-                        "upgrade", "attach the mcREPL agent to this PID and retry");
-                    send(exchange, 409, response);
-                    return;
-                }
-                if (!submission.classes.containsKey(className)) {
-                    send(exchange, 400, map(
-                        "ok", Boolean.FALSE,
-                        "error", "entry class is absent from submission: " + className));
-                    return;
-                }
-                Future<Map<String, Object>> submitted = submitExecution(new ExecuteRequest(
-                    submission, className, methodName, executionMode, sha256(bytes), replace));
-                if (submitted == null) {
-                    send(exchange, 503, map("ok", Boolean.FALSE, "error", "execution service is stopping"));
-                    return;
-                }
-                Map<String, Object> response;
-                try {
-                    response = submitted.get();
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    send(exchange, 503, map("ok", Boolean.FALSE, "error", "request interrupted; result unknown"));
-                    return;
-                } catch (ExecutionException impossible) {
-                    response = failure(impossible.getCause());
-                }
-                int status = Boolean.TRUE.equals(response.get("ok")) ? 200
-                    : "already-installed".equals(response.get("code")) ? 409
-                    : "lifecycle-busy".equals(response.get("code")) ? 409
-                    : "service-stopping".equals(response.get("code")) ? 503
-                    : Boolean.TRUE.equals(response.get("timedOut")) ? 504 : 500;
-                send(exchange, status, response);
+                respond(exchange);
             } catch (IllegalArgumentException badRequest) {
                 send(exchange, 400, map("ok", Boolean.FALSE, "error", badRequest.toString()));
             } catch (Throwable failure) {
                 send(exchange, 500, failure(failure));
             } finally {
-                if (admitted) executionRequests.release();
                 exchange.close();
             }
         }
     }
 
-    private final class InstalledHandler implements HttpHandler {
+    private final class InfoHandler extends Endpoint {
+        InfoHandler() {
+            super("GET");
+        }
+
         @Override
-        public void handle(HttpExchange exchange) throws IOException {
+        void respond(HttpExchange exchange) throws IOException {
+            send(exchange, 200, control.snapshot());
+        }
+    }
+
+    private final class PingHandler extends Endpoint {
+        PingHandler() {
+            super("GET");
+        }
+
+        @Override
+        void respond(HttpExchange exchange) throws IOException {
+            send(exchange, 200, map(
+                "ok", Boolean.TRUE,
+                "pid", ProcessIds.current(),
+                "protocol", Integer.valueOf(Bootstrap.PROTOCOL)));
+        }
+    }
+
+    private final class TargetHandler extends Endpoint {
+        TargetHandler() {
+            super("GET");
+        }
+
+        @Override
+        void respond(HttpExchange exchange) throws IOException {
+            send(exchange, 200, control.targetSelection());
+        }
+    }
+
+    private final class ExecHandler extends Endpoint {
+        ExecHandler() {
+            super("POST");
+        }
+
+        @Override
+        void respond(HttpExchange exchange) throws Exception {
+            if (!executionRequests.tryAcquire()) {
+                send(exchange, 503, map("ok", Boolean.FALSE,
+                    "code", "execution-busy", "error", "execution request limit reached"));
+                return;
+            }
             try {
-                if (!authenticate(exchange)) return;
-                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "GET required"));
-                    return;
-                }
-                send(exchange, 200, control.installedReplManager().snapshot());
+                respondAdmitted(exchange);
             } finally {
-                exchange.close();
+                executionRequests.release();
             }
+        }
+
+        private void respondAdmitted(HttpExchange exchange) throws Exception {
+            Map<String, String> query = query(exchange.getRequestURI());
+            String className = query.get("class");
+            String methodName = query.containsKey("method") ? query.get("method") : "run";
+            String executionMode = query.containsKey("mode") ? query.get("mode") : "async";
+            boolean replace = "true".equalsIgnoreCase(query.get("replace"));
+            if (className == null || className.isEmpty()) {
+                send(exchange, 400, map("ok", Boolean.FALSE, "error", "missing class query parameter"));
+                return;
+            }
+            if (!ExecutionModes.supported(executionMode)) {
+                send(exchange, 400, map("ok", Boolean.FALSE, "error", "unsupported execution mode: " + executionMode));
+                return;
+            }
+            String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+            boolean archive = contentType != null
+                && contentType.toLowerCase(java.util.Locale.ROOT)
+                    .startsWith(SubmissionArchive.CONTENT_TYPE);
+            int maximumRequest = archive
+                ? SubmissionArchive.MAX_ARCHIVE_BYTES : SubmissionArchive.MAX_CLASS_BYTES;
+            byte[] bytes = readBounded(exchange.getRequestBody(), maximumRequest);
+            SubmissionArchive.Decoded submission = archive
+                ? SubmissionArchive.decode(bytes, RuntimeDetector.javaFeature())
+                : SubmissionArchive.single(className, bytes, RuntimeDetector.javaFeature());
+            ExecutionRequirements requirements = ExecutionRequirements.fromClasses(submission.classes);
+            java.util.List<String> missing = requirements.missingFrom(control.targetSelection());
+            if (!missing.isEmpty()) {
+                Map<String, Object> response = map(
+                    "ok", Boolean.FALSE,
+                    "code", "capability-required",
+                    "missing", missing,
+                    "requirements", requirements.manifest(),
+                    "upgrade", "attach the mcREPL agent to this PID and retry");
+                send(exchange, 409, response);
+                return;
+            }
+            if (!submission.classes.containsKey(className)) {
+                send(exchange, 400, map(
+                    "ok", Boolean.FALSE,
+                    "error", "entry class is absent from submission: " + className));
+                return;
+            }
+            Future<Map<String, Object>> submitted = submitExecution(new ExecuteRequest(
+                submission, className, methodName, executionMode, Digests.sha256(bytes), replace));
+            if (submitted == null) {
+                send(exchange, 503, map("ok", Boolean.FALSE, "error", "execution service is stopping"));
+                return;
+            }
+            Map<String, Object> response;
+            try {
+                response = submitted.get();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                send(exchange, 503, map("ok", Boolean.FALSE, "error", "request interrupted; result unknown"));
+                return;
+            } catch (ExecutionException impossible) {
+                response = failure(impossible.getCause());
+            }
+            int status = Boolean.TRUE.equals(response.get("ok")) ? 200
+                : "already-installed".equals(response.get("code")) ? 409
+                : "lifecycle-busy".equals(response.get("code")) ? 409
+                : "service-stopping".equals(response.get("code")) ? 503
+                : Boolean.TRUE.equals(response.get("timedOut")) ? 504 : 500;
+            send(exchange, status, response);
         }
     }
 
-    private final class UninstallHandler implements HttpHandler {
+    private final class InstalledHandler extends Endpoint {
+        InstalledHandler() {
+            super("GET");
+        }
+
         @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            boolean admitted = false;
+        void respond(HttpExchange exchange) throws IOException {
+            send(exchange, 200, control.installedReplManager().snapshot());
+        }
+    }
+
+    private final class UninstallHandler extends Endpoint {
+        UninstallHandler() {
+            super("POST");
+        }
+
+        @Override
+        void respond(HttpExchange exchange) throws Exception {
+            if (!uninstallRequests.tryAcquire()) {
+                send(exchange, 503, map("ok", Boolean.FALSE,
+                    "code", "uninstall-busy", "error", "uninstall request limit reached"));
+                return;
+            }
             try {
-                if (!authenticate(exchange)) return;
-                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "POST required"));
-                    return;
-                }
-                admitted = uninstallRequests.tryAcquire();
-                if (!admitted) {
-                    send(exchange, 503, map("ok", Boolean.FALSE,
-                        "code", "uninstall-busy", "error", "uninstall request limit reached"));
-                    return;
-                }
-                Map<String, String> query = query(exchange.getRequestURI());
-                String identity = query.get("class");
-                boolean ifPresent = "true".equalsIgnoreCase(query.get("ifPresent"));
-                if (identity == null || identity.isEmpty()) {
-                    send(exchange, 400, map(
-                        "ok", Boolean.FALSE, "error", "missing class query parameter"));
-                    return;
-                }
-                InstalledReplManager.Removal removal =
-                    control.installedReplManager().removal(identity);
-                if (removal == null) {
-                    Map<String, Object> absent = map(
-                        "ok", Boolean.valueOf(ifPresent),
-                        "status", "not-installed",
-                        "identity", identity);
-                    if (!ifPresent) absent.put("error", "REPL " + identity + " is not installed");
-                    send(exchange, ifPresent ? 200 : 404, absent);
-                    return;
-                }
-                // Cleanup is dispatched to its lane by Control (async lifecycle executor or a
-                // main thread), so this worker only waits and never competes with snippets.
-                Map<String, Object> response = uninstall(removal);
-                int status = Boolean.TRUE.equals(response.get("ok")) ? 200
-                    : "stale-generation".equals(response.get("code")) ? 409
-                    : Boolean.TRUE.equals(response.get("timedOut")) ? 504 : 500;
-                send(exchange, status, response);
-            } catch (IllegalArgumentException badRequest) {
-                send(exchange, 400, map("ok", Boolean.FALSE, "error", badRequest.toString()));
-            } catch (Throwable failure) {
-                send(exchange, 500, failure(failure));
+                respondAdmitted(exchange);
             } finally {
-                if (admitted) uninstallRequests.release();
-                exchange.close();
+                uninstallRequests.release();
             }
+        }
+
+        private void respondAdmitted(HttpExchange exchange) throws Exception {
+            Map<String, String> query = query(exchange.getRequestURI());
+            String identity = query.get("class");
+            boolean ifPresent = "true".equalsIgnoreCase(query.get("ifPresent"));
+            if (identity == null || identity.isEmpty()) {
+                send(exchange, 400, map(
+                    "ok", Boolean.FALSE, "error", "missing class query parameter"));
+                return;
+            }
+            InstalledReplManager.Removal removal =
+                control.installedReplManager().removal(identity);
+            if (removal == null) {
+                Map<String, Object> absent = map(
+                    "ok", Boolean.valueOf(ifPresent),
+                    "status", "not-installed",
+                    "identity", identity);
+                if (!ifPresent) absent.put("error", "REPL " + identity + " is not installed");
+                send(exchange, ifPresent ? 200 : 404, absent);
+                return;
+            }
+            // Cleanup is dispatched to its lane by Control (async lifecycle executor or a
+            // main thread), so this worker only waits and never competes with snippets.
+            Map<String, Object> response = uninstall(removal);
+            int status = Boolean.TRUE.equals(response.get("ok")) ? 200
+                : "stale-generation".equals(response.get("code")) ? 409
+                : Boolean.TRUE.equals(response.get("timedOut")) ? 504 : 500;
+            send(exchange, status, response);
         }
     }
 
-    private final class StopHandler implements HttpHandler {
+    private final class StopHandler extends Endpoint {
+        StopHandler() {
+            super("POST");
+        }
+
         @Override
-        public void handle(HttpExchange exchange) throws IOException {
-            boolean stopEndpoint = false;
+        void respond(HttpExchange exchange) throws IOException {
+            Map<String, Object> restoration = control.restoreHooksForStop();
+            boolean stopEndpoint = Boolean.TRUE.equals(restoration.get("restorationVerified"));
+            restoration.put("status", stopEndpoint ? "stopping" : "restore-failed; service remains available");
             try {
-                if (!authenticate(exchange)) return;
-                if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    send(exchange, 405, map("ok", Boolean.FALSE, "error", "POST required"));
-                    return;
-                }
-                Map<String, Object> restoration = control.restoreHooksForStop();
-                stopEndpoint = Boolean.TRUE.equals(restoration.get("restorationVerified"));
-                restoration.put("status", stopEndpoint ? "stopping" : "restore-failed; service remains available");
                 send(exchange, stopEndpoint ? 200 : 500, restoration);
             } finally {
                 exchange.close();
+                if (stopEndpoint) stopSoon();
             }
-            if (!stopEndpoint) return;
+        }
+
+        /** The endpoint cannot stop on its own transport thread, which stop() interrupts. */
+        private void stopSoon() {
             Thread stopThread = new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -467,7 +472,7 @@ final class HttpExecutionService {
             };
             ExecutionOutcome outcome = control.executeMode(
                 invocation, executionMode, SYNCHRONIZED_EXECUTION_TIMEOUT_MILLIS);
-            Map<String, Object> response = map("ok", Boolean.TRUE, "result", safeString(outcome.result));
+            Map<String, Object> response = map("ok", Boolean.TRUE, "result", InstalledReplManager.safeString(outcome.result));
             response.put("classMajor", Integer.valueOf(submission.maximumClassMajor));
             response.put("classCount", Integer.valueOf(submission.classes.size()));
             response.put("resourceCount", Integer.valueOf(submission.resources.size()));
@@ -641,14 +646,6 @@ final class HttpExecutionService {
             "error", failure.getClass().getName() + ": " + String.valueOf(failure.getMessage()));
     }
 
-    private static String safeString(Object value) {
-        try {
-            return String.valueOf(value);
-        } catch (Throwable failure) {
-            return "<toString failed: " + failure.getClass().getName() + '>';
-        }
-    }
-
     private static Map<String, Object> executionFailure(Throwable failure) {
         Throwable real = failure;
         while (real instanceof InvocationTargetException && real.getCause() != null) {
@@ -672,18 +669,6 @@ final class HttpExecutionService {
         return response;
     }
 
-    private static String sha256(byte[] bytes) {
-        final byte[] digest;
-        try {
-            digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        } catch (java.security.NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
-        }
-        StringBuilder result = new StringBuilder(digest.length * 2);
-        for (byte value : digest) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
-    }
-
     private static Map<String, Object> map(Object... pairs) {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         for (int i = 0; i + 1 < pairs.length; i += 2) result.put(String.valueOf(pairs[i]), pairs[i + 1]);
@@ -696,14 +681,6 @@ final class HttpExecutionService {
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
-    }
-
-    private static String randomToken() {
-        byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
-        StringBuilder result = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
     }
 
     static final class SubmissionClassLoader extends ClassLoader {
@@ -833,22 +810,6 @@ final class HttpExecutionService {
                     return new ByteArrayInputStream(bytes);
                 }
             };
-        }
-    }
-
-    private static final class DaemonThreadFactory implements java.util.concurrent.ThreadFactory {
-        private final String prefix;
-        private int number;
-
-        DaemonThreadFactory(String prefix) {
-            this.prefix = prefix;
-        }
-
-        @Override
-        public synchronized Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, prefix + "-" + (++number));
-            thread.setDaemon(true);
-            return thread;
         }
     }
 }

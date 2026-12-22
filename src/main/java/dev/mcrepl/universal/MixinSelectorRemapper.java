@@ -12,13 +12,6 @@ import org.objectweb.asm.Type;
 
 /** Remaps only explicitly typed mcREPL Mixin selector strings; arbitrary constants remain untouched. */
 final class MixinSelectorRemapper {
-    private static final String MIXIN = "Ldev/mcrepl/api/mixin/Mixin;";
-    private static final String INJECT = "Ldev/mcrepl/api/mixin/Inject;";
-    private static final String REPLACE = "Ldev/mcrepl/api/mixin/Replace;";
-    private static final String MODIFY_RETURN = "Ldev/mcrepl/api/mixin/ModifyReturn;";
-    private static final String REDIRECT = "Ldev/mcrepl/api/mixin/Redirect;";
-    private static final String AT = "Ldev/mcrepl/api/mixin/At;";
-
     private MixinSelectorRemapper() {}
 
     /**
@@ -50,7 +43,7 @@ final class MixinSelectorRemapper {
             @Override
             public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
                 AnnotationVisitor downstream = super.visitAnnotation(descriptor, visible);
-                if (!MIXIN.equals(descriptor)) return downstream;
+                if (!MixinAnnotations.MIXIN.equals(descriptor)) return downstream;
                 return new AnnotationVisitor(Opcodes.ASM9, downstream) {
                     @Override
                     public void visit(String name, Object value) {
@@ -78,11 +71,7 @@ final class MixinSelectorRemapper {
                     @Override
                     public AnnotationVisitor visitAnnotation(String annotation, boolean visible) {
                         AnnotationVisitor target = super.visitAnnotation(annotation, visible);
-                        final String operation = INJECT.equals(annotation) ? "INJECT"
-                            : REPLACE.equals(annotation) ? "REPLACE"
-                            : MODIFY_RETURN.equals(annotation) ? "MODIFY_RETURN"
-                            : REDIRECT.equals(annotation) ? "REDIRECT"
-                            : null;
+                        final String operation = MixinAnnotations.operation(annotation);
                         if (operation == null) return target;
                         return new AnnotationVisitor(Opcodes.ASM9, target) {
                             private String selectedMethod;
@@ -119,7 +108,7 @@ final class MixinSelectorRemapper {
                                 String annotationDescriptor) {
                                 if (!"REDIRECT".equals(operation)
                                     || !"at".equals(element)
-                                    || !AT.equals(annotationDescriptor)) {
+                                    || !MixinAnnotations.AT.equals(annotationDescriptor)) {
                                     return super.visitAnnotation(element, annotationDescriptor);
                                 }
                                 return new AnnotationVisitor(Opcodes.ASM9) {
@@ -252,7 +241,7 @@ final class MixinSelectorRemapper {
             targetOwner, selectedMethod, selectedMethodDescriptor));
         annotation.visit("descriptor", mappedMethodDescriptor);
         if (staticTarget) annotation.visit("staticTarget", Boolean.TRUE);
-        AnnotationVisitor at = annotation.visitAnnotation("at", AT);
+        AnnotationVisitor at = annotation.visitAnnotation("at", MixinAnnotations.AT);
         at.visit("value", kind);
         at.visit("owner", selectedOwner);
         if (!"NEW".equals(kind)) {
