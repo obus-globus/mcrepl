@@ -29,6 +29,7 @@ public final class RuntimeDetectorFixture {
         loader = RuntimeDetector.observeLoaderResource("forge", "neoforged_logo.png");
         check("neoforge".equals(loader), "historical NeoForge compatibility resource");
         verifyClientMainLoaderWinsOverAnalysisCopy();
+        verifyNeoForgeDistAccessor();
         System.out.println("PASS: runtime loader detection precedence");
     }
 
@@ -53,15 +54,20 @@ public final class RuntimeDetectorFixture {
             "client launch loader outranks analysis copy");
     }
 
-    private static void verifyConnectorKeepsForgeLoader() {
+    /** A server that also loaded a client class is identified by FMLEnvironment, not by class names. */
+    private static void verifyNeoForgeDistAccessor() {
         FixtureLoader game = new FixtureLoader();
         final Class<?>[] loaded = {
             game.define("net.minecraft.client.Minecraft"),
-            game.define("net.minecraftforge.fml.loading.FMLLoader"),
-            game.define("net.fabricmc.loader.api.FabricLoader"),
-            game.define("org.sinytra.connector.ConnectorUtil")
+            game.define("net.minecraft.server.MinecraftServer"),
+            game.define("net.neoforged.fml.loading.FMLEnvironment", "getDist", "DEDICATED_SERVER")
         };
-        Instrumentation instrumentation = (Instrumentation) Proxy.newProxyInstance(
+        Object side = RuntimeDetector.detectCompact(instrumentation(loaded), null).get("side");
+        check("server".equals(side), "NeoForge getDist() decides the side, got " + side);
+    }
+
+    private static Instrumentation instrumentation(final Class<?>[] loaded) {
+        return (Instrumentation) Proxy.newProxyInstance(
             RuntimeDetectorFixture.class.getClassLoader(),
             new Class<?>[] {Instrumentation.class},
             new InvocationHandler() {
@@ -72,7 +78,17 @@ public final class RuntimeDetectorFixture {
                     return null;
                 }
             });
-        Object loader = RuntimeDetector.detectCompact(instrumentation, null).get("loader");
+    }
+
+    private static void verifyConnectorKeepsForgeLoader() {
+        FixtureLoader game = new FixtureLoader();
+        final Class<?>[] loaded = {
+            game.define("net.minecraft.client.Minecraft"),
+            game.define("net.minecraftforge.fml.loading.FMLLoader"),
+            game.define("net.fabricmc.loader.api.FabricLoader"),
+            game.define("org.sinytra.connector.ConnectorUtil")
+        };
+        Object loader = RuntimeDetector.detectCompact(instrumentation(loaded), null).get("loader");
         check("forge".equals(loader), "Connector keeps Forge as the owning loader, got " + loader);
     }
 
@@ -82,6 +98,11 @@ public final class RuntimeDetectorFixture {
         }
 
         Class<?> define(String binaryName) {
+            return define(binaryName, null, null);
+        }
+
+        /** Defines an empty class, optionally with one public static method returning a constant. */
+        Class<?> define(String binaryName, String accessor, String constant) {
             String internalName = binaryName.replace('.', '/');
             ClassWriter writer = new ClassWriter(0);
             writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null);
@@ -94,6 +115,15 @@ public final class RuntimeDetectorFixture {
             constructor.visitInsn(Opcodes.RETURN);
             constructor.visitMaxs(1, 1);
             constructor.visitEnd();
+            if (accessor != null) {
+                MethodVisitor method = writer.visitMethod(
+                    Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, accessor, "()Ljava/lang/Object;", null, null);
+                method.visitCode();
+                method.visitLdcInsn(constant);
+                method.visitInsn(Opcodes.ARETURN);
+                method.visitMaxs(1, 0);
+                method.visitEnd();
+            }
             writer.visitEnd();
             byte[] bytes = writer.toByteArray();
             return defineClass(binaryName, bytes, 0, bytes.length);

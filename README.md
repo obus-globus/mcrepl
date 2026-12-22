@@ -3,7 +3,7 @@
 mcREPL runs Java code inside a live Minecraft Java Edition process. You point it at a running
 client or server and hand it a `.java` file. It compiles the file, remaps it to the names that
 particular game uses, and executes it on the thread you asked for. It works on Vanilla, Fabric,
-Legacy Fabric, Forge, and NeoForge, for every stable release from 1.7.10 through 26.3.
+Legacy Fabric, Forge, and NeoForge, for every stable release from 1.7.10 through 26.4.1.
 
 One `mcrepl.jar` does all of it. The same file is:
 
@@ -175,15 +175,15 @@ signature are an error. The same rule applies to nested classes, which is how on
 several per-era hook definitions under one name.
 
 [`repls/EnableFlight.java`](repls/EnableFlight.java) is the smallest complete example. It covers
-every client target from 1.7.10 through 26.3 in three branches:
+every client target from 1.7.10 through 26.4.1 in three branches:
 
 ```java
 @ReplTarget(
-    versions = "[1.7.10,26.3]",
+    versions = "[1.7.10,26.4.1]",
     loaders = "*",
     sides = "client",
     defaultMapping = "feather")
-@SourceMapping(value = "mojmap", versions = "[1.14.4,26.3]")
+@SourceMapping(value = "mojmap", versions = "[1.14.4,26.4.1]")
 @ReplMode("client-main")
 public final class EnableFlight {
     public static String run() {
@@ -209,7 +209,7 @@ public final class EnableFlight {
         return true;
     }
 
-    @Ver(versions = "[1.17,26.3]")
+    @Ver(versions = "[1.17,26.4.1]")
     private static boolean enableFlight$mojmapModern() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) return false;
@@ -236,8 +236,8 @@ Running the annotated `.java` directly against an attached game also works. The 
 specialized for that one target and compiled with the mapping the annotations declare, so no
 `--source-namespace` is needed.
 
-The catalog currently holds 218 version and loader combinations. Client and dedicated server are
-separate targets, so a REPL that declares both sides has up to 436 compile targets.
+The catalog currently holds 226 version and loader combinations. Client and dedicated server are
+separate targets, so a REPL that declares both sides has up to 452 compile targets.
 
 ## Hooks
 
@@ -275,7 +275,7 @@ public static Object run(Map<String, Object> context) throws Exception {
     return Mixins.install(context, LightmapHook.class);
 }
 
-@Ver(versions = "[1.21.2,26.3]")
+@Ver(versions = "[1.21.2,26.4.1]")
 @Mixin(net.minecraft.client.OptionInstance.class)
 static final class LightmapHook$gpuLightmap {
     @ModifyReturn(method = "get")
@@ -311,7 +311,7 @@ java -jar mcrepl.jar uninstall + PlayerESP
 ## Example REPLs
 
 The [`repls/`](repls/) directory holds four finished REPLs. Each covers every client target from
-1.7.10 through 26.3 on all five loaders, declares `@ReplMode("client-main")`, and is built and run
+1.7.10 through 26.4.1 on all five loaders, declares `@ReplMode("client-main")`, and is built and run
 the same way:
 
 ```text
@@ -406,11 +406,11 @@ Coverage, from the generated target inventory:
 
 | Loader | Releases | Source names |
 | --- | --- | --- |
-| Vanilla | 76, 1.7.10 through 26.3 | Mojmap from 1.14.4. Feather for all 32 earlier releases, MCP for 21 of them. |
-| Fabric | 48 | Mojmap from 1.14.4. Yarn for 1.14 to 1.14.3, and pinned for 1.21.4. |
+| Vanilla | 78, 1.7.10 through 26.4.1 | Mojmap from 1.14.4. Feather for all 32 earlier releases, MCP for 21 of them. |
+| Fabric | 50 | Mojmap from 1.14.4. Yarn for 1.14 to 1.14.3, and pinned for 1.21.4. |
 | Legacy Fabric | 16, 1.7.10 through 1.13.2 | Legacy Yarn. |
-| Forge | 55 | MCP through 1.14.3, Mojmap from 1.14.4. Forge 50 (1.20.6) made Mojmap the runtime namespace. |
-| NeoForge | 23 | Mojmap. |
+| Forge | 57 | MCP through 1.14.3, Mojmap from 1.14.4. Forge 50 (1.20.6) made Mojmap the runtime namespace. |
+| NeoForge | 25 | Mojmap. |
 
 Artifacts are cached under the platform user cache, or under `--cache=<dir>` or
 `-Dmcrepl.cache=<dir>`. `--offline` forbids downloads and `--refresh` re-reads provider metadata.
@@ -464,7 +464,7 @@ Fast checks that need no game:
   REPL. `-Online` fetches missing mapping inputs.
 - `inventory-vanilla-hooks.ps1` checks every stable Vanilla server jar since 1.7.10 against the
   hook catalog and fails unless each matches exactly one plan.
-- `resolve-target-matrix.ps1` regenerates the 218-combination target inventory from the loaders'
+- `resolve-target-matrix.ps1` regenerates the 226-combination target inventory from the loaders'
   own metadata.
 
 Gradle's opt-in `verifyReleaseArtifacts` task downloads one named release (26.1 or later) and
@@ -482,8 +482,8 @@ activation mode against it:
   -Java25 C:\path\to\jdk25 -Resume
 ```
 
-It verifies 1,942 cases: 218 mapped-server releases run online and again offline from cache, 862
-server activation cases, and 862 client activation cases. `-PlanOnly` checks the plan without
+It verifies 2,018 cases: 226 mapped-server releases run online and again offline from cache, 896
+server activation cases, and 896 client activation cases. `-PlanOnly` checks the plan without
 launching anything. `-Resume` reuses passing rows from an earlier run of the same jar, and the
 aggregate refuses stale or incomplete child reports. `-ForgeJava8` is the Java 8 used for Forge
 targets and defaults to `-Java8`.

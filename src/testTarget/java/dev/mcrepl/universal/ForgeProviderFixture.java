@@ -12,7 +12,7 @@ public final class ForgeProviderFixture {
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 1) throw new IllegalArgumentException("expected cache directory");
         ArtifactCache cache = new ArtifactCache(new File(arguments[0]));
-        check(ForgeProvider.catalogProfiles().size() == 55, "generated Forge profile count");
+        check(ForgeProvider.catalogProfiles().size() == 57, "generated Forge profile count");
         verifyAllMcpMappingBundles(cache);
         verifyProfile(cache, "1.7.10", "10.13.4.1614", "mcp", "forge-srg",
             "stable-12", "classic-srg", 1, "net/minecraft/util/MathHelper.class");

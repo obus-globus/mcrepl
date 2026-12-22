@@ -9,12 +9,12 @@ import net.minecraft.client.Minecraft;
  * Run this on the client main thread.
  */
 @ReplTarget(
-    versions = "[1.7.10,26.3]",
+    versions = "[1.7.10,26.4.1]",
     loaders = "*",
     sides = "client",
     defaultMapping = "feather")
 // Official names exist for every catalogued loader target from 1.14.4 onward.
-@SourceMapping(value = "mojmap", versions = "[1.14.4,26.3]")
+@SourceMapping(value = "mojmap", versions = "[1.14.4,26.4.1]")
 @ReplMode("client-main")
 public final class EnableFlight {
     private EnableFlight() {}
@@ -42,7 +42,7 @@ public final class EnableFlight {
         return true;
     }
 
-    @Ver(versions = "[1.17,26.3]")
+    @Ver(versions = "[1.17,26.4.1]")
     private static boolean enableFlight$mojmapModern() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) return false;

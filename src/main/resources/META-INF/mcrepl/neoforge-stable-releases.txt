@@ -1,4 +1,6 @@
 # Minecraft release<TAB>representative NeoForge release proving availability.
+26.4.1	26.4.1.5-beta
+26.4	26.4.0.34-beta
 26.3	26.3.0.34-beta
 26.2	26.2.0.28-beta
 26.1.2	26.1.2.84

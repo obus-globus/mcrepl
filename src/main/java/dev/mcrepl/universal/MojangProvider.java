@@ -27,9 +27,9 @@ final class MojangProvider {
     private static final String ENGINE_VERSION = "mojang-proguard-asm-4";
     /** Releases whose mapped sources were run in a live dedicated server or client. */
     private static final List<String> CERTIFIED_SERVERS = Collections.unmodifiableList(Arrays.asList(
-        "1.14.4", "1.16.5", "1.17.1", "1.20.1", "1.21.4", "26.2"));
+        "1.14.4", "1.16.5", "1.17.1", "1.20.1", "1.21.4", "26.2", "26.4.1"));
     private static final List<String> CERTIFIED_CLIENTS = Collections.unmodifiableList(Arrays.asList(
-        "1.20.1", "1.21.4", "26.2"));
+        "1.20.1", "1.21.4", "26.2", "26.4.1"));
     private static final Map<String, GameArtifacts> EXTRACTED_SERVERS =
         new java.util.concurrent.ConcurrentHashMap<String, GameArtifacts>();
 
