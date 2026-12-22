@@ -8,6 +8,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
@@ -25,6 +26,11 @@ import org.objectweb.asm.ClassReader;
 final class MojangProvider {
     private static final URL VERSION_MANIFEST;
     private static final String ENGINE_VERSION = "mojang-proguard-asm-4";
+    /** Releases whose mapped sources were run in a live dedicated server or client. */
+    private static final List<String> CERTIFIED_SERVERS = Collections.unmodifiableList(Arrays.asList(
+        "1.14.4", "1.16.5", "1.17.1", "1.20.1", "1.21.4", "26.2"));
+    private static final List<String> CERTIFIED_CLIENTS = Collections.unmodifiableList(Arrays.asList(
+        "1.20.1", "1.21.4", "26.2"));
     private static final Map<String, GameArtifacts> EXTRACTED_SERVERS =
         new java.util.concurrent.ConcurrentHashMap<String, GameArtifacts>();
 
@@ -48,11 +54,9 @@ final class MojangProvider {
         row.put("sourceNamespace", "mojmap");
         row.put("obfuscatedAvailability", "side mapping artifact required");
         row.put("namedIdentityFrom", "26.1");
-        row.put("dedicatedServerLiveCertified", java.util.Arrays.asList(
-            "1.14.4", "1.16.5", "1.17.1", "1.20.1", "1.21.4", "26.2"));
-        row.put("clientLiveCertified", java.util.Arrays.asList("1.20.1", "1.21.4", "26.2"));
-        row.put("integratedServerLiveCertified", java.util.Arrays.asList(
-            "1.20.1", "1.21.4", "26.2"));
+        row.put("dedicatedServerLiveCertified", CERTIFIED_SERVERS);
+        row.put("clientLiveCertified", CERTIFIED_CLIENTS);
+        row.put("integratedServerLiveCertified", CERTIFIED_CLIENTS);
         return row;
     }
 
@@ -81,11 +85,8 @@ final class MojangProvider {
         row.put("dedicatedServerRuntimeNamespace", runtimeNamespace(version, "dedicated-server"));
         row.put("manifestSha256", metadata.manifest.sha256);
         row.put("versionMetadataSha256", metadata.versionMetadata.sha256);
-        row.put("dedicatedServerLiveCertified", Boolean.valueOf(
-            java.util.Arrays.asList("1.14.4", "1.16.5", "1.17.1", "1.20.1", "1.21.4", "26.2")
-                .contains(version)));
-        row.put("clientLiveCertified", Boolean.valueOf(
-            java.util.Arrays.asList("1.20.1", "1.21.4", "26.2").contains(version)));
+        row.put("dedicatedServerLiveCertified", Boolean.valueOf(CERTIFIED_SERVERS.contains(version)));
+        row.put("clientLiveCertified", Boolean.valueOf(CERTIFIED_CLIENTS.contains(version)));
         return row;
     }
 

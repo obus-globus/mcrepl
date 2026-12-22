@@ -8,27 +8,10 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
 
-/** CLI-side hashing and output-file helpers shared by the source and bundle commands. */
+/** CLI-side output-file helpers shared by the source and bundle commands. */
 final class LocalFiles {
     private LocalFiles() {}
-
-    static String sha256(byte[] bytes) {
-        try {
-            return hex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
-        }
-    }
-
-    static String hex(byte[] bytes) {
-        StringBuilder result = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-        return result.toString();
-    }
 
     /** Replaces {@code output} through a sibling temporary file so readers never see a partial write. */
     static void writeAtomically(Path output, byte[] bytes) throws IOException {

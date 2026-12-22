@@ -538,7 +538,6 @@ final class MixinCompileValidator {
             && (opcode == Opcodes.PUTSTATIC) == hook.operationStatic;
     }
 
-
     private static byte[] findClass(String internalName, List<File> classpath) throws Exception {
         String relative = internalName + ".class";
         for (File entry : classpath) {

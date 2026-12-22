@@ -29,7 +29,7 @@ public final class LegacyFabricSourceFixture {
                     LegacyFabricProvider.intermediaryJar(version),
                     "SHA-256", LegacyFabricProvider.intermediaryJarSha256(version),
                     ArtifactCache.MAX_METADATA_BYTES, false, false);
-                String embedded = LocalFiles.sha256(
+                String embedded = Digests.sha256(
                     MappingArtifacts.readBytes(jar.file, "mappings/mappings.tiny", "Legacy Fabric"));
                 if (!pinned.equals(embedded)) {
                     failures.add(version + " JAR Tiny sha256=" + embedded + " differs from source pin " + pinned);

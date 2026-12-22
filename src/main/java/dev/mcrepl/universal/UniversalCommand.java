@@ -149,7 +149,7 @@ final class UniversalCommand {
                 LocalFiles.writeAtomically(options.output.toPath(), bundle);
                 result.put("output", options.output.getCanonicalPath());
                 result.put("bundleBytes", Integer.valueOf(bundle.length));
-                result.put("bundleSha256", LocalFiles.sha256(bundle));
+                result.put("bundleSha256", Digests.sha256(bundle));
             }
             System.out.println(Json.encode(result));
         } finally {

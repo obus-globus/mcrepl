@@ -10,7 +10,6 @@ import java.net.URLEncoder;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.SecureRandom;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Base64;
@@ -151,7 +150,7 @@ public final class Main {
 
     static String attach(String pid, ProgressListener progress) throws Exception {
         long started = System.nanoTime();
-        String token = randomToken();
+        String token = AgentOptions.randomToken();
         File discoveryFile = Discovery.file(pid).getCanonicalFile();
         byte[] previousDiscovery = discoveryFile.isFile()
             ? Files.readAllBytes(discoveryFile.toPath()) : null;
@@ -358,14 +357,6 @@ public final class Main {
         return URLEncoder.encode(value, "UTF-8");
     }
 
-    private static String randomToken() {
-        byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
-        StringBuilder result = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
-    }
-
     private static long elapsedMillis(long start, long end) {
         return Math.round((end - start) / 1_000_000.0d);
     }
@@ -483,5 +474,4 @@ public final class Main {
         System.out.println();
         System.out.println("Run 'java -jar mcrepl.jar help <command>' or '<command> --help' for details.");
     }
-
 }

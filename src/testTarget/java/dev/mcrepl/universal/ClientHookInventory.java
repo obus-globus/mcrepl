@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -187,8 +186,8 @@ public final class ClientHookInventory {
         String status = targetMethods[0] != 1 ? "invalid-mapped-target"
             : matchedPlans.size() == 1 ? "supported"
             : matchedPlans.isEmpty() ? "unsupported" : "ambiguous";
-        report.put("sourceSha256", sha256(Files.readAllBytes(source.toPath())));
-        report.put("classSha256", sha256(bytes));
+        report.put("sourceSha256", Digests.sha256(Files.readAllBytes(source.toPath())));
+        report.put("classSha256", Digests.sha256(bytes));
         report.put("classMajor", Integer.valueOf(reader.readUnsignedShort(6)));
         report.put("targetClass", targetOwner.replace('/', '.'));
         report.put("targetMethod", targetMethod);
@@ -240,12 +239,5 @@ public final class ClientHookInventory {
             throw new IllegalArgumentException("missing input " + key);
         }
         return String.valueOf(value);
-    }
-
-    private static String sha256(byte[] bytes) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder result = new StringBuilder(digest.length * 2);
-        for (byte value : digest) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
     }
 }

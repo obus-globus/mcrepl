@@ -172,7 +172,7 @@ final class SourceCommand {
             SourceCompiler.Result compiled = prepared.compiler;
             String entryClass = prepared.entryClass;
             byte[] archive = SubmissionArchive.pack(prepared.classes, prepared.resources);
-            String hash = LocalFiles.sha256(archive);
+            String hash = Digests.sha256(archive);
             report(options, compiled, targetJava, archive.length, hash,
                 prepared.resources.size(), prepared.sourceSha256,
                 compileClasspath, mapping, snapshot);

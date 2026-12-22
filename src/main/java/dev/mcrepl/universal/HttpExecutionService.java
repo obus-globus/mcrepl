@@ -18,7 +18,6 @@ import java.net.URLConnection;
 import java.net.URLStreamHandler;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -57,7 +56,7 @@ final class HttpExecutionService {
     HttpExecutionService(Control control, AgentOptions options) {
         this.control = control;
         this.options = options;
-        this.token = options.token == null || options.token.isEmpty() ? randomToken() : options.token;
+        this.token = options.token == null || options.token.isEmpty() ? AgentOptions.randomToken() : options.token;
         this.discoveryFile = options.discoveryFile == null
             ? Discovery.file(ProcessIds.current()) : options.discoveryFile;
     }
@@ -279,7 +278,7 @@ final class HttpExecutionService {
                     return;
                 }
                 Future<Map<String, Object>> submitted = submitExecution(new ExecuteRequest(
-                    submission, className, methodName, executionMode, sha256(bytes), replace));
+                    submission, className, methodName, executionMode, Digests.sha256(bytes), replace));
                 if (submitted == null) {
                     send(exchange, 503, map("ok", Boolean.FALSE, "error", "execution service is stopping"));
                     return;
@@ -672,18 +671,6 @@ final class HttpExecutionService {
         return response;
     }
 
-    private static String sha256(byte[] bytes) {
-        final byte[] digest;
-        try {
-            digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        } catch (java.security.NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
-        }
-        StringBuilder result = new StringBuilder(digest.length * 2);
-        for (byte value : digest) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
-    }
-
     private static Map<String, Object> map(Object... pairs) {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         for (int i = 0; i + 1 < pairs.length; i += 2) result.put(String.valueOf(pairs[i]), pairs[i + 1]);
@@ -696,14 +683,6 @@ final class HttpExecutionService {
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
-    }
-
-    private static String randomToken() {
-        byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
-        StringBuilder result = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) result.append(String.format("%02x", value & 0xff));
-        return result.toString();
     }
 
     static final class SubmissionClassLoader extends ClassLoader {

@@ -94,7 +94,7 @@ final class AttachedTargetSnapshot {
             throw new IOException("target snapshot directory escapes cache root");
         }
         File output = new File(directory,
-            LocalFiles.sha256(Json.encode(locator).getBytes(StandardCharsets.UTF_8)) + ".json");
+            Digests.sha256(Json.encode(locator).getBytes(StandardCharsets.UTF_8)) + ".json");
         Map<String, Map<String, Object>> recorded = recordedEntries(output);
 
         List<Object> keyedEntries = new ArrayList<Object>();
@@ -127,7 +127,7 @@ final class AttachedTargetSnapshot {
         keyed.put("schema", Integer.valueOf(SCHEMA));
         keyed.put("target", identity);
         keyed.put("classpath", keyedEntries);
-        String key = LocalFiles.sha256(Json.encode(keyed).getBytes(StandardCharsets.UTF_8));
+        String key = Digests.sha256(Json.encode(keyed).getBytes(StandardCharsets.UTF_8));
         Map<String, Object> document = new LinkedHashMap<String, Object>();
         document.put("schema", Integer.valueOf(SCHEMA));
         document.put("target", identity);
@@ -184,7 +184,7 @@ final class AttachedTargetSnapshot {
         }
         if (file.isFile()) return new EntryFingerprint(false, file.length(), ArtifactCache.sha256(file));
         if (!file.isDirectory()) throw new IOException("classpath entry does not exist: " + file);
-        final MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        final MessageDigest digest = Digests.newSha256();
         final Path root = file.toPath();
         final List<Path> classes = new ArrayList<Path>();
         Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
@@ -233,7 +233,7 @@ final class AttachedTargetSnapshot {
                 input.close();
             }
         }
-        return new EntryFingerprint(true, size, LocalFiles.hex(digest.digest()));
+        return new EntryFingerprint(true, size, Digests.hex(digest.digest()));
     }
 
     private static List<File> unique(List<File> supplied) throws IOException {

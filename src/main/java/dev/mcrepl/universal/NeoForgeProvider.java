@@ -1,13 +1,8 @@
 package dev.mcrepl.universal;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.UncheckedIOException;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,7 +20,8 @@ final class NeoForgeProvider {
     /** MCPConfig declared by the pinned 1.20.1 userdev; checksum-pinned, so it is fetched directly. */
     private static final String LEGACY_CONFIG_VERSION = "1.20.1-20230612.114412";
     private static final String LEGACY_CONFIG_SHA1 = "c7d29380ddb38becad7c0819b5b325e43bca23f0";
-    private static final Map<String, String> LOADERS = releases();
+    private static final List<String> CERTIFIED_SERVERS = Arrays.asList("1.20.1", "1.20.2", "1.21.4");
+    private static final Map<String, String> LOADERS = ReleaseList.load(RELEASES, true);
 
     private NeoForgeProvider() {}
 
@@ -44,9 +40,7 @@ final class NeoForgeProvider {
             row.put("artifact", legacy
                 ? "de.oceanlabs.mcp:mcp_config:" + LEGACY_CONFIG_VERSION + "@zip" : "named identity");
             row.put("dedicatedServerLiveCertified", Boolean.valueOf(
-                "1.20.1".equals(release.getKey())
-                    || "1.20.2".equals(release.getKey())
-                    || "1.21.4".equals(release.getKey())));
+                CERTIFIED_SERVERS.contains(release.getKey())));
             result.add(row);
         }
         return result;
@@ -180,35 +174,5 @@ final class NeoForgeProvider {
         report.put("srgMethods", Integer.valueOf(officialToSrg.methodCount()));
         return new MappedSourceProvider.Stage(
             "official-to-neoforge-srg", official.runtimeGameJar, officialToSrg);
-    }
-
-
-    private static Map<String, String> releases() {
-        InputStream input = NeoForgeProvider.class.getClassLoader().getResourceAsStream(RELEASES);
-        if (input == null) throw new IllegalStateException("built-in NeoForge release list is missing: " + RELEASES);
-        Map<String, String> result = new LinkedHashMap<String, String>();
-        try {
-            BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
-            try {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    String value = line.trim();
-                    if (value.isEmpty() || value.startsWith("#")) continue;
-                    String[] fields = value.split("\\s+", -1);
-                    if (fields.length != 2 || !fields[0].matches("[0-9]+(?:\\.[0-9]+)*")
-                        || fields[1].isEmpty()) {
-                        throw new IllegalStateException("invalid NeoForge release row in " + RELEASES + ": " + value);
-                    }
-                    if (result.put(fields[0], fields[1]) != null) {
-                        throw new IllegalStateException("duplicate NeoForge release " + fields[0]);
-                    }
-                }
-            } finally {
-                reader.close();
-            }
-        } catch (IOException failure) {
-            throw new UncheckedIOException(failure);
-        }
-        return Collections.unmodifiableMap(result);
     }
 }

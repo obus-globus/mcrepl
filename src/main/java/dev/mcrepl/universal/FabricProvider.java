@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +12,14 @@ import java.util.Map;
 /** Exact Fabric runtime mapping provider; loader APIs are intentionally outside its compile facade. */
 final class FabricProvider {
     private static final String YARN_ENGINE_VERSION = "fabric-yarn-asm-3";
+    /** Fabric Loader builds used for the live client and integrated-server runs. */
+    private static final Map<String, String> CERTIFIED_LOADERS = new HashMap<String, String>();
     private static final Map<String, Profile> PROFILES = profiles();
+
+    static {
+        CERTIFIED_LOADERS.put("1.21.4", "0.17.2");
+        CERTIFIED_LOADERS.put("26.2", "0.19.3");
+    }
 
     private FabricProvider() {}
 
@@ -34,8 +42,7 @@ final class FabricProvider {
                     : java.util.Arrays.asList("mojmap", "yarn");
             result.add(catalogProfile(
                 version,
-                "1.21.4".equals(version) ? "0.17.2"
-                    : "26.2".equals(version) ? "0.19.3" : null,
+                CERTIFIED_LOADERS.get(version),
                 namespaces,
                 profile.intermediarySha256 == null ? "official" : "intermediary",
                 profile.yarnVersion == null
@@ -58,7 +65,7 @@ final class FabricProvider {
         row.put("sourceNamespaces", sourceNamespaces);
         row.put("runtimeNamespace", runtimeNamespace);
         row.put("mappingVersion", mappingVersion);
-        boolean clientCertified = "1.21.4".equals(version) || "26.2".equals(version);
+        boolean clientCertified = CERTIFIED_LOADERS.containsKey(version);
         boolean serverCertified = clientCertified || "1.16.1".equals(version);
         row.put("dedicatedServerLiveCertified", Boolean.valueOf(serverCertified));
         row.put("clientLiveCertified", Boolean.valueOf(clientCertified));

@@ -9,7 +9,6 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -255,23 +254,14 @@ final class SourceGraph {
     }
 
     private static String hash(List<SourceUnit> sources, Map<String, byte[]> resources) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            for (SourceUnit source : sources) {
-                update(digest, "source", source.path, source.bytes);
-            }
-            for (Map.Entry<String, byte[]> resource : resources.entrySet()) {
-                update(digest, "resource", resource.getKey(), resource.getValue());
-            }
-            byte[] bytes = digest.digest();
-            StringBuilder result = new StringBuilder(bytes.length * 2);
-            for (byte value : bytes) {
-                result.append(String.format(Locale.ROOT, "%02x", Integer.valueOf(value & 0xff)));
-            }
-            return result.toString();
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
+        MessageDigest digest = Digests.newSha256();
+        for (SourceUnit source : sources) {
+            update(digest, "source", source.path, source.bytes);
         }
+        for (Map.Entry<String, byte[]> resource : resources.entrySet()) {
+            update(digest, "resource", resource.getKey(), resource.getValue());
+        }
+        return Digests.hex(digest.digest());
     }
 
     private static void update(MessageDigest digest, String kind, String path, byte[] bytes) {

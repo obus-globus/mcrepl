@@ -18,8 +18,6 @@ public final class NeoForgeProviderFixture {
             throw new AssertionError("failed: dynamic NeoForge Mojmap floor");
         }
 
-
-
         Map<String, Object> legacy = target(
             "neoforge", "1.20.1", "authoritative", "forge-official-srg:1.20.1");
         MappedSourceProvider.Resolution online = MappedSourceProvider.resolve(

@@ -10,7 +10,6 @@ import java.util.Set;
 final class RuntimeDetector {
     private RuntimeDetector() {}
 
-
     static Map<String, Object> detect(Instrumentation instrumentation, ClassLoader preferredLoader) {
         return detect(instrumentation, preferredLoader, true);
     }

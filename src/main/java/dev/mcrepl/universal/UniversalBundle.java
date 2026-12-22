@@ -88,7 +88,7 @@ final class UniversalBundle {
             Collections.sort(names);
             for (String name : names) {
                 byte[] bytes = variant.classes.get(name);
-                String hash = LocalFiles.sha256(bytes);
+                String hash = Digests.sha256(bytes);
                 String path = objectPath(hash);
                 putObject(entries, path, bytes);
                 recordPayload(payloadMembership, "class", name, path, hash, bytes.length, id);
@@ -98,7 +98,7 @@ final class UniversalBundle {
             Collections.sort(resourceNames);
             for (String name : resourceNames) {
                 byte[] bytes = variant.resources.get(name);
-                String hash = LocalFiles.sha256(bytes);
+                String hash = Digests.sha256(bytes);
                 String path = objectPath(hash);
                 putObject(entries, path, bytes);
                 recordPayload(payloadMembership, "resource", name, path, hash, bytes.length, id);
@@ -428,7 +428,6 @@ final class UniversalBundle {
         }
     }
 
-
     private static String objectPath(String sha256) {
         return "objects/" + sha256;
     }
@@ -595,7 +594,7 @@ final class UniversalBundle {
         if (bytes == null) throw new IllegalArgumentException("bundle object is absent: " + path);
         referenced.add(path);
         if (size != bytes.length) throw new IllegalArgumentException(kind + " size mismatch for " + path);
-        if (!expectedHash.equals(LocalFiles.sha256(bytes))) {
+        if (!expectedHash.equals(Digests.sha256(bytes))) {
             throw new IllegalArgumentException(kind + " SHA-256 mismatch for " + path);
         }
         return new PayloadRow(name, bytes);

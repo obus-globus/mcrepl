@@ -1,3 +1,5 @@
+import java.io.DataInputStream
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -126,7 +128,7 @@ tasks.withType<JavaCompile>().configureEach {
     } else {
         options.release.set(8)
     }
-    options.compilerArgs.addAll(listOf("-Xlint:all,-options"))
+    options.compilerArgs.addAll(listOf("-Xlint:all,-options,-classfile"))
 }
 
 tasks.withType<Jar>().configureEach {
@@ -162,6 +164,14 @@ tasks.shadowJar {
     relocate("org.tukaani.xz", "dev.mcrepl.universal.internal.xz")
     from(universalFrontend.output)
     manifest.inheritFrom(tasks.jar.get().manifest)
+}
+
+fun requireJava8Class(input: InputStream, name: String, artifact: String) {
+    val header = DataInputStream(input)
+    check(header.readInt() == 0xCAFEBABE.toInt()) { "$name in $artifact is not a class file" }
+    header.readUnsignedShort()
+    val major = header.readUnsignedShort()
+    check(major <= 52) { "$name has class major $major; $artifact must be Java 8 (52)" }
 }
 
 val configureUniversalArtifact: Jar.() -> Unit = {
@@ -326,15 +336,7 @@ val verifyUniversalJar by tasks.registering {
                 while (true) {
                     val entry = nested.nextEntry ?: break
                     if (!entry.name.endsWith(".class")) continue
-                    val header = ByteArray(8)
-                    var offset = 0
-                    while (offset < header.size) {
-                        val read = nested.read(header, offset, header.size - offset)
-                        check(read >= 0) { "short nested class header: ${entry.name}" }
-                        offset += read
-                    }
-                    val major = ((header[6].toInt() and 0xff) shl 8) or (header[7].toInt() and 0xff)
-                    check(major <= 52) { "${entry.name} has class major $major; bridge JAR must be Java 8 (52)" }
+                    requireJava8Class(nested, entry.name, "bridge JAR")
                     if (entry.name == "dev/mcrepl/universal/hook/HookBridgeV2.class") bridgeClassFound = true
                 }
                 check(bridgeClassFound) { "nested hook bridge class is missing" }
@@ -349,17 +351,7 @@ val verifyUniversalJar by tasks.registering {
                     }
                 }
                 if (!entry.name.endsWith(".class")) continue
-                zip.getInputStream(entry).use { input ->
-                    val header = ByteArray(8)
-                    var offset = 0
-                    while (offset < header.size) {
-                        val read = input.read(header, offset, header.size - offset)
-                        check(read >= 0) { "short class header: ${entry.name}" }
-                        offset += read
-                    }
-                    val major = ((header[6].toInt() and 0xff) shl 8) or (header[7].toInt() and 0xff)
-                    check(major <= 52) { "${entry.name} has class major $major; outer JAR must be Java 8 (52)" }
-                }
+                zip.getInputStream(entry).use { requireJava8Class(it, entry.name, "outer JAR") }
             }
 
             ZipFile(storedJarFile).use { stored ->
@@ -422,14 +414,7 @@ val verifyUniversalJar by tasks.registering {
                         }
                     }
                     if (name.endsWith(".class")) {
-                        stored.getInputStream(storedEntry).use { input ->
-                            val header = input.readNBytes(8)
-                            check(header.size == 8) { "short tree-shaken class header: $name" }
-                            val major = ((header[6].toInt() and 0xff) shl 8) or (header[7].toInt() and 0xff)
-                            check(major <= 52) {
-                                "$name has class major $major; tree-shaken JAR must be Java 8 (52)"
-                            }
-                        }
+                        stored.getInputStream(storedEntry).use { requireJava8Class(it, name, "tree-shaken JAR") }
                     }
                 }
                 logger.lifecycle(
@@ -453,26 +438,107 @@ tasks.register<JavaExec>("inspectUniversalJar") {
     args("inspect")
 }
 
-tasks.register<JavaExec>("verifyTickHookTransform") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.TickHookTransformFixture")
+fun fixtureTask(name: String, fixture: String, summary: String? = null, configure: JavaExec.() -> Unit = {}) =
+    tasks.register<JavaExec>(name) {
+        dependsOn(tasks.named("compileTestTargetJava"))
+        group = "verification"
+        description = summary
+        classpath = sourceSets["testTarget"].runtimeClasspath
+        mainClass.set("dev.mcrepl.universal.$fixture")
+        configure()
+    }
+
+// Everything registered here needs no game files and runs in prepareMcRepl.
+val offlineFixtures = listOf(
+    fixtureTask("verifyTickHookTransform", "TickHookTransformFixture"),
+    fixtureTask("verifyHookCatalog", "HookCatalogFixture"),
+    fixtureTask("verifyInjectorUiDiscovery", "InjectorUiDiscoveryFixture"),
+    fixtureTask("verifyExplicitDiscovery", "DiscoveryFixture"),
+    fixtureTask("verifyAttachBackends", "AttachBackendFixture") { dependsOn(universalJar) },
+    fixtureTask("verifySourcePreparation", "SourcePreparationFixture") {
+        args(layout.projectDirectory.file("src/testSnippet/java/fixture/RuntimeSourceSnippet.java").asFile.absolutePath)
+    },
+    fixtureTask("verifyUniversalSource", "UniversalSourceFixture"),
+    fixtureTask("verifyUniversalBundle", "UniversalBundleFixture"),
+    fixtureTask("verifyMixinSelectorRemapper", "MixinSelectorRemapperFixture"),
+    fixtureTask("verifyLateMixinFrames", "LateMixinFrameFixture"),
+    fixtureTask("verifyLateMixinCallSites", "LateMixinCallSiteFixture"),
+    fixtureTask("verifyStoredJarLateMixinCallSites", "LateMixinCallSiteFixture",
+        "Exercises value-returning late hooks through the tree-shaken wrapper runtime.") {
+        dependsOn(universalStoredJar)
+        classpath = files(universalStoredJar.flatMap { it.archiveFile }) + testTarget.output + hookBridge.output
+        javaLauncher.set(java8Launcher)
+    },
+    fixtureTask("verifyLateMixinOperations", "LateMixinOperationFixture"),
+    fixtureTask("verifyLateMixinRedirects", "LateMixinRedirectFixture"),
+    fixtureTask("verifyInstalledReplLifecycle", "InstalledReplLifecycleFixture") {
+        dependsOn(classVersionUpgradeProbeAgentJar, universalJar)
+        classpath += files(universalJar.flatMap { it.archiveFile })
+        withUpgradeProbeAgent()
+    },
+    fixtureTask("verifyClassVersionUpgrade", "ClassVersionUpgradeProbe",
+        "Proves on a Java 8 VM that retransformation may promote class major 50 to 51 for indy.") {
+        dependsOn(classVersionUpgradeProbeAgentJar)
+        javaLauncher.set(java8Launcher)
+        withUpgradeProbeAgent()
+    },
+    fixtureTask("verifyReleaseCatalog", "ReleaseCatalogFixture"),
+    fixtureTask("verifyAttachedTargetSnapshot", "AttachedTargetSnapshotFixture") {
+        args(layout.buildDirectory.dir("fixtures").get().asFile.absolutePath)
+    },
+    fixtureTask("verifyTargetIdentity", "TargetIdentityFixture"),
+    fixtureTask("verifyRuntimeDetector", "RuntimeDetectorFixture"),
+    fixtureTask("verifyTargetReadiness", "TargetReadinessFixture"),
+    fixtureTask("verifyNameMappings", "NameMappingsFixture"),
+    fixtureTask("verifyMappingCatalog", "MappingCatalogFixture"),
+    fixtureTask("verifyMappingGraph", "MappingGraphFixture"),
+    fixtureTask("verifyHttpExecution", "HttpExecutionFixture"),
+    fixtureTask("verifyCliHelp", "CliHelpFixture"),
+    fixtureTask("verifyArtifactCache", "ArtifactCacheFixture"),
+    fixtureTask("verifyLegacyFabricProvider", "LegacyFabricProviderFixture",
+        "Proves fail-closed Legacy Fabric provider identity and catalog boundaries offline.") {
+        args(layout.buildDirectory.dir("test-legacy-fabric-validation-cache").get().asFile.absolutePath)
+    },
+    fixtureTask("verifyNeoForgeProvider", "NeoForgeProviderFixture",
+        "Proves fail-closed NeoForge provider identity and namespace boundaries offline.") {
+        args(layout.buildDirectory.dir("test-neoforge-validation-cache").get().asFile.absolutePath)
+    }
+)
+
+fun JavaExec.withUpgradeProbeAgent() {
+    val agent = classVersionUpgradeProbeAgentJar.flatMap { it.archiveFile }
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf("-javaagent:${agent.get().asFile.absolutePath}")
+    })
 }
 
-tasks.register<JavaExec>("verifyHookCatalog") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.HookCatalogFixture")
-}
+/** Opt-in proof that downloads real artifacts into a cache shared through -PmcreplTestCache. */
+fun liveFixtureTask(name: String, fixture: String, summary: String, configure: JavaExec.() -> Unit = {}) =
+    fixtureTask(name, fixture, summary) {
+        args(providers.gradleProperty("mcreplTestCache").orNull
+            ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
+        configure()
+    }
 
-tasks.register<JavaExec>("inventoryHookCatalog") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Inventories exact server hook evidence from arbitrary official Minecraft JARs."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.HookInventory")
+liveFixtureTask("verifyReleaseArtifacts", "ReleaseArtifactsFixture",
+    "Opt-in proof of the newest release's artifacts, or -PminecraftRelease, for every loader and side.") {
+    providers.gradleProperty("minecraftRelease").orNull?.let { args(it) }
+}
+liveFixtureTask("verifyMojangProvider", "MojangProviderFixture",
+    "Opt-in live proof of Mojang metadata, hashes, mappings, and named compile-JAR generation.")
+liveFixtureTask("verifyFabricProvider", "FabricProviderFixture",
+    "Opt-in live proof of exact Fabric Tiny/official provider pipelines and cache reuse.")
+liveFixtureTask("verifyLegacyFabricSources", "LegacyFabricSourceFixture",
+    "Opt-in live proof that the pinned upstream Legacy Fabric Tiny sources match the Maven JARs.")
+liveFixtureTask("verifyForgeProvider", "ForgeProviderFixture",
+    "Opt-in live proof of exact Forge mapped-source profiles and cache reuse.")
+liveFixtureTask("verifyVanillaMcpProvider", "VanillaMcpProviderFixture",
+    "Opt-in live proof of exact old-Vanilla MCP pipelines and cache reuse.")
+liveFixtureTask("verifyVanillaFeatherProvider", "VanillaFeatherProviderFixture",
+    "Opt-in live proof of exact old-Vanilla Feather/Calamus pipelines and cache reuse.")
+
+fixtureTask("inventoryHookCatalog", "HookInventory",
+    "Inventories exact server hook evidence from arbitrary official Minecraft JARs.") {
     doFirst {
         val inventory = project.findProperty("hookInventory")?.toString()
             ?: throw GradleException("Pass -PhookInventory=label=path,label=path")
@@ -481,12 +547,8 @@ tasks.register<JavaExec>("inventoryHookCatalog") {
     }
 }
 
-tasks.register<JavaExec>("inventoryClientHookCatalog") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Inventories mapped client-tick hook evidence from official Minecraft JARs."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.ClientHookInventory")
+fixtureTask("inventoryClientHookCatalog", "ClientHookInventory",
+    "Inventories mapped client-tick hook evidence from official Minecraft JARs.") {
     doFirst {
         val input = project.findProperty("clientHookInventoryInput")?.toString()
             ?: throw GradleException("Pass -PclientHookInventoryInput=<input.json>")
@@ -495,12 +557,8 @@ tasks.register<JavaExec>("inventoryClientHookCatalog") {
     }
 }
 
-tasks.register<JavaExec>("discoverLegacyClientHooks") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Discovers launcher-reachable old Vanilla client loop shapes."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.LegacyClientDiscovery")
+fixtureTask("discoverLegacyClientHooks", "LegacyClientDiscovery",
+    "Discovers launcher-reachable old Vanilla client loop shapes.") {
     doFirst {
         val inventory = project.findProperty("legacyClientDiscovery")?.toString()
             ?: throw GradleException("Pass -PlegacyClientDiscovery=label=path,label=path")
@@ -509,315 +567,14 @@ tasks.register<JavaExec>("discoverLegacyClientHooks") {
     }
 }
 
-tasks.register<JavaExec>("verifyInjectorUiDiscovery") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.InjectorUiDiscoveryFixture")
-}
-
-tasks.register<JavaExec>("verifySourcePreparation") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.SourcePreparationFixture")
-    args(layout.projectDirectory.file("src/testSnippet/java/fixture/RuntimeSourceSnippet.java").asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyUniversalSource") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.UniversalSourceFixture")
-}
-
-tasks.register<JavaExec>("verifyUniversalBundle") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.UniversalBundleFixture")
-}
-
-tasks.register<JavaExec>("verifyMixinSelectorRemapper") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.MixinSelectorRemapperFixture")
-}
-
-tasks.register<JavaExec>("verifyLateMixinFrames") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.LateMixinFrameFixture")
-}
-
-tasks.register<JavaExec>("verifyLateMixinCallSites") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.LateMixinCallSiteFixture")
-}
-
-val verifyStoredJarLateMixinCallSites by tasks.registering(JavaExec::class) {
-    dependsOn(universalStoredJar, tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Exercises value-returning late hooks through the tree-shaken wrapper runtime."
-    classpath = files(universalStoredJar.flatMap { it.archiveFile }) +
-        testTarget.output + hookBridge.output
-    mainClass.set("dev.mcrepl.universal.LateMixinCallSiteFixture")
-    javaLauncher.set(java8Launcher)
-}
-
-tasks.register<JavaExec>("verifyLateMixinOperations") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.LateMixinOperationFixture")
-}
-
-tasks.register<JavaExec>("verifyLateMixinRedirects") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.LateMixinRedirectFixture")
-}
-
-tasks.register<JavaExec>("verifyInstalledReplLifecycle") {
-    dependsOn(classVersionUpgradeProbeAgentJar, universalJar)
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath +
-        files(universalJar.flatMap { it.archiveFile })
-    mainClass.set("dev.mcrepl.universal.InstalledReplLifecycleFixture")
-    doFirst {
-        jvmArgs("-javaagent:${classVersionUpgradeProbeAgentJar.get().archiveFile.get().asFile.absolutePath}")
-    }
-}
-
-tasks.register<JavaExec>("verifyClassVersionUpgrade") {
-    dependsOn(classVersionUpgradeProbeAgentJar)
-    group = "verification"
-    description = "Proves on a Java 8 VM that retransformation may promote class major 50 to 51 for indy."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.ClassVersionUpgradeProbe")
-    javaLauncher.set(javaToolchains.launcherFor {
-        languageVersion.set(JavaLanguageVersion.of(8))
-    })
-    doFirst {
-        jvmArgs("-javaagent:${classVersionUpgradeProbeAgentJar.get().archiveFile.get().asFile.absolutePath}")
-    }
-}
-
-tasks.register<JavaExec>("inventoryClassApi") {
-    dependsOn(tasks.named("compileTestTargetJava"))
+fixtureTask("inventoryClassApi", "ClassApiInventory") {
     group = "help"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.ClassApiInventory")
     val supplied = providers.gradleProperty("apiArgs").orNull
     if (supplied != null) args(supplied.split(','))
 }
 
-tasks.register<JavaExec>("verifyReleaseCatalog") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.ReleaseCatalogFixture")
-}
-
-tasks.register<JavaExec>("verifyAttachedTargetSnapshot") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.AttachedTargetSnapshotFixture")
-    args(layout.buildDirectory.dir("fixtures").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyTargetIdentity") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.TargetIdentityFixture")
-}
-
-tasks.register<JavaExec>("verifyRuntimeDetector") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.RuntimeDetectorFixture")
-}
-
-tasks.register<JavaExec>("verifyTargetReadiness") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.TargetReadinessFixture")
-}
-
-tasks.register<JavaExec>("verifyNameMappings") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.NameMappingsFixture")
-}
-
-tasks.register<JavaExec>("verifyMappingCatalog") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.MappingCatalogFixture")
-}
-
-tasks.register<JavaExec>("verifyMappingGraph") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.MappingGraphFixture")
-}
-
-tasks.register<JavaExec>("verifyHttpExecution") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.HttpExecutionFixture")
-}
-
-tasks.register<JavaExec>("verifyCliHelp") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.CliHelpFixture")
-}
-
-tasks.register<JavaExec>("verifyMinecraft263") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Opt-in verification of 26.3 artifacts for all four loaders and both sides."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.Minecraft263Fixture")
-    args(project.findProperty("mcreplTestCache")?.toString()
-        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyMojangProvider") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Opt-in live proof of Mojang metadata, hashes, mappings, and named compile-JAR generation."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.MojangProviderFixture")
-    args(project.findProperty("mcreplTestCache")?.toString()
-        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyFabricProvider") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Opt-in live proof of exact Fabric Tiny/official provider pipelines and cache reuse."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.FabricProviderFixture")
-    args(project.findProperty("mcreplTestCache")?.toString()
-        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyLegacyFabricProvider") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Proves fail-closed Legacy Fabric provider identity and catalog boundaries offline."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.LegacyFabricProviderFixture")
-    args(layout.buildDirectory.dir("test-legacy-fabric-validation-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyLegacyFabricSources") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Opt-in live proof that the pinned upstream Legacy Fabric Tiny sources match the Maven JARs."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.LegacyFabricSourceFixture")
-    args(project.findProperty("mcreplTestCache")?.toString()
-        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyNeoForgeProvider") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Proves fail-closed NeoForge provider identity and namespace boundaries offline."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.NeoForgeProviderFixture")
-    args(layout.buildDirectory.dir("test-neoforge-validation-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyForgeProvider") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Opt-in live proof of exact Forge mapped-source profiles and cache reuse."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.ForgeProviderFixture")
-    args(project.findProperty("mcreplTestCache")?.toString()
-        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyVanillaMcpProvider") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Opt-in live proof of exact old-Vanilla MCP pipelines and cache reuse."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.VanillaMcpProviderFixture")
-    args(project.findProperty("mcreplTestCache")?.toString()
-        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyVanillaFeatherProvider") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    description = "Opt-in live proof of exact old-Vanilla Feather/Calamus pipelines and cache reuse."
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.VanillaFeatherProviderFixture")
-    args(project.findProperty("mcreplTestCache")?.toString()
-        ?: layout.buildDirectory.dir("test-mojang-cache").get().asFile.absolutePath)
-}
-
-tasks.register<JavaExec>("verifyArtifactCache") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.ArtifactCacheFixture")
-}
-
-tasks.register<JavaExec>("verifyExplicitDiscovery") {
-    dependsOn(tasks.named("compileTestTargetJava"))
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.DiscoveryFixture")
-}
-
-tasks.register<JavaExec>("verifyAttachBackends") {
-    dependsOn(tasks.named("compileTestTargetJava"), universalJar)
-    group = "verification"
-    classpath = sourceSets["testTarget"].runtimeClasspath
-    mainClass.set("dev.mcrepl.universal.AttachBackendFixture")
-}
-
 tasks.register("prepareMcRepl") {
-    dependsOn(universalJar, tasks.named("compileTestTargetJava"), tasks.named("compileTestSnippetJava"),
-        verifyUniversalJar, tasks.named("verifyTickHookTransform"), tasks.named("verifyHookCatalog"),
-        tasks.named("verifyInjectorUiDiscovery"), tasks.named("verifyExplicitDiscovery"),
-        tasks.named("verifyAttachBackends"), tasks.named("verifySourcePreparation"),
-        tasks.named("verifyUniversalSource"),
-        tasks.named("verifyUniversalBundle"),
-        tasks.named("verifyMixinSelectorRemapper"),
-        tasks.named("verifyLateMixinFrames"),
-        tasks.named("verifyLateMixinCallSites"),
-        verifyStoredJarLateMixinCallSites,
-        tasks.named("verifyLateMixinOperations"),
-        tasks.named("verifyLateMixinRedirects"),
-        tasks.named("verifyInstalledReplLifecycle"),
-        tasks.named("verifyAttachedTargetSnapshot"),
-        tasks.named("verifyTargetIdentity"), tasks.named("verifyRuntimeDetector"),
-        tasks.named("verifyTargetReadiness"),
-        tasks.named("verifyNameMappings"),
-        tasks.named("verifyMappingCatalog"), tasks.named("verifyMappingGraph"),
-        tasks.named("verifyCliHelp"), tasks.named("verifyHttpExecution"),
-        tasks.named("verifyArtifactCache"), tasks.named("verifyLegacyFabricProvider"),
-        tasks.named("verifyNeoForgeProvider"))
+    dependsOn(verifyUniversalJar, offlineFixtures, tasks.named("compileTestSnippetJava"))
     group = "verification"
+    description = "Builds and verifies the JARs and runs every offline fixture."
 }

@@ -1,18 +1,12 @@
 package dev.mcrepl.universal;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -29,9 +23,9 @@ final class ReleaseCatalog {
         this.targets = Collections.unmodifiableList(new ArrayList<Target>(targets));
     }
 
-    static ReleaseCatalog load() throws Exception {
+    static ReleaseCatalog load() {
         List<Target> result = new ArrayList<Target>();
-        for (String version : stableVersions()) {
+        for (String version : ReleaseList.load(RELEASES, false).keySet()) {
             addTarget(result, version, "vanilla", null, null);
         }
         addProfiles(result, FabricProvider.catalogProfiles());
@@ -58,7 +52,7 @@ final class ReleaseCatalog {
             identityRows.add(target.identityRow());
         }
         if (result.isEmpty()) throw new IllegalStateException("release catalog is empty");
-        String identity = CATALOG_FORMAT + ':' + sha256(
+        String identity = CATALOG_FORMAT + ':' + Digests.sha256(
             Json.encode(identityRows).getBytes(StandardCharsets.UTF_8));
         return new ReleaseCatalog(identity, result);
     }
@@ -95,30 +89,6 @@ final class ReleaseCatalog {
         Map<String, Object> profile) {
         targets.add(new Target(version, loader, "client", loaderVersion, profile));
         targets.add(new Target(version, loader, "server", loaderVersion, profile));
-    }
-
-    private static List<String> stableVersions() throws IOException {
-        InputStream input = ReleaseCatalog.class.getClassLoader().getResourceAsStream(RELEASES);
-        if (input == null) throw new IOException("built-in release list is missing: " + RELEASES);
-        List<String> result = new ArrayList<String>();
-        Set<String> unique = new LinkedHashSet<String>();
-        BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
-        try {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String value = line.trim();
-                if (value.isEmpty() || value.startsWith("#")) continue;
-                if (!value.matches("[0-9]+(?:\\.[0-9]+)*")) {
-                    throw new IOException("invalid stable release in " + RELEASES + ": " + value);
-                }
-                if (!unique.add(value)) throw new IOException("duplicate stable release " + value);
-                result.add(value);
-            }
-        } finally {
-            reader.close();
-        }
-        if (result.isEmpty()) throw new IOException("built-in release list is empty: " + RELEASES);
-        return result;
     }
 
     static int javaFeature(String version) {
@@ -161,15 +131,6 @@ final class ReleaseCatalog {
             return namespace + ':' + version;
         }
         return namespace;
-    }
-
-    private static String sha256(byte[] bytes) throws Exception {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder result = new StringBuilder(digest.length * 2);
-        for (byte value : digest) {
-            result.append(String.format(Locale.ROOT, "%02x", Integer.valueOf(value & 0xff)));
-        }
-        return result.toString();
     }
 
     private static String string(Object value, String label) {
