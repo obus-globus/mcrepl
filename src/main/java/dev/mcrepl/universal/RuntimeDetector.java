@@ -206,8 +206,7 @@ final class RuntimeDetector {
         } catch (Throwable ignored) {}
         try {
             Class<?> environment = Class.forName("net.neoforged.fml.loading.FMLEnvironment", true, loader);
-            Object side = environment.getField("dist").get(null);
-            return normalizeSide(side);
+            return normalizeSide(neoForgeDist(environment));
         } catch (Throwable ignored) {}
         try {
             Class<?> fabricLoader = Class.forName("net.fabricmc.loader.api.FabricLoader", true, loader);
@@ -216,6 +215,15 @@ final class RuntimeDetector {
             return normalizeSide(side);
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    /** Newer FancyModLoader releases replaced the public {@code dist} field with an accessor. */
+    private static Object neoForgeDist(Class<?> environment) throws Exception {
+        try {
+            return environment.getMethod("getDist").invoke(null);
+        } catch (NoSuchMethodException olderLoader) {
+            return environment.getField("dist").get(null);
+        }
     }
 
     private static String normalizeSide(Object value) {

@@ -1,5 +1,7 @@
 # Stable Minecraft releases supported by this mcREPL catalog, newest first.
 # Snapshots, pre-releases, and release candidates are intentionally absent.
+26.4.1
+26.4
 26.3
 26.2
 26.1.2

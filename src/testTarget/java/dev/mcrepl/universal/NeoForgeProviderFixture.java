@@ -11,7 +11,7 @@ public final class NeoForgeProviderFixture {
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 1) throw new IllegalArgumentException("expected cache directory");
         ArtifactCache cache = new ArtifactCache(new File(arguments[0]));
-        if (NeoForgeProvider.catalogProfiles().size() != 23) {
+        if (NeoForgeProvider.catalogProfiles().size() != 25) {
             throw new AssertionError("failed: NeoForge release-list profile count");
         }
         if (!"1.20.2".equals(NeoForgeProvider.catalogSummary().get("stableReleaseFrom"))) {

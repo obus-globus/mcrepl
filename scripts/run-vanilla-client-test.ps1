@@ -4,7 +4,7 @@ param(
     [string] $CliJava = $Java,
     [ValidateSet('agent-only', 'premain-only')]
     [string] $Activation = 'agent-only',
-    [string] $Version = '26.3'
+    [string] $Version = '26.4.1'
 )
 
 $ErrorActionPreference = 'Stop'

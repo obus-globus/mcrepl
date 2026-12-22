@@ -19,6 +19,7 @@ final class FabricProvider {
     static {
         CERTIFIED_LOADERS.put("1.21.4", "0.17.2");
         CERTIFIED_LOADERS.put("26.2", "0.19.3");
+        CERTIFIED_LOADERS.put("26.4.1", "0.20.1");
     }
 
     private FabricProvider() {}
@@ -424,6 +425,8 @@ final class FabricProvider {
 
     private static Map<String, Profile> profiles() {
         Map<String, Profile> profiles = new LinkedHashMap<String, Profile>();
+        identity(profiles, "26.4.1");
+        identity(profiles, "26.4");
         identity(profiles, "26.3");
         identity(profiles, "26.2");
         identity(profiles, "26.1.2");

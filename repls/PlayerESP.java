@@ -17,11 +17,11 @@ import java.util.Optional;
  * class.
  */
 @ReplTarget(
-    versions = "[1.7.10,26.3]",
+    versions = "[1.7.10,26.4.1]",
     loaders = "*",
     sides = "client",
     defaultMapping = "feather")
-@SourceMapping(value = "mojmap", versions = "[1.14.4,26.3]")
+@SourceMapping(value = "mojmap", versions = "[1.14.4,26.4.1]")
 @ReplMode("client-main")
 public final class PlayerESP {
     private PlayerESP() {}
@@ -132,7 +132,7 @@ public final class PlayerESP {
         }
     }
 
-    @Ver(versions = "[1.21.11,26.3]")
+    @Ver(versions = "[1.21.11,26.4.1]")
     @Mixin(net.minecraft.client.renderer.debug.DebugRenderer.class)
     static final class RenderHook$mojmapGizmos {
         @Inject(method = "emitGizmos", at = @At("TAIL"))
@@ -412,7 +412,7 @@ public final class PlayerESP {
         }
     }
 
-    @Ver(versions = "[1.21.11,26.3]")
+    @Ver(versions = "[1.21.11,26.4.1]")
     private static void renderPlayers$mojmapGizmos() {
         net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
         if (minecraft.level == null || minecraft.player == null) return;
