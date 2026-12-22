@@ -13,7 +13,7 @@ plugins {
 }
 
 group = "dev.mcrepl"
-version = "0.4.10"
+version = "0.4.11"
 
 repositories {
     mavenCentral()
